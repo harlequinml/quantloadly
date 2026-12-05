@@ -4,15 +4,14 @@
 use chrono::{DateTime, Utc};
 use plist::{Dictionary, Value};
 use ql_types::{ErrorCode, QlError, SecretString};
-use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair};
+use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PublicKeyData};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
-use rsa::pkcs1::DecodeRsaPublicKey;
-use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::RsaPrivateKey;
+use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
-use x509_certificate::{KeyAlgorithm, X509Certificate};
+use x509_certificate::X509Certificate;
 
 use crate::errors::map_apple_error;
 use crate::gsa::AuthenticatedSession;
@@ -295,50 +294,42 @@ impl DeveloperClient {
         Ok(())
     }
 
-    /// Reuses an existing Apple Development certificate matching `existing_private_key_pem`,
-    /// or generates an RSA-2048 CSR and obtains a new certificate.
+    /// Looks up the team certificate for the supplied key, issuing one only when allowed.
+    /// Callers must persist generated keys before allowing Apple to issue a certificate.
     pub async fn issue_development_certificate(
         &self,
         team_id: &str,
-        existing_private_key_pem: Option<&SecretString>,
+        key_pem: &SecretString,
+        allow_issuance: bool,
         anisette: &HeaderMap,
     ) -> Result<IssuedCertificate, QlError> {
-        let key_pem = if let Some(pem) = existing_private_key_pem {
-            pem.clone()
-        } else {
-            tokio::task::spawn_blocking(generate_development_key)
-                .await
-                .map_err(certificate_error)??
-        };
-        let public_key = RsaPrivateKey::from_pkcs8_pem(key_pem.expose())
-            .map(|key| RsaPublicKey::from(&key))
-            .map_err(certificate_error)?;
-
-        // Check if an active Apple Development certificate already matches our private key
+        let key_pair = KeyPair::from_pem(key_pem.expose()).map_err(certificate_error)?;
+        let public_key = key_pair.der_bytes();
         let mut list_req = Dictionary::new();
         list_req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
         let initial_list = self
             .send_qh65b2("ios/listAllDevelopmentCerts", list_req.clone(), anisette)
             .await?;
         if let Some((cert_der, serial_number, expires_at)) =
-            find_matching_cert(&initial_list, &public_key, Utc::now())
+            find_matching_cert(&initial_list, public_key, Utc::now())
         {
             info!("Reusing existing Apple Development certificate");
             return Ok(IssuedCertificate {
                 cert_der,
-                private_key_pem: key_pem,
+                private_key_pem: key_pem.clone(),
                 serial_number,
                 expires_at,
             });
         }
 
-        let key_pair = KeyPair::from_pem(key_pem.expose()).map_err(|e| {
-            QlError::new(
-                ErrorCode::Internal,
-                format!("rcgen KeyPair failed: {e}"),
+        if !allow_issuance {
+            return Err(QlError::new(
+                ErrorCode::AppleDevelopmentCertificateUnavailable,
+                "The .p12 private key does not match a current development certificate for the selected Apple Developer team.",
                 false,
-            )
-        })?;
+            ));
+        }
+
         let mut params = CertificateParams::default();
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, "Quantloadly");
@@ -370,26 +361,49 @@ impl DeveloperClient {
             Value::String(Uuid::new_v4().to_string().to_uppercase()),
         );
 
-        self.send_qh65b2("ios/submitDevelopmentCSR", submit_req, anisette)
-            .await?;
+        let submission = self
+            .send_qh65b2("ios/submitDevelopmentCSR", submit_req, anisette)
+            .await;
+        if let Err(err) = &submission
+            && !err.retryable
+            && !development_certificate_conflict(err)
+        {
+            return Err(err.clone());
+        }
 
-        let issued = self
+        // A concurrent or interrupted submission can still have succeeded on Apple's side.
+        let listed = self
             .send_qh65b2("ios/listAllDevelopmentCerts", list_req, anisette)
-            .await?;
-        let (cert_der, serial_number, expires_at) =
-            find_matching_cert(&issued, &public_key, Utc::now()).ok_or_else(|| {
-                QlError::new(
-                    ErrorCode::AppleGrandSlamUnavailable,
-                    "Apple returned no valid development certificate matching the signing key",
-                    false,
-                )
-            })?;
-        Ok(IssuedCertificate {
-            cert_der,
-            private_key_pem: key_pem,
-            serial_number,
-            expires_at,
-        })
+            .await;
+        if let Ok(issued) = &listed
+            && let Some((cert_der, serial_number, expires_at)) =
+                find_matching_cert(issued, public_key, Utc::now())
+        {
+            return Ok(IssuedCertificate {
+                cert_der,
+                private_key_pem: key_pem.clone(),
+                serial_number,
+                expires_at,
+            });
+        }
+        submission.map_err(|err| {
+            if development_certificate_conflict(&err) {
+                QlError {
+                    code: ErrorCode::AppleDevelopmentCertificateUnavailable,
+                    message: "Apple already has a development certificate or pending request for this team. To reuse an existing certificate, enter its .p12 file and password in Settings, then enable Use with Apple ID. If the private key is lost, manage the old certificate or request in Xcode or your Apple Developer account.".to_owned(),
+                    retryable: false,
+                    ..err
+                }
+            } else {
+                err
+            }
+        })?;
+        listed?;
+        Err(QlError::new(
+            ErrorCode::AppleDevelopmentCertificateUnavailable,
+            "Apple has not returned a valid certificate for the saved signing key. Wait for the request to finish, then try again.",
+            false,
+        ))
     }
 
     /// Registers `bundle_id` as an App ID if needed and downloads a fresh `.mobileprovision`.
@@ -513,7 +527,7 @@ fn quota_after_add(previous: Option<i64>, response: &Dictionary) -> Option<i64> 
         .map(|remaining| remaining.max(0))
 }
 
-fn generate_development_key() -> Result<SecretString, QlError> {
+pub fn generate_development_key() -> Result<SecretString, QlError> {
     let mut rng = rand::thread_rng();
     let key = RsaPrivateKey::new(&mut rng, 2048).map_err(certificate_error)?;
     let pem = key
@@ -524,7 +538,7 @@ fn generate_development_key() -> Result<SecretString, QlError> {
 
 fn find_matching_cert(
     response: &Dictionary,
-    public_key: &RsaPublicKey,
+    public_key: &[u8],
     now: DateTime<Utc>,
 ) -> Option<(Vec<u8>, String, DateTime<Utc>)> {
     response
@@ -536,13 +550,9 @@ fn find_matching_cert(
             let der = item.get("certContent")?.as_data()?;
             let cert = X509Certificate::from_der(der).ok()?;
             let expires_at = cert.validity_not_after();
-            if cert.key_algorithm() != Some(KeyAlgorithm::Rsa)
-                || cert.validity_not_before() > now
+            if cert.validity_not_before() > now
                 || expires_at <= now
-                || RsaPublicKey::from_pkcs1_der(&cert.public_key_data())
-                    .ok()
-                    .as_ref()
-                    != Some(public_key)
+                || cert.public_key_data().as_ref() != public_key
             {
                 return None;
             }
@@ -553,6 +563,12 @@ fn find_matching_cert(
                 .unwrap_or_default();
             Some((der.to_vec(), serial.to_owned(), expires_at))
         })
+}
+
+fn development_certificate_conflict(err: &QlError) -> bool {
+    let message = err.message.to_ascii_lowercase();
+    message.contains("pending certificate request")
+        || (message.contains("already have") && message.contains("development certificate"))
 }
 
 fn certificate_error(error: impl std::fmt::Display) -> QlError {
@@ -567,7 +583,6 @@ fn certificate_error(error: impl std::fmt::Display) -> QlError {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use rsa::traits::PublicKeyParts;
 
     #[test]
     fn registering_an_app_id_uses_the_returned_quota_or_spends_one() {
@@ -594,13 +609,24 @@ mod tests {
     }
 
     #[test]
-    fn selects_only_a_matching_current_certificate() {
-        let mut rng = rand::thread_rng();
-        let rsa_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let pem = SecretString::new(rsa_key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string());
-        let public_key = RsaPublicKey::from(&rsa_key);
+    fn recognizes_the_development_certificate_conflict_without_conflating_other_errors() {
+        let conflict = QlError::new(
+            ErrorCode::AppleGrandSlamUnavailable,
+            "You already have a current iOS Development certificate or a pending certificate request.",
+            false,
+        );
+        assert!(development_certificate_conflict(&conflict));
+        assert!(!development_certificate_conflict(&map_apple_error(
+            7460,
+            "App ID limit reached"
+        )));
+    }
 
-        let kp = KeyPair::from_pem(pem.expose()).unwrap();
+    #[test]
+    fn selects_only_a_matching_current_certificate() {
+        let key = generate_development_key().unwrap();
+        let kp = KeyPair::from_pem(key.expose()).unwrap();
+        let public_key = kp.der_bytes();
         let cert = CertificateParams::default().self_signed(&kp).unwrap();
         let cert_der = cert.der().to_vec();
 
@@ -617,11 +643,11 @@ mod tests {
         );
 
         let current = Utc::now();
-        let matched = find_matching_cert(&resp, &public_key, current).unwrap();
+        let matched = find_matching_cert(&resp, public_key, current).unwrap();
         assert_eq!(matched.0, cert_der);
         assert_eq!(matched.1, "ABC123");
-        assert!(find_matching_cert(&resp, &public_key, matched.2).is_none());
-        let other_key = RsaPublicKey::new(public_key.n().clone(), 3_u8.into()).unwrap();
-        assert!(find_matching_cert(&resp, &other_key, current).is_none());
+        assert!(find_matching_cert(&resp, public_key, matched.2).is_none());
+        let other_key = KeyPair::generate().unwrap();
+        assert!(find_matching_cert(&resp, other_key.der_bytes(), current).is_none());
     }
 }

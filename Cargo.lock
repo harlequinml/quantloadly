@@ -2771,6 +2771,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "cryptographic-message-syntax",
+ "pkcs8",
  "plist",
  "ql-ipa",
  "ql-types",

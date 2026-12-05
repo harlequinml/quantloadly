@@ -244,6 +244,20 @@ fn prepare_profile<'a>(
     })
 }
 
+/// Reads the private key from an exported signing identity for Apple ID signing.
+pub fn development_key_from_p12(
+    p12_bytes: &[u8],
+    password: &SecretString,
+) -> Result<SecretString, QlError> {
+    use pkcs8::{EncodePrivateKey, LineEnding};
+
+    let (_, key) = parse_pfx_data(p12_bytes, password.expose()).map_err(map_sign_err)?;
+    let pem = key
+        .to_pkcs8_pem(LineEnding::LF)
+        .map_err(|error| signing_error(format!("failed to encode .p12 signing key: {error}")))?;
+    Ok(SecretString::new(pem.to_string()))
+}
+
 fn load_signing_key(
     identity: &SigningIdentity<'_>,
 ) -> Result<Option<(CapturedX509Certificate, InMemoryPrivateKey)>, QlError> {

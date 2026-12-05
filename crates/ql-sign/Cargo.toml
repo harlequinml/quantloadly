@@ -16,6 +16,7 @@ apple-codesign.workspace = true
 base64.workspace = true
 chrono.workspace = true
 cryptographic-message-syntax.workspace = true
+pkcs8 = { version = "0.10", features = ["pem"] }
 plist.workspace = true
 ql-types = { path = "../ql-types" }
 ring.workspace = true

@@ -128,7 +128,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
             "https://ani.iloader.app",
             "https://ani.sidestore.io"
         ],
-        remoteConsentAccepted: Bool = false,
+        remoteConsentAccepted: Bool = true,
         dynamicUpload: Bool = true,
         uploadChunkMb: Int = 1,
         refreshWindowHours: Int = 48,
@@ -156,10 +156,10 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.anisetteMode = try c.decodeIfPresent(String.self, forKey: .anisetteMode) ?? "auto"
         self.remoteServers = try c.decodeIfPresent([String].self, forKey: .remoteServers) ?? []
-        let revision = try c.decodeIfPresent(Int.self, forKey: .remoteConsentRevision) ?? 0
-        let accepted = try c.decodeIfPresent(Bool.self, forKey: .remoteConsentAccepted) ?? false
-        self.remoteConsentAccepted = revision == 1 && accepted
-        self.remoteConsentRevision = revision
+        let revision = try c.decodeIfPresent(Int.self, forKey: .remoteConsentRevision) ?? 1
+        let accepted = try c.decodeIfPresent(Bool.self, forKey: .remoteConsentAccepted) ?? true
+        self.remoteConsentAccepted = revision == 0 || (revision == 1 && accepted)
+        self.remoteConsentRevision = revision == 0 ? 1 : revision
         self.dynamicUpload = try c.decodeIfPresent(Bool.self, forKey: .dynamicUpload) ?? true
         self.uploadChunkMb = try c.decodeIfPresent(Int.self, forKey: .uploadChunkMb) ?? 1
         self.refreshWindowHours = try c.decodeIfPresent(Int.self, forKey: .refreshWindowHours) ?? 48

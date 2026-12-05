@@ -4,6 +4,19 @@ import Testing
 
 @Suite("QuantloadlyIPC End-to-End Tests")
 struct IPCClientTests {
+    @Test("Remote Anisette defaults on and preserves an explicit opt-out")
+    func remoteAnisetteDefault() throws {
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        #expect(AppSettingsDTO().remoteConsentAccepted)
+
+        let optedOut = AppSettingsDTO(remoteConsentAccepted: false)
+        #expect(try !decoder.decode(AppSettingsDTO.self, from: encoder.encode(optedOut)).remoteConsentAccepted)
+
+        let legacy = Data(#"{"remote_consent_accepted":false,"remote_consent_revision":0}"#.utf8)
+        #expect(try decoder.decode(AppSettingsDTO.self, from: legacy).remoteConsentAccepted)
+    }
+
     private static func daemonBinaryPath() throws -> String {
         if let env = ProcessInfo.processInfo.environment["QUANTLOADLYD_BIN"], !env.isEmpty {
             return env

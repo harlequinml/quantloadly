@@ -73,6 +73,7 @@ public final class AppViewModel {
     public var hookingRuntimePath: String = UserDefaults.standard.string(forKey: "ql.hookingRuntimePath") ?? ""
     public var p12Path: String = ""
     public var p12Password: String = ""
+    public var reuseDevelopmentP12 = false
     public var mobileprovisionPath: String = ""
 
     // Job & Logs
@@ -294,7 +295,10 @@ public final class AppViewModel {
         ]
 
         let export = signingMode == .exportIpa
-        let exportAccount = exportSigned && useAppleIDForExport && p12Path.isEmpty ? selectedAppleId : nil
+        let useDevelopmentP12 = reuseDevelopmentP12
+            && (signingMode == .appleIdSideload || (export && exportSigned && useAppleIDForExport))
+        let exportAccount = exportSigned && useAppleIDForExport && (p12Path.isEmpty || useDevelopmentP12)
+            ? selectedAppleId : nil
         let jobAccount = export ? exportAccount : selectedAppleId
         return [
             "ipa_path": ipaPath,
@@ -306,6 +310,7 @@ public final class AppViewModel {
             "apple_id": jobAccount ?? NSNull(),
             "p12_path": p12Path.isEmpty ? NSNull() : p12Path,
             "p12_password": p12Password.isEmpty ? NSNull() : p12Password,
+            "reuse_development_p12": useDevelopmentP12,
             "mobileprovision_path": mobileprovisionPath.isEmpty ? NSNull() : mobileprovisionPath,
             "custom_entitlements_path": NSNull(),
             "recipe": recipe,

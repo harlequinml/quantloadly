@@ -118,6 +118,26 @@ impl LocalVaultSecretStore {
         Ok(Self::new(crate::app_support_dir()?))
     }
 
+    /// Stores a candidate only if the vault entry is still absent.
+    pub fn get_or_insert_secret(
+        &self,
+        service: &str,
+        account: &str,
+        candidate: SecretString,
+    ) -> Result<SecretString, QlError> {
+        let _lock = self.lock()?;
+        let map = self.read_map()?;
+        let create_key = map.is_none();
+        let mut map = map.unwrap_or_default();
+        let key = format!("{service}\0{account}");
+        if let Some(stored) = map.get(&key) {
+            return Ok(SecretString::new(stored.0.clone()));
+        }
+        map.insert(key, StoredValue(candidate.expose().to_owned()));
+        self.write_map(&map, create_key)?;
+        Ok(candidate)
+    }
+
     /// Deletes matching entries in one locked vault update.
     pub fn delete_matching(
         &self,
@@ -522,6 +542,27 @@ mod tests {
 
     fn device_store(path: &Path, secret: &[u8]) -> LocalVaultSecretStore {
         LocalVaultSecretStore::new_with_device_secret(path.to_path_buf(), secret)
+    }
+
+    #[test]
+    fn signing_key_candidates_do_not_overwrite_an_existing_vault_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = device_store(dir.path(), b"fixture device");
+        let second = device_store(dir.path(), b"fixture device");
+        for (store, candidate) in [(&first, "first key"), (&second, "second key")] {
+            let key = store
+                .get_or_insert_secret("test", "devkey", SecretString::new(candidate.to_owned()))
+                .unwrap();
+            assert_eq!(key.expose(), "first key");
+        }
+        assert_eq!(
+            first
+                .get_secret("test", "devkey")
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "first key"
+        );
     }
 
     proptest! {

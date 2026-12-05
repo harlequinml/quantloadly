@@ -123,7 +123,8 @@ To uninstall:
 - **Login item does not appear or will not start** — approve Quantloadly in **System Settings → General → Login Items**, then relaunch the app. Registration may require a signed app bundle.
 - **macOS blocks an ad-hoc build** — local builds are not notarized or Gatekeeper-validated. Prefer building from source. If you choose to run an ad-hoc build, use macOS's documented approval flow only after verifying that you trust the source and artifact; do not disable Gatekeeper globally.
 - **No device found** — unlock the iPhone/iPad, tap **Trust** on the device, check the cable, and confirm the device is visible in Finder. Wi-Fi installs require the device to have been paired over USB first.
-- **Apple ID sign-in fails or stalls** — complete the consent prompt for the Remote Anisette service, then finish the 2FA challenge on a trusted device or by SMS.
+- **Apple ID sign-in fails or stalls** — check the Remote Anisette provider in Settings, then finish the 2FA challenge on a trusted device or by SMS. Remote Anisette is enabled by default and can be turned off in Settings.
+- **Apple reports an existing development certificate or pending request** — to reuse the certificate, enter its exported `.p12` file and password in Settings and enable **Use with Apple ID**. If you no longer have its private key, manage the old certificate or request in Xcode or your Apple Developer account before trying again.
 - **Vault cannot be opened after moving state** — the vault key is bound to the Mac's hardware UUID. State copied from another Mac cannot be decrypted; start with fresh state.
 
 ## Security

@@ -191,6 +191,7 @@ fn request(ipa_path: PathBuf, signing_mode: SigningMode) -> JobRequest {
         apple_id: None,
         p12_path: None,
         p12_password: None,
+        reuse_development_p12: false,
         mobileprovision_path: None,
         custom_entitlements_path: None,
         recipe: PatchRecipe::default(),

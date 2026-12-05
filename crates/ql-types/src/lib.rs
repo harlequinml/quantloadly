@@ -47,6 +47,7 @@ pub enum ErrorCode {
     AppleAccountLocked,
     AppleTwoFactorFailed,
     AppleSmsUnavailable,
+    AppleDevelopmentCertificateUnavailable,
     // Device
     DeviceUntrusted,
     DeviceLocked,

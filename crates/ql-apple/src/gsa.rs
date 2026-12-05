@@ -116,13 +116,16 @@ pub struct GrandSlamClient {
 impl GrandSlamClient {
     pub async fn connect(client_info: String, user_agent: String) -> Result<Self, QlError> {
         let profile = ProtocolProfile::compiled_default()?;
-        let http = apple_http_builder().build().map_err(|e| {
-            QlError::new(
-                ErrorCode::AppleGrandSlamUnavailable,
-                format!("failed to create Apple HTTP client: {e}"),
-                true,
-            )
-        })?;
+        let http = apple_http_builder()
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(|e| {
+                QlError::new(
+                    ErrorCode::AppleGrandSlamUnavailable,
+                    format!("failed to create Apple HTTP client: {e}"),
+                    true,
+                )
+            })?;
 
         let _ = validate_apple_url(URL_BAG_ENDPOINT)?;
         let resp = http
@@ -296,7 +299,7 @@ impl GrandSlamClient {
         password: &SecretString,
         cpd: &Dictionary,
         anisette_http_headers: &HeaderMap,
-        prefer_sms: bool,
+        delivery: Option<TwoFactorMethod>,
     ) -> Result<LoginOutcome, QlError> {
         let gs_url = self.url("gsService")?;
         let srp_client = srp::Client::<G2048, Sha256>::new_with_options(false);
@@ -431,22 +434,18 @@ impl GrandSlamClient {
                 user_agent: self.user_agent.clone(),
                 url_bag: self.url_bag.clone(),
                 anisette_binding: None,
-                method: if prefer_sms {
-                    TwoFactorMethod::Sms
-                } else {
-                    TwoFactorMethod::TrustedDevice
-                },
+                method: delivery.unwrap_or(TwoFactorMethod::TrustedDevice),
                 trusted_phones: Vec::new(),
                 selected_phone_id: None,
                 selected_phone_mode: "sms".to_owned(),
                 scnt: None,
                 apple_session_id: None,
             };
-            if prefer_sms {
+            if delivery == Some(TwoFactorMethod::Sms) {
                 info!("Apple ID requires 2FA; requesting SMS delivery per user preference");
                 self.request_sms_2fa_code(&mut pending, None, anisette_http_headers)
                     .await?;
-            } else {
+            } else if delivery == Some(TwoFactorMethod::TrustedDevice) {
                 if hsc != Some(409) {
                     let push_url = self.url("trustedDeviceSecondaryAuth")?;
                     self.send_2fa_get(
@@ -480,8 +479,10 @@ impl GrandSlamClient {
                 apple_session_id: None,
             };
             info!("Apple ID requires SMS 2FA verification");
-            self.request_sms_2fa_code(&mut pending, None, anisette_http_headers)
-                .await?;
+            if delivery.is_some() {
+                self.request_sms_2fa_code(&mut pending, None, anisette_http_headers)
+                    .await?;
+            }
             return Ok(LoginOutcome::NeedsTwoFactor(Box::new(pending)));
         }
 
@@ -617,12 +618,28 @@ impl GrandSlamClient {
         anisette_http_headers: &HeaderMap,
     ) -> Result<(), QlError> {
         let _ = validate_apple_url(GSA_VERIFY_PHONE_URL)?;
+        self.request_sms_2fa_code_at(
+            GSA_VERIFY_PHONE_URL,
+            pending,
+            requested_phone_id,
+            anisette_http_headers,
+        )
+        .await
+    }
+
+    async fn request_sms_2fa_code_at(
+        &self,
+        endpoint: &str,
+        pending: &mut PendingTwoFactor,
+        requested_phone_id: Option<u64>,
+        anisette_http_headers: &HeaderMap,
+    ) -> Result<(), QlError> {
         if pending.trusted_phones.is_empty() {
             self.fetch_trusted_phone_numbers(pending, anisette_http_headers)
                 .await?;
         }
 
-        let (mut used_id, mut used_mode) =
+        let (used_id, mut used_mode) =
             resolve_phone_choice(&pending.trusted_phones, requested_phone_id)?;
 
         let headers = self.build_gsa_json_headers(
@@ -640,7 +657,7 @@ impl GrandSlamClient {
 
         let resp = self
             .http
-            .put(GSA_VERIFY_PHONE_URL)
+            .put(endpoint)
             .headers(headers)
             .json(&payload)
             .send()
@@ -653,78 +670,33 @@ impl GrandSlamClient {
                 )
             })?;
         capture_session_headers(resp.headers(), pending);
-        let mut status = resp.status();
-        let mut body = read_response_text(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
-
-        // Handle HTTP 412 with updated trustedPhoneNumbers at most once (never loop).
-        if status.as_u16() == 412
-            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&body)
-        {
-            let phones = parse_trusted_phones(&val);
+        let status = resp.status();
+        let body = read_response_text(resp, ErrorCode::AppleSmsUnavailable)
+            .await
+            .map_err(|error| QlError {
+                retryable: false,
+                ..error
+            })?;
+        if let Ok(response) = serde_json::from_str::<serde_json::Value>(&body) {
+            let phones = parse_trusted_phones(&response);
             if !phones.is_empty() {
                 pending.trusted_phones = phones;
-                let (retry_id, retry_mode) =
-                    resolve_phone_choice(&pending.trusted_phones, requested_phone_id)?;
-                if (retry_id, retry_mode.as_str()) != (used_id, used_mode.as_str()) {
-                    used_id = retry_id;
-                    used_mode = retry_mode;
-                    let retry_headers = self.build_gsa_json_headers(
-                        &pending.adsid,
-                        &pending.gs_idms_token,
-                        pending.scnt.as_deref(),
-                        pending.apple_session_id.as_deref(),
-                        anisette_http_headers,
-                        true,
-                    );
-                    let retry_payload = serde_json::json!({
-                        "phoneNumber": { "id": used_id },
-                        "mode": used_mode,
-                    });
-                    let retry_resp = self
-                        .http
-                        .put(GSA_VERIFY_PHONE_URL)
-                        .headers(retry_headers)
-                        .json(&retry_payload)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            QlError::new(
-                                ErrorCode::AppleSmsUnavailable,
-                                format!("SMS 2FA follow-up request failed: {e}"),
-                                false,
-                            )
-                        })?;
-                    capture_session_headers(retry_resp.headers(), pending);
-                    status = retry_resp.status();
-                    body = read_response_text(retry_resp, ErrorCode::AppleGrandSlamUnavailable)
-                        .await?;
-                }
+            }
+            if let Some(mode) = response
+                .get("mode")
+                .and_then(serde_json::Value::as_str)
+                .filter(|mode| !mode.is_empty())
+            {
+                used_mode = mode.to_owned();
             }
         }
 
+        // A delivery request may already have triggered an SMS even if its response failed.
         if !status.is_success() {
             let detail = extract_apple_service_error(&body).unwrap_or_else(|| {
                 format!("Apple rejected SMS 2FA request (HTTP {})", status.as_u16())
             });
             return Err(QlError::new(ErrorCode::AppleSmsUnavailable, detail, false));
-        }
-
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-            let phones = parse_trusted_phones(&val);
-            if !phones.is_empty() && pending.trusted_phones.is_empty() {
-                if let Some(matched) = phones.iter().find(|p| p.id == used_id).or(phones.first()) {
-                    used_id = matched.id;
-                    used_mode = matched.push_mode.clone();
-                }
-                pending.trusted_phones = phones;
-            }
-            if let Some(resp_mode) = val
-                .get("mode")
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                used_mode = resp_mode.to_owned();
-            }
         }
 
         pending.method = TwoFactorMethod::Sms;
@@ -1178,6 +1150,94 @@ mod tests {
         assert!(resolve_phone_choice(&[], None).is_err());
         assert!(resolve_phone_choice(std::slice::from_ref(&phone), Some(1)).is_err());
         assert!(matches!(resolve_phone_choice(&[phone], None), Ok((7, _))));
+    }
+
+    #[tokio::test]
+    async fn sms_precondition_response_does_not_send_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}/verify/phone", listener.local_addr()?);
+        let respond = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await?;
+            assert!(line.starts_with("PUT /verify/phone "));
+            let mut length = 0;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await? == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or_default();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).await?;
+            let body =
+                r#"{"trustedPhoneNumbers":[{"id":2,"pushMode":"sms","lastTwoDigits":"12"}]}"#;
+            reader.get_mut().write_all(format!(
+                "HTTP/1.1 412 Precondition Failed\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ).as_bytes()).await?;
+            Ok::<_, std::io::Error>(listener)
+        });
+        let client = GrandSlamClient {
+            http: reqwest::Client::builder()
+                .retry(reqwest::retry::never())
+                .timeout(std::time::Duration::from_secs(2))
+                .no_proxy()
+                .build()?,
+            profile: ProtocolProfile::compiled_default()?,
+            client_info: String::new(),
+            user_agent: String::new(),
+            url_bag: Dictionary::new(),
+        };
+        let mut pending = PendingTwoFactor {
+            apple_id: "test@example.invalid".to_owned(),
+            password: SecretString::new("fixture".to_owned()),
+            adsid: String::new(),
+            gs_idms_token: String::new(),
+            client_info: String::new(),
+            user_agent: String::new(),
+            url_bag: Dictionary::new(),
+            anisette_binding: None,
+            method: TwoFactorMethod::TrustedDevice,
+            trusted_phones: vec![TrustedPhoneNumber {
+                id: 1,
+                display: "fixture".to_owned(),
+                push_mode: "sms".to_owned(),
+            }],
+            selected_phone_id: None,
+            selected_phone_mode: "sms".to_owned(),
+            scnt: None,
+            apple_session_id: None,
+        };
+        let Err(error) = client
+            .request_sms_2fa_code_at(&endpoint, &mut pending, None, &HeaderMap::new())
+            .await
+        else {
+            return Err(std::io::Error::other("412 is not a successful delivery").into());
+        };
+        assert!(error.message.contains("412"));
+        assert!(!error.retryable);
+        assert!(matches!(
+            resolve_phone_choice(&pending.trusted_phones, None),
+            Ok((2, _))
+        ));
+        assert_eq!(pending.method, TwoFactorMethod::TrustedDevice);
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                respond.await??.accept()
+            )
+            .await
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]

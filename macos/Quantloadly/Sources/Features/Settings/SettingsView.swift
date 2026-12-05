@@ -162,7 +162,7 @@ public struct SettingsView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
-                if vm.exportSigned && vm.p12Path.isEmpty && vm.selectedAppleId != nil {
+                if vm.exportSigned && (vm.p12Path.isEmpty || vm.reuseDevelopmentP12) && vm.selectedAppleId != nil {
                     QLSettingsRow("Use selected Apple ID", subtitle: "When off, use local ad-hoc signing") {
                         Toggle("", isOn: $vm.useAppleIDForExport)
                             .toggleStyle(.switch)
@@ -233,6 +233,8 @@ public struct SettingsView: View {
                         SecureField("Certificate password", text: $vm.p12Password)
                             .textFieldStyle(.roundedBorder)
                     }
+                    Toggle("Use with Apple ID", isOn: $vm.reuseDevelopmentP12)
+                        .help("Reuse this development certificate and let Apple generate provisioning profiles.")
                     HStack(spacing: QLSpacing.md) {
                         Text("Provisioning")
                             .font(.callout)

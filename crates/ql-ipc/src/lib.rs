@@ -1144,7 +1144,7 @@ async fn dispatch_request(
                     ))
                 }
                 Err(err) => {
-                    state.pending_2fa.finish(session_id, None).await;
+                    state.pending_2fa.finish(session_id, Some(pending)).await;
                     Some(domain_error_response(id, -32040, err))
                 }
             }

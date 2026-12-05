@@ -12,7 +12,7 @@ use ql_anisette::{
     AnisetteHeaders, AnisetteMode, AnisetteV3State, DEFAULT_REMOTE_SERVERS, RemoteClientInfo,
     RemoteV3AnisetteProvider,
 };
-use ql_apple::developer::DeveloperClient;
+use ql_apple::developer::{DeveloperClient, generate_development_key};
 use ql_apple::gsa::{
     AuthenticatedSession, GrandSlamClient, LoginOutcome, PendingTwoFactor, TwoFactorMethod,
 };
@@ -240,6 +240,32 @@ fn team_scoped_bundle_id(bundle_id: &str, team_id: &str) -> String {
     }
 }
 
+fn prepare_apple_id_bundle(
+    app_dir: &Path,
+    team_id: &str,
+    has_custom_bundle_id: bool,
+) -> Result<PreflightReport, QlError> {
+    let report = analyze_app_bundle(app_dir, true)?;
+    if has_custom_bundle_id {
+        return Ok(report);
+    }
+
+    let scoped = team_scoped_bundle_id(&report.bundle_id, team_id);
+    if scoped == report.bundle_id {
+        return Ok(report);
+    }
+
+    apply_patch_recipe(
+        app_dir,
+        &PatchRecipe {
+            custom_bundle_id: Some(scoped),
+            ..PatchRecipe::default()
+        },
+    )?;
+    // The bundle ID patch also changes the extension IDs used to look up profiles.
+    analyze_app_bundle(app_dir, true)
+}
+
 /// Starts Apple ID login via GrandSlam SRP-6a.
 pub async fn start_apple_login(
     store: &StateStore,
@@ -256,7 +282,17 @@ pub async fn start_apple_login(
     anisette.insert_into_headers(&mut hdrs)?;
     let mut outcome = context
         .gs
-        .login_srp(apple_id, password, &cpd, &hdrs, prefer_sms)
+        .login_srp(
+            apple_id,
+            password,
+            &cpd,
+            &hdrs,
+            Some(if prefer_sms {
+                TwoFactorMethod::Sms
+            } else {
+                TwoFactorMethod::TrustedDevice
+            }),
+        )
         .await?;
     if let LoginOutcome::NeedsTwoFactor(pending) = &mut outcome {
         pending.anisette_binding = Some((context.base_url, context.state.device_id));
@@ -337,7 +373,7 @@ pub async fn complete_apple_2fa(
     anisette2.insert_into_headers(&mut hdrs2)?;
     match ctx
         .gs
-        .login_srp(&pending.apple_id, &pending.password, &cpd2, &hdrs2, false)
+        .login_srp(&pending.apple_id, &pending.password, &cpd2, &hdrs2, None)
         .await?
     {
         LoginOutcome::Authenticated(sess) => {
@@ -356,9 +392,9 @@ pub async fn complete_apple_2fa(
 pub struct AppSettings {
     pub anisette_mode: AnisetteMode,
     pub remote_servers: Vec<String>,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub remote_consent_accepted: bool,
-    #[serde(default)]
+    #[serde(default = "remote_consent_revision")]
     pub remote_consent_revision: u8,
     pub dynamic_upload: bool,
     pub upload_chunk_mb: usize,
@@ -374,7 +410,9 @@ pub struct AppSettings {
 
 impl AppSettings {
     pub fn has_remote_consent(&self) -> bool {
-        self.remote_consent_accepted && self.remote_consent_revision == 1
+        self.remote_consent_revision == 0
+            || (self.remote_consent_accepted
+                && self.remote_consent_revision == remote_consent_revision())
     }
 }
 
@@ -386,8 +424,8 @@ impl Default for AppSettings {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-            remote_consent_accepted: false,
-            remote_consent_revision: 0,
+            remote_consent_accepted: true,
+            remote_consent_revision: remote_consent_revision(),
             dynamic_upload: true,
             upload_chunk_mb: 1,
             refresh_window_hours: 48,
@@ -404,6 +442,10 @@ fn default_true() -> bool {
     true
 }
 
+fn remote_consent_revision() -> u8 {
+    1
+}
+
 /// Request payload for `job.start`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobRequest {
@@ -416,6 +458,8 @@ pub struct JobRequest {
     pub apple_id: Option<String>,
     pub p12_path: Option<PathBuf>,
     pub p12_password: Option<String>,
+    #[serde(default)]
+    pub reuse_development_p12: bool,
     pub mobileprovision_path: Option<PathBuf>,
     pub custom_entitlements_path: Option<PathBuf>,
     pub recipe: PatchRecipe,
@@ -770,26 +814,53 @@ async fn authenticate_and_sign_apple_id(
     }
 
     let key_account = format!("devkey:{apple_id}:{}", team.team_id);
-    let existing_key = secrets.get_secret(KEYCHAIN_SERVICE, &key_account)?;
-    let issued = dev
-        .issue_development_certificate(&team.team_id, existing_key.as_ref(), &hdrs)
-        .await?;
-    secrets.set_secret(KEYCHAIN_SERVICE, &key_account, &issued.private_key_pem)?;
-
-    let post_patch = analyze_app_bundle(app_dir, true)?;
-    let signed_bundle_id = if req.recipe.custom_bundle_id.is_some() {
-        post_patch.bundle_id.clone()
+    let signing_key = if req.reuse_development_p12 {
+        let path = req.p12_path.clone().ok_or_else(|| {
+            QlError::new(
+                ErrorCode::ConfigInvalid,
+                "Choose a .p12 file in Settings first.",
+                false,
+            )
+        })?;
+        let password = SecretString::new(req.p12_password.clone().unwrap_or_default());
+        tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(path).map_err(|err| {
+                QlError::new(
+                    ErrorCode::ConfigInvalid,
+                    format!("Failed reading .p12 certificate: {err}"),
+                    false,
+                )
+            })?;
+            ql_sign::development_key_from_p12(&bytes, &password)
+        })
+        .await
+        .map_err(join_err)??
+    } else if let Some(key) = secrets.get_secret(KEYCHAIN_SERVICE, &key_account)? {
+        key
     } else {
-        let scoped = team_scoped_bundle_id(&post_patch.bundle_id, &team.team_id);
-        if scoped != post_patch.bundle_id {
-            let bid_recipe = PatchRecipe {
-                custom_bundle_id: Some(scoped.clone()),
-                ..PatchRecipe::default()
-            };
-            apply_patch_recipe(app_dir, &bid_recipe)?;
-        }
-        scoped
+        let candidate = tokio::task::spawn_blocking(generate_development_key)
+            .await
+            .map_err(join_err)??;
+        secrets.get_or_insert_secret(KEYCHAIN_SERVICE, &key_account, candidate)?
     };
+    let issued = dev
+        .issue_development_certificate(
+            &team.team_id,
+            &signing_key,
+            !req.reuse_development_p12,
+            &hdrs,
+        )
+        .await?;
+    if req.reuse_development_p12 {
+        secrets.set_secret(KEYCHAIN_SERVICE, &key_account, &issued.private_key_pem)?;
+    }
+
+    let post_patch = prepare_apple_id_bundle(
+        app_dir,
+        &team.team_id,
+        req.recipe.custom_bundle_id.is_some(),
+    )?;
+    let signed_bundle_id = post_patch.bundle_id;
 
     let main_prof = dev
         .ensure_app_id_and_profile(
@@ -800,8 +871,6 @@ async fn authenticate_and_sign_apple_id(
         )
         .await?;
 
-    // The patched bundle already carries the plugin list; re-scanning the whole
-    // app after profile download adds latency without changing that list.
     let mut remaining_app_ids = main_prof.remaining_app_ids;
     let mut plugin_profiles: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for plugin in &post_patch.plugins {
@@ -1185,6 +1254,19 @@ pub async fn run_sideload_job(
         ));
     }
 
+    if req.reuse_development_p12
+        && (req.p12_path.is_none()
+            || req.apple_id.is_none()
+            || !(req.signing_mode == SigningMode::AppleIdSideload
+                || (req.signing_mode == SigningMode::ExportIpa && req.export_signed)))
+    {
+        return Err(QlError::new(
+            ErrorCode::ConfigInvalid,
+            "Reusing a development certificate requires a .p12 file and Apple ID signing.",
+            false,
+        ));
+    }
+
     // Fast path: Normal Install preserves original IPA bytes untouched
     if req.signing_mode == SigningMode::NormalInstall {
         let udid = req.target_udid.as_deref().ok_or_else(|| {
@@ -1294,7 +1376,9 @@ pub async fn run_sideload_job(
             None => None,
         };
 
-        if let Some(p12_path) = &req.p12_path {
+        if let Some(p12_path) = &req.p12_path
+            && !req.reuse_development_p12
+        {
             on_progress(StageProgress {
                 stage: "signing".to_owned(),
                 percent: 55,
@@ -1718,6 +1802,7 @@ pub async fn refresh_due_apps(
             apple_id: Some(app.apple_id.clone()),
             p12_path: None,
             p12_password: None,
+            reuse_development_p12: false,
             mobileprovision_path: None,
             custom_entitlements_path: None,
             recipe,
@@ -1793,6 +1878,19 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn remote_anisette_defaults_on_but_respects_an_explicit_opt_out() {
+        let defaults = AppSettings::default();
+        assert!(defaults.has_remote_consent());
+        let mut saved = serde_json::to_value(defaults).unwrap();
+        saved["remote_consent_accepted"] = false.into();
+        let opted_out: AppSettings = serde_json::from_value(saved.clone()).unwrap();
+        assert!(!opted_out.has_remote_consent());
+        saved["remote_consent_revision"] = 0.into();
+        let legacy_default: AppSettings = serde_json::from_value(saved).unwrap();
+        assert!(legacy_default.has_remote_consent());
+    }
     use proptest::prelude::*;
 
     proptest! {
@@ -1867,6 +1965,37 @@ mod tests {
         assert_eq!(
             team_scoped_bundle_id("com.example.BTEAM123", "TEAM123"),
             "com.example.BTEAM123.TEAM123"
+        );
+    }
+
+    #[test]
+    fn apple_id_provisioning_uses_the_ids_written_to_the_extensions() {
+        let app = tempfile::tempdir().unwrap();
+        let plugin = app.path().join("PlugIns/Widget.appex");
+        std::fs::create_dir_all(&plugin).unwrap();
+        for (directory, id) in [
+            (app.path(), "com.example.fixture"),
+            (plugin.as_path(), "com.example.fixture.Widget"),
+        ] {
+            std::fs::write(
+                directory.join("Info.plist"),
+                format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"#
+                ),
+            )
+            .unwrap();
+        }
+        let report = prepare_apple_id_bundle(app.path(), "TEAM123", false).unwrap();
+        assert_eq!(report.bundle_id, "com.example.fixture.TEAM123");
+        assert_eq!(report.plugins.len(), 1);
+        assert_eq!(
+            report.plugins[0].bundle_id,
+            "com.example.fixture.TEAM123.Widget"
+        );
+        assert_eq!(
+            prepare_apple_id_bundle(app.path(), "TEAM123", false).unwrap(),
+            report
         );
     }
 
@@ -2194,6 +2323,7 @@ mod tests {
             apple_id: None, // triggers immediate AppleSessionExpired
             p12_path: None,
             p12_password: None,
+            reuse_development_p12: false,
             mobileprovision_path: None,
             custom_entitlements_path: None,
             recipe: PatchRecipe::default(),
