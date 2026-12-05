@@ -1,17 +1,29 @@
 import Foundation
 
-private struct BehaviorMismatch: Error {
+private struct BehaviorMismatch: LocalizedError {
     let message: String
 
     init(_ message: String) {
         self.message = message
     }
+
+    var errorDescription: String? { message }
 }
 
 @main
 enum ViewModelProbe {
     @MainActor
-    static func main() async throws {
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+
+    @MainActor
+    private static func run() async throws {
         guard let home = ProcessInfo.processInfo.environment["HOME"] else {
             throw BehaviorMismatch("Missing isolated home")
         }
@@ -24,6 +36,15 @@ enum ViewModelProbe {
             throw BehaviorMismatch("Bootstrap did not load expected settings and profile")
         }
 
+        switch CommandLine.arguments.dropFirst().first {
+        case "inspection": try await checkInspection(model, in: directory)
+        case "authentication": try await checkAuthentication(model, in: directory)
+        default: throw BehaviorMismatch("Expected inspection or authentication scenario")
+        }
+    }
+
+    @MainActor
+    private static func checkInspection(_ model: AppViewModel, in directory: URL) async throws {
         let slow = directory.appendingPathComponent("slow.ipa")
         let newest = directory.appendingPathComponent("newest.ipa")
         let ready = directory.appendingPathComponent("slow-ready")
@@ -54,6 +75,67 @@ enum ViewModelProbe {
         await model.inspectIPA(url: newest)
         guard model.preflight?.bundleId == "com.example.newest", model.errorBanner == nil else {
             throw BehaviorMismatch("A new selection did not recover from the previous failure")
+        }
+    }
+
+    @MainActor
+    private static func checkAuthentication(_ model: AppViewModel, in directory: URL) async throws {
+        let email = "fixture@example.invalid"
+        let blocked = await model.signInAppleID(email: email, password: "fixture", savePassword: false)
+        guard !blocked, model.pending2FASessionId == nil, model.authError?.contains("Remote Anisette") == true else {
+            throw BehaviorMismatch("Sign-in should require consent")
+        }
+
+        await model.allowRemoteAnisette()
+        guard model.settings.remoteConsentAccepted else {
+            throw BehaviorMismatch("Could not save Remote Anisette consent")
+        }
+        let signedIn = await model.signInAppleID(
+            email: email, password: "fixture", savePassword: false, preferSms: true
+        )
+        guard !signedIn, model.pending2FASessionId == "fixture-session", model.pending2FAMethod == "sms",
+              model.selectedPhoneId == 7, model.smsStatusMessage != nil else {
+            throw BehaviorMismatch("Sign-in did not expose the SMS challenge")
+        }
+
+        await model.requestSMS2FA(phoneId: 9)
+        guard model.selectedPhoneId == 9, model.smsStatusMessage != nil, model.authError == nil else {
+            throw BehaviorMismatch("Could not request SMS on the alternate phone")
+        }
+
+        let wrongCode = await model.submit2FA(code: "000000")
+        guard !wrongCode, model.pending2FASessionId == "fixture-session", model.authError == "Incorrect fixture code" else {
+            throw BehaviorMismatch("A wrong code should leave the challenge available for retry")
+        }
+        let expired = await model.submit2FA(code: "123456")
+        guard !expired, model.pending2FASessionId == nil, model.selectedPhoneId == nil,
+              model.trustedPhones.isEmpty, model.authError == "Fixture challenge expired" else {
+            throw BehaviorMismatch("An expired challenge should clear the current 2FA state")
+        }
+        let submittedAgain = await model.submit2FA(code: "123456")
+        guard !submittedAgain else {
+            throw BehaviorMismatch("An expired challenge accepted another code")
+        }
+
+        let deadline = ContinuousClock.now + .seconds(3)
+        let cancelled = directory.appendingPathComponent("challenge-cancelled")
+        while !FileManager.default.fileExists(atPath: cancelled.path) {
+            guard ContinuousClock.now < deadline else {
+                throw BehaviorMismatch("The view model did not cancel the expired challenge")
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let secondLogin = await model.signInAppleID(
+            email: email, password: "fixture", savePassword: false, preferSms: true
+        )
+        guard !secondLogin, model.pending2FASessionId == "fixture-session-2" else {
+            throw BehaviorMismatch("Sign-in did not recover after the expired challenge")
+        }
+        let authenticated = await model.submit2FA(code: "123456")
+        guard authenticated, model.pending2FASessionId == nil, model.authError == nil,
+              model.selectedAppleId == email, model.accounts.map(\.appleId) == [email] else {
+            throw BehaviorMismatch("Successful 2FA did not select the signed-in account")
         }
     }
 }

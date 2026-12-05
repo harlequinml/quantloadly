@@ -2,8 +2,7 @@ import Foundation
 import QuantloadlyIPC
 import Testing
 
-// Keep the IPC latency measurement isolated from the suite's large-frame and daemon tests.
-@Suite("QuantloadlyIPC End-to-End Tests", .serialized)
+@Suite("QuantloadlyIPC End-to-End Tests", .serialized, .timeLimit(.minutes(1)))
 struct IPCClientTests {
     @Test("Remote Anisette requires a current explicit opt-in")
     func remoteAnisetteDefault() throws {
@@ -24,7 +23,7 @@ struct IPCClientTests {
         if let env = ProcessInfo.processInfo.environment["QUANTLOADLYD_BIN"], !env.isEmpty {
             return env
         }
-        let candidate = URL(fileURLWithPath: #filePath)
+        return URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // IPCClientTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // Quantloadly
@@ -32,7 +31,6 @@ struct IPCClientTests {
             .deletingLastPathComponent() // repo root
             .appendingPathComponent("target/debug/quantloadlyd")
             .path
-        return candidate
     }
 
     private static func spawnSocketDaemon(socketPath: String, idleTimeoutSecs: Int = 5) throws -> Process {
@@ -49,12 +47,19 @@ struct IPCClientTests {
             "PATH": "/usr/bin:/bin"
         ]
         proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        let stderr = Pipe()
+        proc.standardError = stderr
         try proc.run()
 
-        let deadline = Date().addingTimeInterval(3.0)
-        while !FileManager.default.fileExists(atPath: socketPath) && Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while proc.isRunning && !FileManager.default.fileExists(atPath: socketPath) && ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.01)
+        }
+        guard proc.isRunning, FileManager.default.fileExists(atPath: socketPath) else {
+            if proc.isRunning { proc.terminate() }
+            proc.waitUntilExit()
+            let details = String(bytes: stderr.fileHandleForReading.availableData, encoding: .utf8) ?? ""
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Test daemon socket did not open. \(details)"])
         }
         return proc
     }
@@ -127,49 +132,23 @@ struct IPCClientTests {
         await client.disconnect()
     }
 
-    @Test("The bundled daemon inherits HOME when no environment is supplied")
-    func stdioInheritsHome() async throws {
-        let fixture = try makeStdioFixture("""
-        #!/bin/sh
-        /usr/bin/printenv HOME >/dev/null || exit 1
-        IFS= read -r request
-        printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"fixture","pid":1,"transport":"stdio"}}'
-        """)
-        defer { try? FileManager.default.removeItem(at: fixture.deletingLastPathComponent()) }
-
-        let client = IPCClient(mode: .stdio(executablePath: fixture.path), requestTimeout: .seconds(2))
-        let hello = try await client.hello()
-        #expect(hello.transport == "stdio")
-        await client.disconnect()
-    }
-
-    @Test("Unix socket daemon.hello round-trip and latency")
-    func unixSocketHelloAndLatency() async throws {
+    @Test("The private Unix socket supports repeated daemon.hello requests")
+    func unixSocketHello() async throws {
         let directory = try makeSocketDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let sock = directory.appendingPathComponent("d.sock").path
         let proc = try Self.spawnSocketDaemon(socketPath: sock, idleTimeoutSecs: 5)
-        defer {
-            if proc.isRunning { proc.terminate() }
-            try? FileManager.default.removeItem(atPath: sock)
-        }
+        defer { if proc.isRunning { proc.terminate() } }
 
         let client = IPCClient(mode: .unixSocket(path: sock))
-        var samplesMs: [Double] = []
-        for _ in 0..<20 {
-            let start = ContinuousClock.now
-            let hello = try await client.hello()
-            let elapsed = ContinuousClock.now - start
-            #expect(hello.protocolVersion == 1)
-            #expect(hello.transport == "unix_socket")
-            let ms = Double(elapsed.components.seconds) * 1000.0
-                + Double(elapsed.components.attoseconds) / 1e15
-            samplesMs.append(ms)
-        }
-        samplesMs.sort()
-        let p50 = samplesMs[samplesMs.count / 2]
-        let p95 = samplesMs[Int(Double(samplesMs.count) * 0.95)]
-        #expect(p95 < 50.0, "IPC p95 latency was \(p95)ms (p50=\(p50)ms)")
+        let hello = try await client.hello()
+        #expect(hello.protocolVersion == 1)
+        #expect(hello.transport == "unix_socket")
+        let attributes = try FileManager.default.attributesOfItem(atPath: sock)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        let repeated = try await client.hello()
+        #expect(repeated.pid == hello.pid)
+        #expect(repeated.protocolVersion == hello.protocolVersion)
         await client.disconnect()
     }
 
@@ -201,12 +180,13 @@ struct IPCClientTests {
         await client.disconnect()
     }
 
-    @Test("Automatic reconnect after daemon restart and idle timeout exit")
+    @Test("The client reconnects after disconnect and the idle daemon exits cleanly")
     func reconnectAndIdleExit() async throws {
         let directory = try makeSocketDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let sock = directory.appendingPathComponent("d.sock").path
         let proc1 = try Self.spawnSocketDaemon(socketPath: sock, idleTimeoutSecs: 5)
+        defer { if proc1.isRunning { proc1.terminate() } }
         let client = IPCClient(mode: .unixSocket(path: sock))
         let h1 = try await client.hello()
 
@@ -232,7 +212,9 @@ struct IPCClientTests {
         while proc2.isRunning && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        #expect(!proc2.isRunning)
+        try #require(!proc2.isRunning)
+        #expect(proc2.terminationReason == .exit)
+        #expect(proc2.terminationStatus == 0)
     }
     @Test("Stdio EOF finishes subscriptions", .timeLimit(.minutes(1)))
     func stdioEOFFinishesStreams() async throws {

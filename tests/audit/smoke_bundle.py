@@ -2,6 +2,7 @@
 """Test a built .app and optional local release artifacts without launching AppKit."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -14,6 +15,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 
 def run(arguments, *, env=None, timeout=20):
@@ -102,7 +104,7 @@ class BundleSmoke(unittest.TestCase):
         self.invoke_probe(explicit)
         self.assertFalse((self.home / "Library/Application Support/Quantloadly").exists())
 
-    def test_view_model_drops_stale_inspection_and_recovers(self):
+    def invoke_view_model_probe(self, scenario, expected_requests):
         project = Path(__file__).resolve().parents[2] / "macos/Quantloadly"
         sources = project / "Sources"
         probe = self.root / "view-model-probe"
@@ -117,18 +119,52 @@ class BundleSmoke(unittest.TestCase):
         shutil.copyfile(Path(__file__).with_name("mock_viewmodel_daemon.py"), mock)
         mock.chmod(0o700)
         # Foundation can resolve the login account's home even with HOME set.
-        # Block that home, host preferences and network in this headless probe.
+        # Block access to that home, host preferences, notifications and network.
         sandbox = r"""(version 1) (allow default)
           (deny file-read* file-write* (subpath (param "REAL_HOME")))
           (deny mach-lookup (global-name-regex #"^com\.apple\.cfprefsd"))
+          (deny mach-lookup (global-name-regex #"^com\.apple\.(distnoted|distributed_notifications)"))
           (deny network*)"""
         real_home = pwd.getpwuid(os.getuid()).pw_dir
-        run(["/usr/bin/sandbox-exec", "-D", f"REAL_HOME={real_home}", "-p", sandbox, probe],
+        run(["/usr/bin/sandbox-exec", "-D", f"REAL_HOME={real_home}", "-p", sandbox, probe, scenario],
             env=self.env)
         self.assertEqual((self.home / "requests").read_text().splitlines(), [
             "daemon.hello", "settings.get", "devices.list", "accounts.list", "apps.list",
-            "profile.status", "ipa.inspect", "ipa.inspect", "ipa.inspect", "ipa.inspect",
+            "profile.status", *expected_requests,
         ])
+
+    def test_view_model_drops_stale_inspection_and_recovers(self):
+        self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4)
+
+    def test_view_model_sms_sign_in_requires_consent_and_recovers_after_expiry(self):
+        self.invoke_view_model_probe("authentication", [
+            "settings.set", "accounts.login", "accounts.requestSms2fa",
+            "accounts.submit2fa", "accounts.submit2fa", "accounts.cancel2fa",
+            "accounts.login", "accounts.submit2fa", "settings.get", "devices.list",
+            "accounts.list", "apps.list", "profile.status",
+        ])
+
+    def test_bundled_cli_inspects_synthetic_ipa(self):
+        source = self.root / "main.c"
+        source.write_text("int main(void) { return 0; }\n")
+        executable = self.root / "Fixture"
+        run(["/usr/bin/clang", "-arch", "arm64", source, "-o", executable], env=self.env, timeout=60)
+        archive = self.root / "fixture.ipa"
+        with ZipFile(archive, "w") as ipa:
+            ipa.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({
+                "CFBundleIdentifier": "com.example.clifixture",
+                "CFBundleExecutable": "Fixture",
+                "CFBundleName": "CLI Fixture",
+                "CFBundleShortVersionString": "1.2.3",
+            }))
+            ipa.write(executable, "Payload/Fixture.app/Fixture")
+
+        report = json.loads(run([self.daemon, "cli", "inspect", archive], env=self.env))
+        self.assertEqual(report["bundle_id"], "com.example.clifixture")
+        self.assertEqual(report["version"], "1.2.3")
+        self.assertEqual(report["architectures"], ["arm64"])
+        self.assertFalse(report["is_encrypted"])
+        self.assertEqual(report["errors"], [])
 
     def test_bundle_metadata_and_nested_signatures(self):
         apps = [(self.app, "com.quantloadly.app", "Quantloadly"),
@@ -147,12 +183,35 @@ class BundleSmoke(unittest.TestCase):
             self.assertEqual(run(["/usr/bin/lipo", "-archs", binary], env=self.env).strip(), "arm64")
             run(["/usr/bin/codesign", "--verify", "--strict", binary], env=self.env)
         run(["/usr/bin/codesign", "--verify", "--deep", "--strict", self.app], env=self.env)
-        with (self.contents / "Library/LaunchAgents/com.quantloadly.app.agent.plist").open("rb") as stream:
-            agent = plistlib.load(stream)
-        self.assertEqual(agent["Label"], "com.quantloadly.app.agent")
-        self.assertEqual(agent["BundleProgram"], "Contents/MacOS/quantloadlyd")
         for filename in ["LICENSE", "THIRD_PARTY_LICENSES.md"]:
             self.assertTrue((self.contents / "Resources" / filename).is_file())
+
+    def test_launch_agents_point_to_bundled_binaries_and_private_socket(self):
+        agents = self.contents / "Library/LaunchAgents"
+        agent_label = "com.quantloadly.app.agent"
+        helper_label = "com.quantloadly.app.helper"
+        with (agents / f"{agent_label}.plist").open("rb") as stream:
+            agent = plistlib.load(stream)
+        with (agents / f"{helper_label}.plist").open("rb") as stream:
+            helper = plistlib.load(stream)
+        for data, label, executable in [
+            (agent, agent_label, self.daemon),
+            (helper, helper_label, self.helper / "Contents/MacOS/QuantloadlyDaemon"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(data["Label"], label)
+                self.assertEqual(self.app / data["BundleProgram"], executable)
+                self.assertTrue(executable.is_file())
+                self.assertIn("com.quantloadly.app", data["AssociatedBundleIdentifiers"])
+
+        program, command, activation, socket_name, *_ = agent["ProgramArguments"]
+        self.assertEqual((program, command, activation), (agent["BundleProgram"], "serve", "--launchd-socket"))
+        socket = agent["Sockets"][socket_name]
+        self.assertEqual(socket["SecureSocketWithKey"], "QUANTLOADLY_LAUNCHD_SOCKET")
+        self.assertEqual(socket["SockPathMode"], 0o600)
+        self.assertFalse(agent["RunAtLoad"])
+        self.assertTrue(helper["RunAtLoad"])
+        self.assertFalse(helper["KeepAlive"]["SuccessfulExit"])
 
     def test_release_version_consistency(self):
         version = project_version()
@@ -202,4 +261,6 @@ if __name__ == "__main__":
     parser.add_argument("--ipc-source", type=Path, default=Path(__file__).resolve().parents[2]
                         / "macos/Quantloadly/Sources/IPCClient")
     OPTIONS, tests = parser.parse_known_args()
+    if (OPTIONS.dmg is None) != (OPTIONS.pkg is None):
+        parser.error("--dmg and --pkg must be supplied together")
     unittest.main(argv=[__file__, "-v", *tests])

@@ -568,6 +568,42 @@ fn scheduler_uses_certificate_deadline_and_includes_exact_boundaries() {
 }
 
 #[tokio::test]
+async fn disabled_auto_refresh_does_not_discover_devices_or_touch_due_apps() {
+    let fixture = Fixture::new();
+    let store = StateStore::open_in_memory().unwrap();
+    let now = Utc::now();
+    let mut app = managed(&fixture.0.join("unavailable.ipa"), now);
+    app.last_refreshed_at = Some(now - TimeDelta::hours(13));
+    store.upsert_managed_app(&app).unwrap();
+    let device = Device::default();
+    device.state.lock().unwrap().transport = Some(ConnectionKind::Wifi);
+    let settings = AppSettings {
+        auto_refresh_enabled: false,
+        ..AppSettings::default()
+    };
+    assert_eq!(
+        AutoRefreshScheduler::apps_due_for_refresh(&store, now, settings.refresh_window_hours)
+            .unwrap(),
+        std::slice::from_ref(&app)
+    );
+    assert_eq!(
+        refresh_due_apps(
+            &store,
+            &settings,
+            &device,
+            Arc::new(|_| panic!("disabled refresh emitted progress")),
+            CancellationToken::new(),
+            false,
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    assert!(device.state.lock().unwrap().events.is_empty());
+    assert_eq!(store.managed_app(&app.id).unwrap(), Some(app));
+}
+
+#[tokio::test]
 async fn refresh_missing_source_preserves_identity_and_dates_and_stops_retrying() {
     let fixture = Fixture::new();
     let store = StateStore::open(&fixture.0.join("state.db")).unwrap();

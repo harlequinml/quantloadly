@@ -35,6 +35,15 @@ REPORT = {
     "errors": [],
 }
 ERROR = {"code": -32030, "message": "fixture inspection failed"}
+PHONES = [
+    {"id": 7, "display": "Fixture primary", "push_mode": "sms"},
+    {"id": 9, "display": "Fixture alternate", "push_mode": "sms"},
+]
+CHALLENGE = {
+    "status": "needs_2fa", "session_id": "fixture-session", "method": "sms",
+    "trusted_phones": PHONES, "selected_phone_id": 7,
+}
+ACCOUNT = {"apple_id": "fixture@example.invalid", "is_paid": False, "anisette_origin": "remote"}
 FIXED_RESULTS = {
     "daemon.hello": {"protocol": 1, "version": "fixture", "pid": os.getpid(), "transport": "stdio"},
     "settings.get": SETTINGS,
@@ -50,9 +59,16 @@ def reply(request_id, **result):
     print(json.dumps({"jsonrpc": "2.0", "id": request_id, **result}), flush=True)
 
 
+def auth_error(code, message, *, retryable):
+    return {"code": -32001, "message": message, "data": {
+        "code": code, "message": message, "retryable": retryable,
+    }}
+
+
 if __name__ == "__main__":
     assert sys.argv[1:] == ["serve", "--stdio"]
     slow_request = None
+    login_attempt = 0
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
@@ -61,8 +77,48 @@ if __name__ == "__main__":
         if method in FIXED_RESULTS:
             reply(request["id"], result=FIXED_RESULTS[method])
             continue
-        assert method == "ipa.inspect"
         params = request["params"]
+        if method == "settings.set":
+            assert params["remote_consent_accepted"] is True
+            assert params["remote_consent_revision"] == 2
+            SETTINGS.update(params)
+            reply(request["id"], result={})
+            continue
+        if method == "accounts.login":
+            assert SETTINGS["remote_consent_accepted"] is True
+            assert params == {
+                "apple_id": "fixture@example.invalid", "password": "fixture",
+                "save_password": False, "prefer_sms": True,
+            }
+            login_attempt += 1
+            assert login_attempt in (1, 2)
+            session_id = "fixture-session" if login_attempt == 1 else "fixture-session-2"
+            reply(request["id"], result={**CHALLENGE, "session_id": session_id})
+            continue
+        if method == "accounts.requestSms2fa":
+            assert params == {"session_id": "fixture-session", "phone_id": 9}
+            reply(request["id"], result={**CHALLENGE, "selected_phone_id": 9})
+            continue
+        if method == "accounts.submit2fa":
+            if login_attempt == 2:
+                assert params == {"session_id": "fixture-session-2", "code": "123456"}
+                FIXED_RESULTS["accounts.list"]["accounts"] = [ACCOUNT]
+                reply(request["id"], result={"status": "authenticated", "account": ACCOUNT})
+                continue
+            assert params["session_id"] == "fixture-session"
+            code = params["code"]
+            assert code in ("000000", "123456")
+            error = (auth_error("APPLE_TWO_FACTOR_FAILED", "Incorrect fixture code", retryable=True)
+                     if code == "000000"
+                     else auth_error("APPLE_SESSION_EXPIRED", "Fixture challenge expired", retryable=False))
+            reply(request["id"], error=error)
+            continue
+        if method == "accounts.cancel2fa":
+            assert params == {"session_id": "fixture-session"}
+            reply(request["id"], result={})
+            (HOME / "challenge-cancelled").touch()
+            continue
+        assert method == "ipa.inspect"
         assert params["ignore_preflight_errors"] is False
         path = Path(params["path"])
         assert path.parent == HOME
