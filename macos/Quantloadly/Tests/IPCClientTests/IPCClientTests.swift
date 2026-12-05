@@ -2,7 +2,8 @@ import Foundation
 import QuantloadlyIPC
 import Testing
 
-@Suite("QuantloadlyIPC End-to-End Tests")
+// Keep the IPC latency measurement isolated from the suite's large-frame and daemon tests.
+@Suite("QuantloadlyIPC End-to-End Tests", .serialized)
 struct IPCClientTests {
     @Test("Remote Anisette defaults on and preserves an explicit opt-out")
     func remoteAnisetteDefault() throws {

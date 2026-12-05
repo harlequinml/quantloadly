@@ -14,6 +14,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Public-repository documentation: this changelog, contributing guide, code of conduct, issue and pull request templates, and release notes for v0.1.0.
 
+## [0.1.1] - 2026-12-05
+
+### Changed
+
+- Remote Anisette is enabled by default. An explicit opt-out is preserved.
+- Apple ID signing can reuse a current development certificate from an exported `.p12` for the selected team.
+
+### Fixed
+
+- Send one SMS delivery request per action and avoid starting another challenge when completing Apple ID sign-in.
+- Save a new development signing key before submitting its certificate request so it can be reused after an interruption.
+- Request provisioning profiles using the final extension bundle IDs, so existing App IDs are reused when updating an installed app.
+
 ## [0.1.0] - 2026-12-05
 
 First public developer preview for Apple Silicon Macs. The GitHub release ships the source plus an arm64 DMG and PKG built from it; the installers are ad-hoc signed and are not notarized or Gatekeeper-validated.
@@ -55,4 +68,5 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
 [Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.1]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.1
 [0.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.0
