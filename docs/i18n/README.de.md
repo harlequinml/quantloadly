@@ -17,7 +17,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Download
 
-**Öffentliche Version `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
+**Öffentliche Version `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
 
 ## Schnellstart
 

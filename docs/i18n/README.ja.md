@@ -17,7 +17,7 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 
 ## ダウンロード
 
-**公開リリース `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. アプリは ad-hoc 署名済みです。DMG と PKG は未署名で、Apple の公証を受けていません。
+**公開リリース `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. アプリは ad-hoc 署名済みです。DMG と PKG は未署名で、Apple の公証を受けていません。
 
 ## クイックスタート
 

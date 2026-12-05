@@ -1,6 +1,6 @@
 # Publishing Quantloadly
 
-Quantloadly publishes tagged source through GitHub Releases. Public releases include the ad-hoc-signed arm64 app in unsigned DMG and PKG containers. The published [v0.1.4 release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) includes both installers, with SHA-256 digests.
+Quantloadly publishes tagged source through GitHub Releases. Public releases include the ad-hoc-signed arm64 app in unsigned DMG and PKG containers. The published [v0.1.5 release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) includes both installers, with SHA-256 digests.
 
 ## Prepare the release
 

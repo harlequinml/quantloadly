@@ -17,7 +17,7 @@ Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 
 
 ## Download
 
-**Version `0.1.4` is a public release.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
+**Version `0.1.5` is a public release.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
 
 ## Quick start
 

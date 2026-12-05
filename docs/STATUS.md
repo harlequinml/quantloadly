@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v0.1.4**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v0.1.4.md) for the changes in that tag.
+[**v0.1.5**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v0.1.5.md) for the changes in that tag.
 
 The main branch adds automated coverage for Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
 
