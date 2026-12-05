@@ -1,6 +1,6 @@
 //! SQLite (WAL) state store and macOS Keychain secret storage (`zeroize`-backed).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use ql_types::{ErrorCode, QlError, SecretString};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2_v10::{Digest, Sha256};
 
 mod vault;
 pub use vault::LocalVaultSecretStore;
@@ -165,6 +166,7 @@ pub struct StateStore {
     conn: Mutex<Connection>,
     database_path: Option<PathBuf>,
     refresh_in_progress: AtomicBool,
+    target_installs: Mutex<HashSet<String>>,
 }
 
 pub struct RefreshGuard<'a> {
@@ -176,6 +178,22 @@ impl Drop for RefreshGuard<'_> {
     fn drop(&mut self) {
         self._file = None;
         self.in_progress.store(false, Ordering::Release);
+    }
+}
+
+/// Serializes installation on each target across GUI, CLI and helper processes.
+pub struct InstallGuard<'a> {
+    _file: Option<std::fs::File>,
+    target: String,
+    active: &'a Mutex<HashSet<String>>,
+}
+
+impl Drop for InstallGuard<'_> {
+    fn drop(&mut self) {
+        self._file = None;
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.target);
+        }
     }
 }
 
@@ -202,6 +220,7 @@ impl StateStore {
             conn: Mutex::new(conn),
             database_path: Some(path.to_owned()),
             refresh_in_progress: AtomicBool::new(false),
+            target_installs: Mutex::default(),
         };
         store.migrate()?;
         Ok(store)
@@ -214,6 +233,7 @@ impl StateStore {
             conn: Mutex::new(conn),
             database_path: None,
             refresh_in_progress: AtomicBool::new(false),
+            target_installs: Mutex::default(),
         };
         store.migrate()?;
         Ok(store)
@@ -250,25 +270,62 @@ impl StateStore {
         Ok(Some(guard))
     }
 
+    pub fn reserve_install(&self, target: &str) -> Result<InstallGuard<'_>, QlError> {
+        let target = format!(
+            "{:x}",
+            Sha256::digest(target.to_ascii_lowercase().as_bytes())
+        );
+        let busy = || {
+            QlError::new(
+                ErrorCode::DeviceBusy,
+                "Another installation is running on this device. Try again when it finishes.",
+                true,
+            )
+        };
+        let mut active = self.target_installs.lock().map_err(state_io_error)?;
+        if !active.insert(target.clone()) {
+            return Err(busy());
+        }
+        drop(active);
+        let mut guard = InstallGuard {
+            _file: None,
+            target,
+            active: &self.target_installs,
+        };
+        if let Some(path) = &self.database_path {
+            let file = open_private_state_file(
+                &path.with_extension(format!("install-{}.lock", guard.target)),
+            )?;
+            match file.try_lock() {
+                Ok(()) => guard._file = Some(file),
+                Err(std::fs::TryLockError::WouldBlock) => return Err(busy()),
+                Err(std::fs::TryLockError::Error(error)) => return Err(state_io_error(error)),
+            }
+        }
+        Ok(guard)
+    }
+
     pub fn set_refresh_failure(
         &self,
         app_id: &str,
+        revision: &str,
         status: &str,
         message: &str,
-    ) -> Result<(), QlError> {
+    ) -> Result<bool, QlError> {
         self.lock()?
             .execute(
-                "UPDATE managed_apps SET status = ?2, last_error = ?3 WHERE id = ?1",
-                params![app_id, status, message],
+                "UPDATE managed_apps SET status = ?3, last_error = ?4
+                 WHERE id = ?1 AND revision = ?2 AND auto_refresh = 1",
+                params![app_id, revision, status, message],
             )
-            .map_err(map_sql_err)?;
-        Ok(())
+            .map(|count| count > 0)
+            .map_err(map_sql_err)
     }
 
     pub fn resume_account_refresh(&self, apple_id: &str) -> Result<(), QlError> {
         self.lock()?
             .execute(
-                "UPDATE managed_apps SET status = 'active', last_error = NULL
+                "UPDATE managed_apps SET status = 'active', last_error = NULL, revision = LOWER(HEX(RANDOMBLOB(16)))
              WHERE LOWER(apple_id) = LOWER(?1) AND status = 'needs_reauth'",
                 params![apple_id],
             )
@@ -277,7 +334,7 @@ impl StateStore {
     }
 
     fn migrate(&self) -> Result<(), QlError> {
-        const SCHEMA_VERSION: i64 = 1;
+        const SCHEMA_VERSION: i64 = 2;
         let mut conn = self.lock()?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
             .map_err(map_sql_err)?;
@@ -297,7 +354,8 @@ impl StateStore {
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(map_sql_err)?;
-        if schema_version(&tx)? == 0 {
+        let previous = schema_version(&tx)?;
+        if previous == 0 {
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS accounts (
                  apple_id TEXT PRIMARY KEY,
@@ -348,6 +406,18 @@ impl StateStore {
                      FROM managed_apps
                  ) WHERE rn = 1
              );",
+            )
+            .map_err(map_sql_err)?;
+        }
+        if previous < 2 {
+            tx.execute_batch(
+                "ALTER TABLE managed_apps ADD COLUMN revision TEXT NOT NULL DEFAULT '';
+                 UPDATE managed_apps SET revision = LOWER(HEX(RANDOMBLOB(16)));
+                 CREATE TABLE job_status (
+                    id TEXT PRIMARY KEY,
+                    updated_at INTEGER NOT NULL,
+                    status_json TEXT NOT NULL
+                 );",
             )
             .map_err(map_sql_err)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -435,7 +505,8 @@ impl StateStore {
     pub fn set_managed_app_auto_refresh(&self, id: &str, enabled: bool) -> Result<(), QlError> {
         let conn = self.lock()?;
         conn.execute(
-            "UPDATE managed_apps SET auto_refresh = ?1 WHERE id = ?2",
+            "UPDATE managed_apps SET auto_refresh = ?1, revision = LOWER(HEX(RANDOMBLOB(16)))
+             WHERE id = ?2 AND auto_refresh != ?1",
             params![i64::from(enabled), id],
         )
         .map_err(map_sql_err)?;
@@ -443,37 +514,108 @@ impl StateStore {
     }
 
     pub fn delete_managed_app(&self, id: &str) -> Result<(), QlError> {
-        let conn = self.lock()?;
-        conn.execute("DELETE FROM managed_apps WHERE id = ?1", params![id])
+        self.take_managed_app(id).map(|_| ())
+    }
+
+    pub fn take_managed_app(&self, id: &str) -> Result<Option<ManagedAppRecord>, QlError> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(map_sql_err)?;
+        let record = tx
+            .query_row(
+                "DELETE FROM managed_apps WHERE id = ?1
+             RETURNING id, device_udid, apple_id, team_id, original_bundle_id, signed_bundle_id,
+                       app_name, ipa_storage_path, recipe_json, signing_mode, cert_expires_at,
+                       profile_expires_at, auto_refresh, last_refreshed_at, last_error, status",
+                params![id],
+                parse_managed_app_row,
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("refresh_retry:{id}")],
+        )
+        .map_err(map_sql_err)?;
+        tx.commit().map_err(map_sql_err)?;
+        Ok(record)
+    }
+
+    pub fn save_refresh_retry_if_current(
+        &self,
+        id: &str,
+        revision: &str,
+        retry: &impl Serialize,
+    ) -> Result<(), QlError> {
+        let json = serde_json::to_string(retry).map_err(state_io_error)?;
+        self.lock()?
+            .execute(
+                "INSERT INTO settings (key, value_json)
+             SELECT ?3, ?4 FROM managed_apps WHERE id = ?1 AND revision = ?2 AND auto_refresh = 1
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![id, revision, format!("refresh_retry:{id}"), json],
+            )
             .map_err(map_sql_err)?;
         Ok(())
     }
 
     pub fn upsert_managed_app(&self, app: &ManagedAppRecord) -> Result<(), QlError> {
+        self.publish_managed_app(app, None).map(|_| ())
+    }
+
+    /// Replaces the conflicting records and returns them for post-commit file cleanup.
+    pub fn publish_managed_app(
+        &self,
+        app: &ManagedAppRecord,
+        expected_revision: Option<&str>,
+    ) -> Result<Vec<ManagedAppRecord>, QlError> {
         let mut conn = self.lock()?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(map_sql_err)?;
-        // Remove any existing duplicate row for the same device + app (original or signed bundle ID)
-        tx.execute(
-            "DELETE FROM managed_apps
-             WHERE id != ?1
-               AND LOWER(device_udid) = LOWER(?2)
-               AND (LOWER(signed_bundle_id) = LOWER(?3) OR LOWER(original_bundle_id) = LOWER(?4))",
-            params![
+        if let Some(revision) = expected_revision
+            && !matches_refresh_revision(&tx, &app.id, revision)?
+        {
+            return Err(managed_app_changed());
+        }
+        let previous = {
+            let mut rows = tx.prepare(
+                "SELECT id, device_udid, apple_id, team_id, original_bundle_id, signed_bundle_id,
+                        app_name, ipa_storage_path, recipe_json, signing_mode, cert_expires_at,
+                        profile_expires_at, auto_refresh, last_refreshed_at, last_error, status
+                 FROM managed_apps WHERE id = ?1 OR
+                   (LOWER(device_udid) = LOWER(?2) AND
+                     (LOWER(signed_bundle_id) = LOWER(?3) OR LOWER(original_bundle_id) = LOWER(?4)))",
+            ).map_err(map_sql_err)?;
+            let args = params![
                 app.id,
                 app.device_udid,
                 app.signed_bundle_id,
                 app.original_bundle_id
-            ],
-        )
-        .map_err(map_sql_err)?;
+            ];
+            rows.query_map(args, parse_managed_app_row)
+                .map_err(map_sql_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_sql_err)?
+        };
+        for old in &previous {
+            if old.id != app.id {
+                tx.execute("DELETE FROM managed_apps WHERE id = ?1", params![old.id])
+                    .map_err(map_sql_err)?;
+                tx.execute(
+                    "DELETE FROM settings WHERE key = ?1",
+                    params![format!("refresh_retry:{}", old.id)],
+                )
+                .map_err(map_sql_err)?;
+            }
+        }
         tx.execute(
             "INSERT INTO managed_apps (
                 id, device_udid, apple_id, team_id, original_bundle_id, signed_bundle_id,
                 app_name, ipa_storage_path, recipe_json, signing_mode, cert_expires_at,
-                profile_expires_at, auto_refresh, last_refreshed_at, last_error, status
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                profile_expires_at, auto_refresh, last_refreshed_at, last_error, status, revision
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, LOWER(HEX(RANDOMBLOB(16))))
              ON CONFLICT(id) DO UPDATE SET
                 device_udid = excluded.device_udid,
                 apple_id = excluded.apple_id,
@@ -489,7 +631,8 @@ impl StateStore {
                 auto_refresh = excluded.auto_refresh,
                 last_refreshed_at = excluded.last_refreshed_at,
                 last_error = excluded.last_error,
-                status = excluded.status",
+                status = excluded.status,
+                revision = excluded.revision",
             params![
                 app.id,
                 app.device_udid,
@@ -510,7 +653,13 @@ impl StateStore {
             ],
         )
         .map_err(map_sql_err)?;
-        tx.commit().map_err(map_sql_err)
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("refresh_retry:{}", app.id)],
+        )
+        .map_err(map_sql_err)?;
+        tx.commit().map_err(map_sql_err)?;
+        Ok(previous)
     }
 
     pub fn list_managed_apps(&self) -> Result<Vec<ManagedAppRecord>, QlError> {
@@ -535,17 +684,112 @@ impl StateStore {
     }
 
     pub fn managed_app(&self, id: &str) -> Result<Option<ManagedAppRecord>, QlError> {
-        let conn = self.lock()?;
-        conn.query_row(
+        self.managed_app_version(id)
+            .map(|row| row.map(|(app, _)| app))
+    }
+
+    pub fn managed_app_version(
+        &self,
+        id: &str,
+    ) -> Result<Option<(ManagedAppRecord, String)>, QlError> {
+        self.lock()?.query_row(
             "SELECT id, device_udid, apple_id, team_id, original_bundle_id, signed_bundle_id,
                     app_name, ipa_storage_path, recipe_json, signing_mode, cert_expires_at,
-                    profile_expires_at, auto_refresh, last_refreshed_at, last_error, status
+                    profile_expires_at, auto_refresh, last_refreshed_at, last_error, status, revision
              FROM managed_apps WHERE id = ?1",
             params![id],
-            parse_managed_app_row,
+            |row| Ok((parse_managed_app_row(row)?, row.get(16)?)),
         )
         .optional()
         .map_err(map_sql_err)
+    }
+
+    pub fn check_refresh_revision(&self, id: &str, revision: &str) -> Result<(), QlError> {
+        let connection = self.lock()?;
+        if !matches_refresh_revision(&connection, id, revision)? {
+            return Err(managed_app_changed());
+        }
+        Ok(())
+    }
+
+    pub fn reserve_job_status(&self, id: &str, status: &impl Serialize) -> Result<bool, QlError> {
+        let json = serde_json::to_string(status).map_err(state_io_error)?;
+        self.lock()?.execute(
+            "INSERT INTO job_status (id, updated_at, status_json) VALUES (?1, unixepoch(), ?2)
+             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, status_json = excluded.status_json
+             WHERE job_status.updated_at < unixepoch() - 3600",
+            params![id, json],
+        ).map(|count| count > 0).map_err(map_sql_err)
+    }
+
+    pub fn save_job_status(&self, id: &str, status: &impl Serialize) -> Result<(), QlError> {
+        let json = serde_json::to_string(status).map_err(state_io_error)?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO job_status (id, updated_at, status_json) VALUES (?1, unixepoch(), ?2)
+             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, status_json = excluded.status_json",
+            params![id, json],
+        ).map_err(map_sql_err)?;
+        conn.execute(
+            "DELETE FROM job_status WHERE updated_at < unixepoch() - 3600 OR
+             id IN (SELECT id FROM job_status ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET 128)",
+            [],
+        ).map_err(map_sql_err)?;
+        Ok(())
+    }
+
+    pub fn job_status<T: for<'de> Deserialize<'de>>(&self, id: &str) -> Result<Option<T>, QlError> {
+        let value: Option<String> = self.lock()?.query_row(
+            "SELECT status_json FROM job_status WHERE id = ?1 AND updated_at >= unixepoch() - 3600",
+            params![id],
+            |row| row.get(0),
+        ).optional().map_err(map_sql_err)?;
+        value
+            .map(|json| serde_json::from_str(&json).map_err(state_io_error))
+            .transpose()
+    }
+
+    pub fn save_app_settings(
+        &self,
+        value: &impl Serialize,
+        auto_refresh_enabled: bool,
+    ) -> Result<(), QlError> {
+        let json = serde_json::to_string(value).map_err(state_io_error)?;
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(map_sql_err)?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'app_settings'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        let enabled = previous
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+            .and_then(|value| {
+                value
+                    .get("auto_refresh_enabled")
+                    .and_then(serde_json::Value::as_bool)
+            })
+            .unwrap_or(true);
+        if enabled != auto_refresh_enabled {
+            tx.execute(
+                "UPDATE managed_apps SET revision = LOWER(HEX(RANDOMBLOB(16)))",
+                [],
+            )
+            .map_err(map_sql_err)?;
+        }
+        tx.execute(
+            "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![json],
+        )
+        .map_err(map_sql_err)?;
+        tx.commit().map_err(map_sql_err)
     }
 
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), QlError> {
@@ -600,6 +844,22 @@ impl StateStore {
             .map_err(map_sql_err)?;
         Ok(())
     }
+}
+
+fn matches_refresh_revision(conn: &Connection, id: &str, revision: &str) -> Result<bool, QlError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM managed_apps WHERE id = ?1 AND revision = ?2 AND auto_refresh = 1)",
+        params![id, revision],
+        |row| row.get(0),
+    ).map_err(map_sql_err)
+}
+
+fn managed_app_changed() -> QlError {
+    QlError::new(
+        ErrorCode::ManagedAppChanged,
+        "Auto-Refresh settings changed while the job was running.",
+        false,
+    )
 }
 
 fn open_private_state_file(path: &Path) -> Result<std::fs::File, QlError> {

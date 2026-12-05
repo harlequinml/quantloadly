@@ -403,6 +403,24 @@ public struct MainView: View {
                 .frame(width: 200)
             }
 
+            if vm.usesAppleID && vm.selectedAppleId != nil {
+                QLSettingsDivider()
+                QLSettingsRow("Apple Developer team") {
+                    if vm.developerTeams.isEmpty {
+                        Button("Load teams") { Task { await vm.loadDeveloperTeams() } }
+                    } else {
+                        Picker("Apple Developer team", selection: $vm.selectedTeamID) {
+                            Text("Choose a team").tag(String?.none)
+                            ForEach(vm.developerTeams) { team in
+                                Text(team.name).tag(Optional(team.id))
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 230)
+                    }
+                }
+            }
+
             if vm.signingMode == .appleIdSideload && !isLocalMac {
                 QLSettingsDivider()
                 QLSettingsRow(
@@ -450,8 +468,19 @@ public struct MainView: View {
 
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: QLSpacing.sm) {
-            if let err = vm.errorBanner {
+            if let err = vm.errorBanner ?? vm.deviceDiscoveryError {
                 errorBannerView(err)
+            }
+            if vm.recoveryJobId != nil {
+                Button("Reconnect to job", action: vm.reconnectToJob)
+            }
+            if vm.canCheckInstallation {
+                Button("Check installation on device") {
+                    Task {
+                        await vm.verifyInstallationOnDevice()
+                        selectedPane = .devices
+                    }
+                }
             }
 
             HStack(spacing: QLSpacing.md) {
@@ -471,6 +500,7 @@ public struct MainView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(
                         vm.selectedIPAPath == nil
+                            || vm.recoveryJobId != nil
                             || (vm.signingMode != .exportIpa && vm.selectedDeviceUDID == nil)
                     )
                 }
@@ -479,6 +509,9 @@ public struct MainView: View {
     }
 
     private var readinessSummary: String {
+        if vm.recoveryJobId != nil {
+            return vm.progressMessage.isEmpty ? "Waiting for job status" : vm.progressMessage
+        }
         if vm.activeJobId != nil {
             return vm.progressMessage.isEmpty ? "Working…" : vm.progressMessage
         }
@@ -486,10 +519,10 @@ public struct MainView: View {
             return "Select an .ipa package to begin"
         }
         if vm.signingMode == .exportIpa {
-            return vm.exportSigned ? "Ready to export signed IPA" : "Ready to export unsigned IPA"
+            return vm.signingSummary
         }
         if let dev = selectedDevice {
-            return "Ready to install on \(dev.name)"
+            return "\(vm.signingSummary) · \(dev.name)"
         }
         return "Connect an iPhone or iPad to install"
     }

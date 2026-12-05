@@ -1,7 +1,9 @@
 //! JSON-RPC 2.0 NDJSON IPC server supporting Unix domain sockets (`0600` + `LOCAL_PEERCRED`),
 //! `launchd` socket activation (`launch_activate_socket`), and `--stdio` fallback.
 
+mod jobs;
 mod two_factor;
+use jobs::{JobProgress, JobStatus};
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -130,17 +132,29 @@ impl ServerState {
 
     async fn register_job(&self, id: &str) -> Result<CancellationToken, QlError> {
         let mut jobs = self.jobs.lock().await;
-        if jobs.len() >= MAX_ACTIVE_JOBS {
-            return Err(QlError::new(
-                ErrorCode::IpcProtocolError,
-                "The daemon is already running too many jobs",
-                true,
-            ));
-        }
-        let cancel = CancellationToken::new();
-        jobs.insert(id.to_owned(), cancel.clone());
+        check_job_capacity(jobs.len())?;
+        let token = CancellationToken::new();
+        jobs.insert(id.to_owned(), token.clone());
         self.activity_notify.notify_one();
-        Ok(cancel)
+        Ok(token)
+    }
+
+    async fn register_tracked_job(&self, id: &str) -> Result<Option<CancellationToken>, QlError> {
+        if self.store.job_status::<JobStatus>(id)?.is_some() {
+            return Ok(None);
+        }
+        let mut jobs = self.jobs.lock().await;
+        if jobs.contains_key(id) {
+            return Ok(None);
+        }
+        check_job_capacity(jobs.len())?;
+        if !self.store.reserve_job_status(id, &JobStatus::queued())? {
+            return Ok(None);
+        }
+        let token = CancellationToken::new();
+        jobs.insert(id.to_owned(), token.clone());
+        self.activity_notify.notify_one();
+        Ok(Some(token))
     }
 
     async fn is_idle(&self) -> bool {
@@ -153,6 +167,7 @@ impl ServerState {
 /// Runs the IPC server according to `config`.
 pub async fn run_server(config: ServerConfig) -> Result<(), QlError> {
     let store = ql_store::StateStore::open_default()?;
+    ql_core::sweep_managed_inputs(&store);
     run_server_with_store(config, store).await
 }
 
@@ -523,6 +538,17 @@ async fn serve_unix_listener(
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_ACTIVE_CLIENTS: usize = 32;
+fn check_job_capacity(count: usize) -> Result<(), QlError> {
+    if count >= MAX_ACTIVE_JOBS {
+        return Err(QlError::new(
+            ErrorCode::IpcProtocolError,
+            "The daemon is already running too many jobs",
+            true,
+        ));
+    }
+    Ok(())
+}
+
 const MAX_ACTIVE_JOBS: usize = 16;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -681,6 +707,7 @@ async fn dispatch_request(
                 "version": state.daemon_version,
                 "pid": std::process::id(),
                 "transport": state.transport_label,
+                "supports_job_status": true,
             }),
         )),
         "daemon.ping" => {
@@ -692,7 +719,10 @@ async fn dispatch_request(
         "devices.list" => {
             use ql_device::{ConnectionKind, DeviceService, DeviceSummary, local_mac};
             let svc = ql_device::IdeviceService::new();
-            let mut devices = svc.list_devices().await.unwrap_or_default();
+            let (mut devices, device_error) = match svc.list_devices().await {
+                Ok(devices) => (devices, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
             if let Some(mac_udid) = local_mac::local_mac_udid() {
                 devices.push(DeviceSummary {
                     udid: mac_udid,
@@ -705,7 +735,10 @@ async fn dispatch_request(
                     developer_mode_enabled: Some(true),
                 });
             }
-            Some(ok_response(id, json!({ "devices": devices })))
+            Some(ok_response(
+                id,
+                json!({ "devices": devices, "device_error": device_error }),
+            ))
         }
         "devices.apps.list" => {
             use ql_device::{DeviceService, local_mac};
@@ -934,7 +967,14 @@ async fn dispatch_request(
             }
         }
         "job.start" => {
-            let job_req: ql_core::JobRequest = match serde_json::from_value(req.params.clone()) {
+            let job_id = match jobs::request_id(&req.params) {
+                Ok(id) => id,
+                Err(err) => return Some(domain_error_response(id, -32602, err)),
+            };
+            if matches!(state.store.job_status::<JobStatus>(&job_id), Ok(Some(_))) {
+                return Some(ok_response(id, json!({ "job_id": job_id })));
+            }
+            let job_req: ql_core::JobRequest = match serde_json::from_value(req.params) {
                 Ok(r) => r,
                 Err(e) => {
                     return Some(error_response(
@@ -945,26 +985,52 @@ async fn dispatch_request(
                     ));
                 }
             };
-            let job_id = Uuid::new_v4().to_string();
-            let cancel = match state.register_job(&job_id).await {
-                Ok(cancel) => cancel,
+            if let Err(error) = job_req.validate() {
+                return Some(domain_error_response(id, -32602, error));
+            }
+            let cancel = match state.register_tracked_job(&job_id).await {
+                Ok(Some(cancel)) => cancel,
+                Ok(None) => return Some(ok_response(id, json!({ "job_id": job_id }))),
                 Err(error) => return Some(domain_error_response(id, -32060, error)),
             };
 
             let job_id_bg = job_id.clone();
             let state_bg = Arc::clone(&state);
-            let tx_bg = tx.clone();
             tokio::spawn(async move {
                 let svc = ql_device::IdeviceService::new();
-                let (progress, callback) = JobProgress::new(&job_id_bg, &tx_bg);
+                let (progress, callback) =
+                    JobProgress::new(&job_id_bg, &tx, Some(state_bg.store.clone()));
                 let result =
                     ql_core::run_sideload_job(job_req, &state_bg.store, &svc, callback, cancel)
                         .await;
+                progress.finish(result.map(|_| ())).await;
                 state_bg.jobs.lock().await.remove(&job_id_bg);
                 state_bg.activity_notify.notify_one();
-                progress.finish(result.map(|_| ())).await;
             });
             Some(ok_response(id, json!({ "job_id": job_id })))
+        }
+        "job.status" => {
+            let Some(job_id) = req.params.get("job_id").and_then(Value::as_str) else {
+                return Some(error_response(
+                    id,
+                    -32602,
+                    "missing job_id",
+                    ErrorCode::IpcProtocolError,
+                ));
+            };
+            match state.store.job_status::<JobStatus>(job_id) {
+                Ok(Some(status)) => Some(ok_response(
+                    id,
+                    status.response(job_id, state.jobs.lock().await.contains_key(job_id)),
+                )),
+                Ok(None) => Some(error_response(
+                    id,
+                    -32060,
+                    "The job has no saved status",
+                    ErrorCode::JobNotFound,
+                )),
+                Err(error) => Some(domain_error_response(id, -32060, error)),
+            }
         }
         "settings.get" => match load_settings(&state.store) {
             Ok(settings) => Some(ok_response(id, json!(settings))),
@@ -982,7 +1048,10 @@ async fn dispatch_request(
                     ));
                 }
             };
-            match state.store.set_setting("app_settings", &settings) {
+            match state
+                .store
+                .save_app_settings(&settings, settings.auto_refresh_enabled)
+            {
                 Ok(()) => Some(ok_response(id, json!({ "ok": true }))),
                 Err(err) => Some(domain_error_response(id, -32030, err)),
             }
@@ -1006,6 +1075,24 @@ async fn dispatch_request(
             match state.store.upsert_account(&acct) {
                 Ok(()) => Some(ok_response(id, json!({ "ok": true }))),
                 Err(err) => Some(domain_error_response(id, -32030, err)),
+            }
+        }
+        "accounts.teams" => {
+            let Some(apple_id) = req.params.get("apple_id").and_then(Value::as_str) else {
+                return Some(error_response(
+                    id,
+                    -32602,
+                    "missing Apple ID",
+                    ErrorCode::IpcProtocolError,
+                ));
+            };
+            let settings = match load_settings(&state.store) {
+                Ok(settings) => settings,
+                Err(error) => return Some(domain_error_response(id, -32030, error)),
+            };
+            match ql_core::list_developer_teams(&state.store, &settings, apple_id).await {
+                Ok(teams) => Some(ok_response(id, json!({ "teams": teams }))),
+                Err(error) => Some(domain_error_response(id, -32040, error)),
             }
         }
         "accounts.login" => {
@@ -1246,6 +1333,16 @@ async fn dispatch_request(
         }
         "refresh.now" => {
             use ql_device::DeviceService;
+            let job_id = match jobs::request_id(&req.params) {
+                Ok(id) => id,
+                Err(err) => return Some(domain_error_response(id, -32602, err)),
+            };
+            if matches!(state.store.job_status::<JobStatus>(&job_id), Ok(Some(_))) {
+                return Some(ok_response(
+                    id,
+                    json!({ "due_count": 0, "started": true, "job_id": job_id }),
+                ));
+            }
             let force = req
                 .params
                 .get("force")
@@ -1255,11 +1352,19 @@ async fn dispatch_request(
                 Ok(settings) => settings,
                 Err(err) => return Some(domain_error_response(id, -32030, err)),
             };
+            if !force && !settings.auto_refresh_enabled {
+                return Some(ok_response(
+                    id,
+                    json!({
+                        "due_count": 0, "started": false, "waiting_for_device": false, "due_app_ids": [],
+                    }),
+                ));
+            }
             let local_udid = ql_device::local_mac::local_mac_udid();
-            let connected_ios = ql_device::IdeviceService::new()
-                .list_devices()
-                .await
-                .unwrap_or_default();
+            let connected_ios = match ql_device::IdeviceService::new().list_devices().await {
+                Ok(devices) => devices,
+                Err(error) => return Some(domain_error_response(id, -32010, error)),
+            };
             let due_res = if force {
                 state.store.list_managed_apps().map(|apps| {
                     apps.into_iter()
@@ -1299,9 +1404,16 @@ async fn dispatch_request(
                         ));
                     }
 
-                    let job_id = Uuid::new_v4().to_string();
-                    let cancel = match state.register_job(&job_id).await {
-                        Ok(cancel) => cancel,
+                    let cancel = match state.register_tracked_job(&job_id).await {
+                        Ok(Some(cancel)) => cancel,
+                        Ok(None) => {
+                            return Some(ok_response(
+                                id,
+                                json!({
+                                    "due_count": due_count, "started": true, "job_id": job_id, "due_app_ids": due_ids,
+                                }),
+                            ));
+                        }
                         Err(error) => return Some(domain_error_response(id, -32060, error)),
                     };
 
@@ -1310,7 +1422,8 @@ async fn dispatch_request(
                     let tx_bg = tx.clone();
                     tokio::spawn(async move {
                         let svc = ql_device::IdeviceService::new();
-                        let (progress, callback) = JobProgress::new(&job_id_bg, &tx_bg);
+                        let (progress, callback) =
+                            JobProgress::new(&job_id_bg, &tx_bg, Some(state_bg.store.clone()));
                         let result = ql_core::refresh_due_apps(
                             &state_bg.store,
                             &settings,
@@ -1320,9 +1433,9 @@ async fn dispatch_request(
                             force,
                         )
                         .await;
+                        progress.finish(result.map(|_| ())).await;
                         state_bg.jobs.lock().await.remove(&job_id_bg);
                         state_bg.activity_notify.notify_one();
-                        progress.finish(result.map(|_| ())).await;
                     });
 
                     Some(ok_response(
@@ -1445,78 +1558,6 @@ async fn dispatch_request(
             &format!("method not found: {other}"),
             ErrorCode::IpcProtocolError,
         )),
-    }
-}
-
-struct JobProgress {
-    id: String,
-    tx: mpsc::Sender<String>,
-    terminal: std::sync::Mutex<Option<ql_core::StageProgress>>,
-}
-
-impl JobProgress {
-    fn new(id: &str, tx: &mpsc::Sender<String>) -> (Arc<Self>, ql_core::StageCallback) {
-        let progress = Arc::new(Self {
-            id: id.to_owned(),
-            tx: tx.clone(),
-            terminal: std::sync::Mutex::new(None),
-        });
-        let callback_progress = Arc::clone(&progress);
-        let callback = Arc::new(move |stage: ql_core::StageProgress| {
-            if stage.terminal {
-                *callback_progress
-                    .terminal
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stage);
-            } else if let Some(encoded) = callback_progress.encode(stage) {
-                let _ = callback_progress.tx.try_send(encoded);
-            }
-        });
-        (progress, callback)
-    }
-
-    fn encode(&self, stage: ql_core::StageProgress) -> Option<String> {
-        let notification = RpcNotification {
-            jsonrpc: "2.0",
-            method: "job.progress".to_owned(),
-            params: json!({
-                "job_id": self.id,
-                "stage": stage.stage,
-                "percent": stage.percent,
-                "message": stage.message,
-                "terminal": stage.terminal,
-            }),
-        };
-        serde_json::to_string(&notification).ok()
-    }
-
-    async fn finish(&self, result: Result<(), QlError>) {
-        let progress = match result {
-            Ok(_) => self
-                .terminal
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-                .unwrap_or_else(|| ql_core::StageProgress {
-                    stage: "completed".to_owned(),
-                    percent: 100,
-                    message: "Job complete".to_owned(),
-                    terminal: true,
-                }),
-            Err(error) => ql_core::StageProgress {
-                stage: if error.code == ErrorCode::JobCancelled {
-                    "cancelled".to_owned()
-                } else {
-                    "failed".to_owned()
-                },
-                percent: 0,
-                message: error.message,
-                terminal: true,
-            },
-        };
-        if let Some(encoded) = self.encode(progress) {
-            let _ = tokio::time::timeout(WRITE_TIMEOUT, self.tx.send(encoded)).await;
-        }
     }
 }
 
@@ -1714,7 +1755,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_job_progress_waits_for_queue_space() {
         let (tx, mut rx) = mpsc::channel(1);
-        let (progress, callback) = JobProgress::new("fixture-job", &tx);
+        let (progress, callback) = JobProgress::new("fixture-job", &tx, None);
         callback(ql_core::StageProgress {
             stage: "installing".to_owned(),
             percent: 70,

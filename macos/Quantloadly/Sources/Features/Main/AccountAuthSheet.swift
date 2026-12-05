@@ -65,6 +65,19 @@ public struct AccountAuthSheet: View {
             }
             .qlCard(padding: 0, radius: QLRadius.card)
 
+            if !vm.settings.remoteConsentAccepted {
+                VStack(alignment: .leading, spacing: QLSpacing.xs) {
+                    Text("Remote Anisette provider: \(vm.anisetteProviderDescription)")
+                        .font(.caption.weight(.semibold))
+                    Text("The provider receives your IP address and provisioning metadata. Apple ID authentication goes directly to Apple.")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Allow Remote Anisette") {
+                        Task { await vm.allowRemoteAnisette() }
+                    }
+                }
+            }
+
             if let err = vm.authError {
                 Text(err)
                     .font(.caption)
@@ -99,7 +112,7 @@ public struct AccountAuthSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating)
+                .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating || !vm.settings.remoteConsentAccepted)
             }
         }
     }

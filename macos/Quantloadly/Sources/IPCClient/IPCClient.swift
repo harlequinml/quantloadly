@@ -7,12 +7,14 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
     public let version: String
     public let pid: Int
     public let transport: String
+    public let supportsJobStatus: Bool?
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol"
         case version
         case pid
         case transport
+        case supportsJobStatus = "supports_job_status"
     }
 }
 
@@ -22,6 +24,7 @@ public struct JobProgressNotification: Sendable, Decodable, Equatable {
     public let percent: Int
     public let message: String
     public let terminal: Bool
+    public let installationStarted: Bool?
 
     enum CodingKeys: String, CodingKey {
         case jobId = "job_id"
@@ -29,6 +32,7 @@ public struct JobProgressNotification: Sendable, Decodable, Equatable {
         case percent
         case message
         case terminal
+        case installationStarted = "installation_started"
     }
 }
 

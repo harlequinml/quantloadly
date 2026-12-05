@@ -7,6 +7,7 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
     case appleIdSideload = "apple_id_sideload"
     case normalInstall = "normal_install"
     case adHocSign = "ad_hoc_sign"
+    case pkcs12
     case exportIpa = "export_ipa"
 
     public var id: String { rawValue }
@@ -16,9 +17,17 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
         case .appleIdSideload: return "Apple ID Sideload"
         case .normalInstall: return "Normal Install"
         case .adHocSign: return "Ad-hoc sign"
+        case .pkcs12: return "P12 + provisioning profile"
         case .exportIpa: return "Export IPA"
         }
     }
+}
+
+public enum ExportSigning: String, CaseIterable, Identifiable {
+    case adHoc = "Ad-hoc"
+    case appleID = "Apple ID"
+    case pkcs12 = "P12 certificate"
+    public var id: String { rawValue }
 }
 
 public struct InfoPlistEntry: Identifiable, Sendable, Equatable {
@@ -34,7 +43,7 @@ public final class AppViewModel {
     // Signing mode intentionally resets to Apple ID Sideload on every GUI launch (§4.1 / §7.3)
     public var signingMode: SigningModeUI = .appleIdSideload
     public var exportSigned: Bool = false
-    public var useAppleIDForExport = false
+    public var exportSigning: ExportSigning = .adHoc
     public var autoRefresh: Bool = true
     public var isPrivacyMode: Bool = false
 
@@ -45,7 +54,18 @@ public final class AppViewModel {
     public var devices: [DeviceSummaryDTO] = []
     public var selectedDeviceUDID: String?
     public var accounts: [AccountRecordDTO] = []
-    public var selectedAppleId: String?
+    public var selectedAppleId: String? {
+        didSet {
+            if oldValue != selectedAppleId {
+                developerTeams = []
+                selectedTeamID = nil
+            }
+        }
+    }
+    public var developerTeams: [DeveloperTeamDTO] = []
+    public var selectedTeamID: String?
+    public var deviceDiscoveryError: String?
+    public var lastDeviceCheck: Date?
     public var managedApps: [ManagedAppDTO] = []
     public var installedDeviceApps: [InstalledAppDTO] = []
     public var isLoadingDeviceApps: Bool = false
@@ -77,7 +97,9 @@ public final class AppViewModel {
     public var mobileprovisionPath: String = ""
 
     // Job & Logs
-    public var activeJobId: String?
+    public internal(set) var activeJobId: String?
+    public internal(set) var recoveryJobId: String?
+    public internal(set) var canCheckInstallation = false
     public var progressStage: String = ""
     public var progressPercent: Int = 0
     public var progressMessage: String = ""
@@ -87,12 +109,14 @@ public final class AppViewModel {
 
     // URL scheme confirmation (§7.5)
 
-    private var client: IPCClient?
+    var client: IPCClient?
     private let daemonBin: String
     private var inspectionID = UUID()
-    private var jobStartID: UUID?
-    private var pendingProgress: [JobProgressNotification] = []
-    private var notificationTask: Task<Void, Never>?
+    var jobStartID: UUID?
+    var pendingProgress: [JobProgressNotification] = []
+    var notificationTask: Task<Void, Never>?
+    var recoveryTask: Task<Void, Never>?
+    var submittedJobId: String?
     private var hasBootstrapped: Bool = false
     private var knownDeviceNames: [String: String] = UserDefaults.standard
         .dictionary(forKey: "ql.knownDeviceNames") as? [String: String] ?? [:]
@@ -127,14 +151,15 @@ public final class AppViewModel {
     public func bootstrap() async {
         guard let client else { return }
         if !hasBootstrapped {
-            hasBootstrapped = true
             do {
-                _ = try await client.hello()
+                let hello = try await client.hello()
+                if hello.transport != "stdio" && hello.supportsJobStatus != true {
+                    await client.disconnect()
+                    try await connectBundledDaemon()
+                }
             } catch IPCClientError.connectFailed {
-                let fallback = IPCClient(mode: .stdio(executablePath: daemonBin))
                 do {
-                    _ = try await fallback.hello()
-                    self.client = fallback
+                    try await connectBundledDaemon()
                 } catch {
                     errorBanner = error.localizedDescription
                     return
@@ -144,13 +169,22 @@ public final class AppViewModel {
                 errorBanner = error.localizedDescription
                 return
             }
+            hasBootstrapped = true
         }
         await refreshAll()
+    }
+
+    private func connectBundledDaemon() async throws {
+        let fallback = IPCClient(mode: .stdio(executablePath: daemonBin))
+        _ = try await fallback.hello()
+        self.client = fallback
     }
 
     public func shutdown() {
         notificationTask?.cancel()
         notificationTask = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
         client?.terminateChildSynchronously()
     }
 
@@ -180,15 +214,7 @@ public final class AppViewModel {
             }
             self.settings = loadedSettings
             self.isPrivacyMode = loadedSettings.privacyMode
-            let liveDevices = try await client.listDevices()
-            self.devices = liveDevices
-            cacheDeviceNames(liveDevices)
-            let iosDevice = liveDevices.first(where: { $0.connection != "local_mac" })
-            if let current = selectedDeviceUDID, liveDevices.contains(where: { $0.udid == current }) {
-                // Keep user's explicit selection (including Local Mac if chosen manually)
-            } else {
-                selectedDeviceUDID = iosDevice?.udid
-            }
+            await updateDeviceList(client)
             self.accounts = try await client.listAccounts()
             if !accounts.contains(where: { $0.appleId == selectedAppleId }) {
                 selectedAppleId = accounts.first?.appleId
@@ -197,6 +223,86 @@ public final class AppViewModel {
             self.profileStatus = try await client.getProfileStatus()
         } catch {
             appendLog("Daemon sync warning: \(error.localizedDescription)")
+        }
+    }
+
+    private func updateDeviceList(_ client: IPCClient) async {
+        do {
+            let discovery = try await client.discoverDevices()
+            let liveDevices = discovery.devices
+            if let error = discovery.deviceError {
+                let hint: String
+                switch error.code {
+                case "DEVICE_UNTRUSTED": hint = "Unlock the iPhone and confirm Trust This Computer."
+                case "DEVICE_LOCKED": hint = "Unlock the device and refresh the device list."
+                case "DEVICE_WIFI_ASLEEP": hint = "Wake the iPhone and check Wi-Fi or connect it by USB."
+                default: hint = "The iPhone device service is unavailable. Reconnect the device and confirm it appears in Finder."
+                }
+                deviceDiscoveryError = "\(hint) \(error.message)"
+            } else {
+                deviceDiscoveryError = nil
+                lastDeviceCheck = Date()
+            }
+            devices = liveDevices
+            cacheDeviceNames(liveDevices)
+            if !liveDevices.contains(where: { $0.udid == selectedDeviceUDID }) {
+                selectedDeviceUDID = liveDevices.first(where: { $0.connection != "local_mac" })?.udid
+            }
+        } catch {
+            deviceDiscoveryError = error.localizedDescription
+            appendLog("Device discovery failed: \(error.localizedDescription)")
+        }
+    }
+
+    public var usesAppleID: Bool {
+        signingMode == .appleIdSideload || (signingMode == .exportIpa && exportSigned && exportSigning == .appleID)
+    }
+
+    public var signingSummary: String {
+        if usesAppleID && reuseDevelopmentP12 { return "Apple ID with imported development key" }
+        guard signingMode == .exportIpa else { return signingMode.label }
+        return exportSigned ? "Export with \(exportSigning.rawValue) signing" : "Unsigned export"
+    }
+
+    public var anisetteProviderDescription: String {
+        switch settings.anisetteMode {
+        case "sidestore": return "SideStore"
+        case "jkcoxson": return "jkcoxson"
+        case "iloader": return "iLoader"
+        default:
+            return settings.remoteServers.isEmpty
+                ? "Automatic (SideStore, jkcoxson and iLoader)"
+                : "Automatic, using \(settings.remoteServers.joined(separator: ", "))"
+        }
+    }
+
+    public func allowRemoteAnisette() async {
+        settings.remoteConsentAccepted = true
+        if !(await saveSettings()) {
+            settings.remoteConsentAccepted = false
+            authError = errorBanner
+        }
+    }
+
+    public func loadDeveloperTeams() async {
+        guard let client, let account = selectedAppleId else { return }
+        guard settings.remoteConsentAccepted else {
+            errorBanner = "Allow Remote Anisette in Settings to check Apple Developer teams."
+            return
+        }
+        do {
+            let teams = try await client.listDeveloperTeams(appleId: account)
+            guard account == selectedAppleId else { return }
+            developerTeams = teams
+            if !teams.contains(where: { $0.id == selectedTeamID }) {
+                selectedTeamID = teams.count == 1 ? teams.first?.id : nil
+            }
+            if teams.isEmpty { errorBanner = "No Apple Developer team is available for this account." }
+        } catch {
+            guard account == selectedAppleId else { return }
+            developerTeams = []
+            selectedTeamID = nil
+            errorBanner = error.localizedDescription
         }
     }
 
@@ -265,114 +371,15 @@ public final class AppViewModel {
         }
     }
 
-    private func buildJobParams(ipaPath: String, exportPath: String?) -> [String: Any] {
-        let selectedDevice = devices.first { $0.udid == selectedDeviceUDID }
-        let isLocalMac = selectedDevice?.connection == "local_mac"
-
-        var overrides: [String: Any] = [:]
-        for entry in infoPlistEntries where !entry.key.isEmpty {
-            switch entry.valueType {
-            case "Bool": overrides[entry.key] = (entry.value.lowercased() == "true")
-            case "Int": overrides[entry.key] = Int(entry.value) ?? 0
-            default: overrides[entry.key] = entry.value
-            }
-        }
-
-        let recipe: [String: Any] = [
-            "custom_name": customName.isEmpty ? NSNull() : customName,
-            "custom_version": customVersion.isEmpty ? NSNull() : customVersion,
-            "custom_bundle_id": customBundleId.isEmpty ? NSNull() : customBundleId,
-            "enable_file_sharing": enableFileSharing,
-            "remove_device_limitations": removeDeviceLimitations,
-            "support_older_ios": supportOlderIOS,
-            "remove_all_plugins": false,
-            "remove_plugins": Array(removedPluginPaths),
-            "info_plist_overrides": overrides,
-            "info_plist_removals": [String](),
-            "inject_tweaks": tweakPaths,
-            "hooking_runtime": hookingRuntime,
-            "hooking_runtime_path": hookingRuntimePath.isEmpty ? NSNull() : hookingRuntimePath
-        ]
-
-        let export = signingMode == .exportIpa
-        let useDevelopmentP12 = reuseDevelopmentP12
-            && (signingMode == .appleIdSideload || (export && exportSigned && useAppleIDForExport))
-        let exportAccount = exportSigned && useAppleIDForExport && (p12Path.isEmpty || useDevelopmentP12)
-            ? selectedAppleId : nil
-        let jobAccount = export ? exportAccount : selectedAppleId
-        return [
-            "ipa_path": ipaPath,
-            "target_udid": (export ? nil : selectedDeviceUDID) ?? NSNull(),
-            "install_on_local_mac": !export && isLocalMac,
-            "signing_mode": signingMode.rawValue,
-            "export_path": exportPath ?? NSNull(),
-            "export_signed": exportSigned,
-            "apple_id": jobAccount ?? NSNull(),
-            "p12_path": p12Path.isEmpty ? NSNull() : p12Path,
-            "p12_password": p12Password.isEmpty ? NSNull() : p12Password,
-            "reuse_development_p12": useDevelopmentP12,
-            "mobileprovision_path": mobileprovisionPath.isEmpty ? NSNull() : mobileprovisionPath,
-            "custom_entitlements_path": NSNull(),
-            "recipe": recipe,
-            "auto_refresh": autoRefresh,
-            "ignore_preflight_errors": settings.ignorePreflightErrors,
-            "dynamic_upload": settings.dynamicUpload,
-            "upload_chunk_mb": settings.uploadChunkMb
-        ]
-    }
-
-    public func startJob() async {
-        guard let client, let ipaPath = selectedIPAPath, preflight != nil,
-              activeJobId == nil, jobStartID == nil else { return }
-        let requestID = beginJob()
-        defer { finishJobStart(requestID) }
-        errorBanner = nil
-        var exportPath: String?
-        if signingMode == .exportIpa {
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = "Quantloadly-Export.ipa"
-            if panel.runModal() == .OK {
-                exportPath = panel.url?.path
-            } else {
-                return
-            }
-        }
-
-        await startListening(client: client)
-        let params = buildJobParams(ipaPath: ipaPath, exportPath: exportPath)
-        let paramsData: Data
-        do {
-            paramsData = try JSONSerialization.data(withJSONObject: params)
-        } catch {
-            self.errorBanner = error.localizedDescription
-            appendLog("Job parameters could not be encoded: \(error.localizedDescription)")
-            return
-        }
-        do {
-            let jobId = try await client.startJob(paramsJSON: paramsData)
-            guard jobStartID == requestID else { return }
-            appendLog("Started job \(jobId) [\(signingMode.label)]")
-            acceptJob(jobId)
-        } catch {
-            self.errorBanner = error.localizedDescription
-            appendLog("Job failed to start: \(error.localizedDescription)")
-        }
-    }
-
-    public func cancelActiveJob() async {
-        guard let client, let jobId = activeJobId else { return }
-        _ = try? await client.cancelJob(id: jobId)
-        appendLog("Requested cancellation for job \(jobId)")
-    }
-
-    public func saveSettings() async {
-        guard let client else { return }
+    @discardableResult
+    public func saveSettings() async -> Bool {
+        guard let client else { return false }
         settings.privacyMode = isPrivacyMode
         do {
             try await client.setSettings(settings)
         } catch {
             errorBanner = error.localizedDescription
-            return
+            return false
         }
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name("com.quantloadly.app.menuBarIconChanged"),
@@ -380,6 +387,7 @@ public final class AppViewModel {
             userInfo: nil,
             deliverImmediately: true
         )
+        return true
     }
 
     public func addAccount(appleId: String, isPaid: Bool) async {
@@ -394,30 +402,6 @@ public final class AppViewModel {
         )
         try? await client.addAccount(rec)
         await refreshAll()
-    }
-
-    public func triggerRefreshNow(force: Bool = false, automatic: Bool = false) async {
-        guard let client, activeJobId == nil, jobStartID == nil else { return }
-        let requestID = beginJob()
-        defer { finishJobStart(requestID) }
-        await startListening(client: client)
-        do {
-            let res = try await client.triggerRefreshNow(force: force)
-            guard jobStartID == requestID else { return }
-            if res.started == true {
-                if let jid = res.jobId {
-                    acceptJob(jid)
-                }
-                appendLog("Auto-Refresh started for \(res.dueCount) app(s)")
-            } else if !automatic {
-                appendLog("Background refresh check: \(res.dueCount) app(s) due")
-            }
-        } catch {
-            if !automatic {
-                errorBanner = error.localizedDescription
-            }
-            appendLog("Auto-Refresh failed: \(error.localizedDescription)")
-        }
     }
 
     public func removeSelectedAccount() async {
@@ -505,119 +489,6 @@ public final class AppViewModel {
         await refreshAll()
     }
 
-    public func signInAppleID(
-        email: String,
-        password: String,
-        savePassword: Bool,
-        preferSms: Bool = false
-    ) async -> Bool {
-        guard let client else { return false }
-        isAuthenticating = true
-        authError = nil
-        smsStatusMessage = nil
-        defer { isAuthenticating = false }
-        do {
-            let res = try await client.loginAppleID(
-                appleId: email,
-                password: password,
-                savePassword: savePassword,
-                preferSms: preferSms
-            )
-            if res.status == "needs_2fa", let sid = res.sessionId {
-                pending2FASessionId = sid
-                pending2FAMethod = res.method ?? (preferSms ? "sms" : "trusted_device")
-                trustedPhones = res.trustedPhones ?? []
-                selectedPhoneId = res.selectedPhoneId ?? res.trustedPhones?.first?.id
-                smsStatusMessage = pending2FAMethod == "sms" ? "SMS verification code requested." : nil
-                appendLog("2FA code required (\(pending2FAMethod)) for \(redact(email))")
-                return false
-            }
-            cancel2FA()
-            selectedAppleId = email
-            await refreshAll()
-            appendLog("Signed in as \(redact(email))")
-            return true
-        } catch {
-            authError = error.localizedDescription
-            appendLog("Apple ID sign-in failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    public func requestSMS2FA(phoneId: Int? = nil) async {
-        guard !isAuthenticating, let client, let sid = pending2FASessionId else { return }
-        isAuthenticating = true
-        authError = nil
-        smsStatusMessage = nil
-        defer { isAuthenticating = false }
-        do {
-            let res = try await client.requestAppleSMS2FA(sessionId: sid, phoneId: phoneId)
-            pending2FAMethod = res.method ?? "sms"
-            if let phones = res.trustedPhones, !phones.isEmpty {
-                trustedPhones = phones
-            }
-            selectedPhoneId = res.selectedPhoneId ?? phoneId ?? trustedPhones.first?.id
-            smsStatusMessage = "Verification code sent via SMS."
-            appendLog("Requested SMS 2FA code")
-        } catch {
-            resetExpired2FA(error)
-            authError = error.localizedDescription
-            appendLog("SMS 2FA request failed: \(error.localizedDescription)")
-        }
-    }
-
-    public func submit2FA(code: String) async -> Bool {
-        guard !isAuthenticating, let client, let sid = pending2FASessionId else { return false }
-        isAuthenticating = true
-        authError = nil
-        smsStatusMessage = nil
-        defer { isAuthenticating = false }
-        do {
-            let res = try await client.submitApple2FA(sessionId: sid, code: code)
-            clear2FA()
-            if let email = res.account?.appleId {
-                selectedAppleId = email
-            }
-            await refreshAll()
-            appendLog("2FA verified and signed in")
-            return true
-        } catch {
-            resetExpired2FA(error)
-            authError = error.localizedDescription
-            appendLog("2FA verification failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    public func cancel2FA() {
-        if let client, let sessionId = pending2FASessionId {
-            Task {
-                do {
-                    try await client.cancelApple2FA(sessionId: sessionId)
-                } catch {
-                    appendLog("2FA cancellation failed: \(error.localizedDescription)")
-                }
-            }
-        }
-        clear2FA()
-    }
-
-    private func resetExpired2FA(_ error: Error) {
-        if case IPCClientError.remoteFailure(_, let details) = error,
-           details.code == "APPLE_SESSION_EXPIRED" {
-            cancel2FA()
-        }
-    }
-
-    private func clear2FA() {
-        pending2FASessionId = nil
-        pending2FAMethod = "trusted_device"
-        trustedPhones = []
-        selectedPhoneId = nil
-        smsStatusMessage = nil
-        authError = nil
-    }
-
     public func redact(_ text: String) -> String {
         guard isPrivacyMode else { return text }
         if text.contains("@") {
@@ -653,67 +524,5 @@ public final class AppViewModel {
         }
         let message = redactDiagnostic(String(line.prefix(4_096)))
         installLogs.append("[\(Date().formatted(date: .omitted, time: .standard))] \(message)")
-    }
-
-    private func beginJob() -> UUID {
-        let id = UUID()
-        jobStartID = id
-        return id
-    }
-
-    private func finishJobStart(_ id: UUID) {
-        guard jobStartID == id else { return }
-        jobStartID = nil
-        pendingProgress.removeAll()
-    }
-
-    private func acceptJob(_ id: String) {
-        activeJobId = id
-        for note in pendingProgress where note.jobId == id {
-            updateProgress(note)
-        }
-    }
-
-    private func startListening(client: IPCClient) async {
-        guard notificationTask == nil else { return }
-        let stream = await client.notifications()
-        notificationTask = Task { [weak self] in
-            for await note in stream {
-                guard let self else { return }
-                if activeJobId == note.jobId {
-                    updateProgress(note)
-                } else if jobStartID != nil {
-                    if pendingProgress.count == 256 { pendingProgress.removeFirst() }
-                    pendingProgress.append(note)
-                }
-            }
-            guard let self, !Task.isCancelled else { return }
-            if activeJobId != nil || jobStartID != nil {
-                errorBanner = "The daemon disconnected. Check the device status before retrying."
-            }
-            activeJobId = nil
-            jobStartID = nil
-            pendingProgress.removeAll()
-            notificationTask = nil
-        }
-    }
-
-    private func updateProgress(_ note: JobProgressNotification) {
-        progressStage = note.stage
-        progressPercent = note.percent
-        progressMessage = note.message
-        appendLog("[\(note.stage)] \(note.percent)% — \(note.message)")
-        guard note.terminal else { return }
-        if note.stage == "failed" {
-            errorBanner = note.message
-        }
-        activeJobId = nil
-        p12Password = ""
-        if note.stage == "completed" {
-            Task {
-                await refreshAll()
-                await loadInstalledDeviceApps()
-            }
-        }
     }
 }

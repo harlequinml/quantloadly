@@ -6,13 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
-### Added
-
-- `docs/internal/design-spec.md`: the original Russian design specification, moved from the repository root and marked as historical maintainer material.
+## [0.1.2] - 2026-12-05
 
 ### Changed
 
-- Public-repository documentation: this changelog, contributing guide, code of conduct, issue and pull request templates, and release notes for v0.1.0.
+- Require a fresh explicit opt-in for Remote Anisette and show the provider before first sign-in.
+- Select Apple Developer teams explicitly for multi-team accounts and offer separate modes for direct P12 signing and signed IPA export.
+- Validate the Release bundle, DMG, PKG and version documentation in CI.
+
+### Fixed
+
+- Keep the Apple Developer team, bundle IDs and imported key stable during Auto-Refresh.
+- Save all Auto-Refresh inputs together, guard device installations across processes, and reject stale updates to managed records.
+- Recover recent job results after an IPC reconnect and show device discovery failures separately from an empty list.
+- Keep Ad Hoc signing independent of saved P12 settings.
 
 ## [0.1.1] - 2026-12-05
 
@@ -61,6 +68,10 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Remote Anisette requires explicit user consent and public HTTPS services; Apple-domain allow-list with bounded responses and retry backoff.
 - This GitHub release does not use Apple Developer ID certificates or notarization. The attached ad-hoc installers are experimental and may be blocked by macOS; clean-Mac Gatekeeper validation is not part of this distribution model.
 
+### Documentation
+
+- Moved the original Russian design specification under `docs/internal/` and expanded the public project documentation.
+
 ### Known limitations
 
 - The automated suite covers signing with synthetic fixtures. The [manual verification matrix](docs/manual-tests.md) tracks live Apple services, physical devices, and Auto-Refresh across a restart.
@@ -68,5 +79,6 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
 [Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.2]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.2
 [0.1.1]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.1
 [0.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.0

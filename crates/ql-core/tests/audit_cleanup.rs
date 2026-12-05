@@ -119,4 +119,36 @@ fn removing_managed_app_rows_releases_only_owned_cache_and_last_references() {
     remove_managed_app(&store, "second").unwrap();
     remove_managed_app(&store, "missing").unwrap();
     assert!(arbitrary.exists());
+
+    let lock = store.reserve_install("fixture-target").unwrap();
+    let other = StateStore::open(&fixture.path().join("state.db")).unwrap();
+    assert!(other.reserve_install("FIXTURE-TARGET").is_err());
+    assert!(other.reserve_install("different-target").is_ok());
+    drop(lock);
+    assert!(other.reserve_install("fixture-target").is_ok());
+
+    let row = app("in-progress", "device-x", &arbitrary, "com.example.test");
+    store.upsert_managed_app(&row).unwrap();
+    let (_, old_revision) = store.managed_app_version(&row.id).unwrap().unwrap();
+    other.set_managed_app_auto_refresh(&row.id, false).unwrap();
+    other.set_managed_app_auto_refresh(&row.id, true).unwrap();
+    assert!(
+        store
+            .publish_managed_app(&row, Some(&old_revision))
+            .is_err()
+    );
+    let (_, revision_before_toggle) = store.managed_app_version(&row.id).unwrap().unwrap();
+    other
+        .save_app_settings(&serde_json::json!({"auto_refresh_enabled": false}), false)
+        .unwrap();
+    assert!(
+        store
+            .check_refresh_revision(&row.id, &revision_before_toggle)
+            .is_err()
+    );
+    let (_, revision) = store.managed_app_version(&row.id).unwrap().unwrap();
+    remove_managed_app(&other, &row.id).unwrap();
+    assert!(store.publish_managed_app(&row, Some(&revision)).is_err());
+    assert!(store.managed_app(&row.id).unwrap().is_none());
+    assert!(arbitrary.exists());
 }

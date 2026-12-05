@@ -1,0 +1,284 @@
+import AppKit
+import Foundation
+
+extension AppViewModel {
+    private func buildJobParams(ipaPath: String, exportPath: String?, jobID: String) -> [String: Any] {
+        let selectedDevice = devices.first { $0.udid == selectedDeviceUDID }
+        let isLocalMac = selectedDevice?.connection == "local_mac"
+
+        var overrides: [String: Any] = [:]
+        for entry in infoPlistEntries where !entry.key.isEmpty {
+            switch entry.valueType {
+            case "Bool": overrides[entry.key] = (entry.value.lowercased() == "true")
+            case "Int": overrides[entry.key] = Int(entry.value) ?? 0
+            default: overrides[entry.key] = entry.value
+            }
+        }
+
+        let recipe: [String: Any] = [
+            "custom_name": customName.isEmpty ? NSNull() : customName,
+            "custom_version": customVersion.isEmpty ? NSNull() : customVersion,
+            "custom_bundle_id": customBundleId.isEmpty ? NSNull() : customBundleId,
+            "enable_file_sharing": enableFileSharing,
+            "remove_device_limitations": removeDeviceLimitations,
+            "support_older_ios": supportOlderIOS,
+            "remove_all_plugins": false,
+            "remove_plugins": Array(removedPluginPaths),
+            "info_plist_overrides": overrides,
+            "info_plist_removals": [String](),
+            "inject_tweaks": tweakPaths,
+            "hooking_runtime": hookingRuntime,
+            "hooking_runtime_path": hookingRuntimePath.isEmpty ? NSNull() : hookingRuntimePath
+        ]
+
+        let export = signingMode == .exportIpa
+        let useDevelopmentP12 = usesAppleID && reuseDevelopmentP12
+        let directP12 = signingMode == .pkcs12 || (export && exportSigned && exportSigning == .pkcs12)
+        let sendsP12 = directP12 || useDevelopmentP12
+        return [
+            "client_job_id": jobID,
+            "ipa_path": ipaPath,
+            "target_udid": (export ? nil : selectedDeviceUDID) ?? NSNull(),
+            "install_on_local_mac": !export && isLocalMac,
+            "signing_mode": signingMode.rawValue,
+            "export_path": exportPath ?? NSNull(),
+            "export_signed": exportSigned,
+            "apple_id": (usesAppleID ? selectedAppleId : nil) ?? NSNull(),
+            "team_id": (usesAppleID ? selectedTeamID : nil) ?? NSNull(),
+            "p12_path": sendsP12 && !p12Path.isEmpty ? p12Path : NSNull(),
+            "p12_password": sendsP12 && !p12Password.isEmpty ? p12Password : NSNull(),
+            "reuse_development_p12": useDevelopmentP12,
+            "mobileprovision_path": directP12 && !mobileprovisionPath.isEmpty ? mobileprovisionPath : NSNull(),
+            "custom_entitlements_path": NSNull(),
+            "recipe": recipe,
+            "auto_refresh": autoRefresh,
+            "ignore_preflight_errors": settings.ignorePreflightErrors,
+            "dynamic_upload": settings.dynamicUpload,
+            "upload_chunk_mb": settings.uploadChunkMb
+        ]
+    }
+
+    public func startJob() async {
+        guard let client, let ipaPath = selectedIPAPath, preflight != nil,
+              activeJobId == nil, recoveryJobId == nil, jobStartID == nil else { return }
+        let requestID = beginJob()
+        defer { finishJobStart(requestID) }
+        errorBanner = nil
+        guard await validateSigningPrerequisites(for: ipaPath) else { return }
+        var exportPath: String?
+        if signingMode == .exportIpa {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "Quantloadly-Export.ipa"
+            if panel.runModal() == .OK {
+                exportPath = panel.url?.path
+            } else {
+                return
+            }
+        }
+
+        await startListening(client: client)
+        let requestedJobID = requestID.uuidString.lowercased()
+        let params = buildJobParams(ipaPath: ipaPath, exportPath: exportPath, jobID: requestedJobID)
+        let paramsData: Data
+        do {
+            paramsData = try JSONSerialization.data(withJSONObject: params)
+        } catch {
+            self.errorBanner = error.localizedDescription
+            appendLog("Job parameters could not be encoded: \(error.localizedDescription)")
+            return
+        }
+        submittedJobId = requestedJobID
+        do {
+            let jobId = try await client.startJob(paramsJSON: paramsData)
+            guard jobStartID == requestID else { return }
+            appendLog("Started job \(jobId) [\(signingMode.label)]")
+            acceptJob(jobId)
+        } catch {
+            handleJobRequestFailure(error)
+        }
+    }
+
+    private func validateSigningPrerequisites(for ipaPath: String) async -> Bool {
+        let startingMode = signingMode
+        let startingAccount = selectedAppleId
+        let startingExport = exportSigning
+        if usesAppleID {
+            guard selectedAppleId != nil else {
+                errorBanner = "Sign in with an Apple ID before starting."
+                return false
+            }
+            if developerTeams.isEmpty { await loadDeveloperTeams() }
+            guard selectedIPAPath == ipaPath && startingMode == signingMode
+                && startingAccount == selectedAppleId && startingExport == exportSigning else {
+                errorBanner = "The selected IPA or signing options changed. Review them and start again."
+                return false
+            }
+            guard selectedTeamID != nil else {
+                if errorBanner == nil { errorBanner = "Choose the Apple Developer team for this job." }
+                return false
+            }
+        }
+        let needsP12 = signingMode == .pkcs12 || (usesAppleID && reuseDevelopmentP12)
+            || (signingMode == .exportIpa && exportSigned && exportSigning == .pkcs12)
+        if needsP12 && p12Path.isEmpty {
+            errorBanner = "Choose a P12 file in Settings."
+            return false
+        }
+        if signingMode == .pkcs12 && mobileprovisionPath.isEmpty {
+            errorBanner = "Choose a provisioning profile in Settings."
+            return false
+        }
+        return true
+    }
+
+    public func cancelActiveJob() async {
+        guard let client, let jobId = activeJobId else { return }
+        _ = try? await client.cancelJob(id: jobId)
+        appendLog("Requested cancellation for job \(jobId)")
+    }
+
+    public func triggerRefreshNow(force: Bool = false, automatic: Bool = false) async {
+        guard let client, activeJobId == nil, recoveryJobId == nil, jobStartID == nil else { return }
+        let requestID = beginJob()
+        defer { finishJobStart(requestID) }
+        await startListening(client: client)
+        do {
+            submittedJobId = requestID.uuidString.lowercased()
+            let res = try await client.triggerRefreshNow(force: force, jobId: submittedJobId)
+            guard jobStartID == requestID else { return }
+            if res.started == true {
+                if let jid = res.jobId {
+                    acceptJob(jid)
+                }
+                appendLog("Auto-Refresh started for \(res.dueCount) app(s)")
+            } else if !automatic {
+                appendLog("Background refresh check: \(res.dueCount) app(s) due")
+            }
+        } catch {
+            handleJobRequestFailure(error)
+        }
+    }
+
+    private func beginJob() -> UUID {
+        let id = UUID()
+        jobStartID = id
+        return id
+    }
+
+    private func finishJobStart(_ id: UUID) {
+        guard jobStartID == id else { return }
+        jobStartID = nil
+        submittedJobId = nil
+        pendingProgress.removeAll()
+    }
+
+    private func acceptJob(_ id: String) {
+        activeJobId = id
+        for note in pendingProgress where note.jobId == id {
+            updateProgress(note)
+        }
+    }
+
+    private func startListening(client: IPCClient) async {
+        guard notificationTask == nil else { return }
+        let stream = await client.notifications()
+        notificationTask = Task { [weak self] in
+            for await note in stream {
+                guard let self else { return }
+                if activeJobId == note.jobId {
+                    updateProgress(note)
+                } else if jobStartID != nil {
+                    if pendingProgress.count == 256 { pendingProgress.removeFirst() }
+                    pendingProgress.append(note)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            if let jobId = activeJobId ?? submittedJobId {
+                markJobForRecovery(jobId)
+            }
+            jobStartID = nil
+            submittedJobId = nil
+            pendingProgress.removeAll()
+            notificationTask = nil
+        }
+    }
+
+    private func handleJobRequestFailure(_ error: any Error) {
+        if recoveryJobId != nil { return }
+        if let id = submittedJobId, let ipc = error as? IPCClientError {
+            switch ipc {
+            case .disconnected, .writeFailed, .requestTimedOut:
+                markJobForRecovery(id)
+                return
+            default: break
+            }
+        }
+        errorBanner = error.localizedDescription
+        appendLog("Job request failed: \(error.localizedDescription)")
+    }
+
+    private func markJobForRecovery(_ id: String) {
+        recoveryJobId = id
+        activeJobId = nil
+        errorBanner = "The daemon connection was lost. Reconnect to recover the job status."
+    }
+
+    public func reconnectToJob() {
+        guard recoveryTask == nil, let client, let id = recoveryJobId else { return }
+        recoveryTask = Task { [weak self] in
+            guard let self else { return }
+            defer { recoveryTask = nil }
+            do {
+                _ = try await client.hello()
+                while recoveryJobId == id && !Task.isCancelled {
+                    let note = try await client.getJobStatus(id: id)
+                    guard recoveryJobId == id else { return }
+                    if note.terminal || note.stage != progressStage || note.percent != progressPercent {
+                        updateProgress(note)
+                    }
+                    if !note.terminal {
+                        errorBanner = nil
+                        try await Task.sleep(for: .seconds(2))
+                    }
+                }
+            } catch IPCClientError.remoteFailure(_, let details) where details.code == "JOB_NOT_FOUND" {
+                recoveryJobId = nil
+                canCheckInstallation = true
+                errorBanner = "No status is available for this job. Check the device before retrying."
+            } catch {
+                if !Task.isCancelled { errorBanner = error.localizedDescription }
+            }
+        }
+    }
+
+    public func verifyInstallationOnDevice() async {
+        await refreshAll()
+        await loadInstalledDeviceApps()
+        canCheckInstallation = false
+    }
+
+    private func updateProgress(_ note: JobProgressNotification) {
+        progressStage = note.stage
+        progressPercent = note.percent
+        progressMessage = note.message
+        appendLog("[\(note.stage)] \(note.percent)% — \(note.message)")
+        guard note.terminal else { return }
+        if ["failed", "installed_with_warning", "refresh_incomplete", "outcome_unknown", "interrupted"]
+            .contains(note.stage) {
+            errorBanner = note.message
+        } else {
+            errorBanner = nil
+        }
+        canCheckInstallation = ["outcome_unknown", "interrupted"].contains(note.stage)
+        submittedJobId = nil
+        activeJobId = nil
+        recoveryJobId = nil
+        p12Password = ""
+        if ["completed", "installed_with_warning", "refresh_incomplete"].contains(note.stage) {
+            Task {
+                await refreshAll()
+                await loadInstalledDeviceApps()
+            }
+        }
+    }
+}

@@ -82,5 +82,11 @@ jobs:
       - name: Release packaging (ad-hoc signed DMG + PKG)
         run: ./scripts/release.sh --local
 
+      - name: Verify packaged Release app and installer payloads
+        run: |
+          python3 tests/audit/smoke_bundle.py \
+            macos/Quantloadly/build/Build/Products/Release/Quantloadly.app \
+            --dmg build/Quantloadly-arm64.dmg --pkg build/Quantloadly-arm64.pkg
+
       - name: Hygiene & arm64 verification
         run: ./scripts/check-hygiene.sh

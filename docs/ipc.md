@@ -1,6 +1,6 @@
 # Quantloadly IPC protocol 1
 
-The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
+The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. The server advertises job recovery with `supports_job_status`. The GUI uses its bundled daemon when an older socket server lacks the feature. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
 
 - **Child process.** The GUI can own a `quantloadlyd serve --stdio` child. Closing the connection ends the notification stream.
 - **Direct binding.** `quantloadlyd serve --socket <path>` binds a Unix-domain socket inside a user-private directory. Its path must fit in 103 bytes. The GUI checks its conventional application support socket location and falls back to a child.
@@ -13,9 +13,16 @@ The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded 
 |---|---|
 | Daemon | `daemon.hello`, `daemon.ping` |
 | Devices | `devices.list`, `devices.apps.list`, `devices.pairing.export`, `devices.pairing.inject`, `device.syslog.start`, `device.syslog.stop` |
-| Accounts | `accounts.list`, `accounts.add`, `accounts.remove`, `accounts.login`, `accounts.requestSms2fa`, `accounts.submit2fa`, `accounts.cancel2fa` |
-| IPA and jobs | `ipa.inspect`, `job.start`, `job.cancel`, `spike.streamDemo` |
+| Accounts | `accounts.list`, `accounts.teams`, `accounts.add`, `accounts.remove`, `accounts.login`, `accounts.requestSms2fa`, `accounts.submit2fa`, `accounts.cancel2fa` |
+| IPA and jobs | `ipa.inspect`, `job.start`, `job.status`, `job.cancel`, `spike.streamDemo` |
 | Managed apps | `apps.list`, `apps.setAutoRefresh`, `apps.remove`, `refresh.now` |
 | Settings | `settings.get`, `settings.set`, `anisette.status`, `anisette.checkServer`, `anisette.reset`, `profile.status` |
 
 Job notifications include `job_id`, `stage`, `percent`, `message`, and `terminal`. The bounded output queue drops intermediate updates when full. A running connection makes a bounded attempt to deliver the single terminal event. Application errors carry `code`, `raw_code`, `message`, and `retryable` in the error data. Corrupt or incompatible persisted settings return `CONFIG_INVALID` instead of being replaced with defaults. Pairing injection and syslog streaming have backend endpoints. Their GUI controls remain pending.
+
+
+`job.start` and `refresh.now` accept an optional UUID in `client_job_id`. Repeating an accepted request with the same ID returns the existing ID without starting another operation. A client that lost the connection can query `job.status` with `job_id` and follow the latest saved stage. The daemon saves stage changes and terminal results in the private state database, with a one-hour lookup window and a 128-record bound. Status includes `installation_started`. If a process stops after entering the device installation stage, `outcome_unknown` asks the user to check the device before repeating the operation. `installed_with_warning` indicates that the device reported success but the managed state could not be saved. `refresh_incomplete` means one or more selected apps were skipped or failed.
+
+`devices.list` returns `device_error` with a domain error if the iOS device service fails. The available Local Mac entry can still be returned. A successful discovery with no iPhone or iPad returns `device_error: null`. `refresh.now` propagates discovery failures as errors. `accounts.teams` reads available Apple Developer teams for an authenticated account. With multiple teams, supply `team_id` for Apple ID jobs.
+
+For device installation, use `pkcs12` with both `p12_path` and `mobileprovision_path`, or `apple_id_sideload` with an Apple ID. With Apple ID signing, `reuse_development_p12` selects an imported development key for the chosen team. The `ad_hoc_sign` mode does not use a configured P12. Signed export can use Ad Hoc, Apple ID, or a direct P12.

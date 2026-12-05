@@ -158,6 +158,7 @@ async fn main() -> Result<()> {
                 info!("auto-refresh disabled in settings; exiting cleanly");
                 return Ok(());
             }
+            ql_core::sweep_managed_inputs(&store);
             let svc = ql_device::IdeviceService::new();
             let cb: ql_core::StageCallback = std::sync::Arc::new(|p| {
                 info!(stage = %p.stage, percent = p.percent, "{}", p.message);
@@ -227,6 +228,8 @@ async fn main() -> Result<()> {
                     let progress = Arc::new(|p: ql_device::InstallProgress| {
                         println!("[{}] {}% - {}", p.stage, p.percent, p.message);
                     });
+                    let store = ql_store::StateStore::open_default()?;
+                    let _install_guard = store.reserve_install(&target_udid)?;
                     svc.install_signed_ipa(&target_udid, &ipa, chunk_mb, progress, cancel)
                         .await?;
                     println!("Installation complete.");

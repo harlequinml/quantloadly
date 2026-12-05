@@ -5,17 +5,19 @@ import Testing
 // Keep the IPC latency measurement isolated from the suite's large-frame and daemon tests.
 @Suite("QuantloadlyIPC End-to-End Tests", .serialized)
 struct IPCClientTests {
-    @Test("Remote Anisette defaults on and preserves an explicit opt-out")
+    @Test("Remote Anisette requires a current explicit opt-in")
     func remoteAnisetteDefault() throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
-        #expect(AppSettingsDTO().remoteConsentAccepted)
+        #expect(!AppSettingsDTO().remoteConsentAccepted)
 
-        let optedOut = AppSettingsDTO(remoteConsentAccepted: false)
-        #expect(try !decoder.decode(AppSettingsDTO.self, from: encoder.encode(optedOut)).remoteConsentAccepted)
+        let accepted = AppSettingsDTO(remoteConsentAccepted: true)
+        #expect(try decoder.decode(AppSettingsDTO.self, from: encoder.encode(accepted)).remoteConsentAccepted)
 
-        let legacy = Data(#"{"remote_consent_accepted":false,"remote_consent_revision":0}"#.utf8)
-        #expect(try decoder.decode(AppSettingsDTO.self, from: legacy).remoteConsentAccepted)
+        let legacy = Data(#"{"remote_consent_accepted":true,"remote_consent_revision":1}"#.utf8)
+        #expect(try !decoder.decode(AppSettingsDTO.self, from: legacy).remoteConsentAccepted)
+        let migrated = try decoder.decode(AppSettingsDTO.self, from: legacy)
+        #expect(try !decoder.decode(AppSettingsDTO.self, from: encoder.encode(migrated)).remoteConsentAccepted)
     }
 
     private static func daemonBinaryPath() throws -> String {
@@ -64,6 +66,50 @@ struct IPCClientTests {
             at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
         )
         return directory
+    }
+
+    @Test("A new client can recover a terminal job and duplicate submission keeps the same ID")
+    func reconnectJobStatus() async throws {
+        let directory = try makeSocketDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sock = directory.appendingPathComponent("d.sock").path
+        let proc = try Self.spawnSocketDaemon(socketPath: sock)
+        defer { if proc.isRunning { proc.terminate() } }
+
+        let first = IPCClient(mode: .unixSocket(path: sock))
+        let jobId = UUID().uuidString.lowercased()
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "client_job_id": jobId,
+            "ipa_path": directory.appendingPathComponent("missing.ipa").path,
+            "install_on_local_mac": false,
+            "signing_mode": "export_ipa",
+            "export_path": directory.appendingPathComponent("out.ipa").path,
+            "export_signed": false,
+            "auto_refresh": false,
+            "ignore_preflight_errors": false,
+            "upload_chunk_mb": 1,
+            "recipe": [
+                "enable_file_sharing": false, "remove_device_limitations": false,
+                "support_older_ios": false, "remove_all_plugins": false,
+                "remove_plugins": [], "info_plist_overrides": [:], "info_plist_removals": [],
+                "inject_tweaks": []
+            ]
+        ])
+        #expect(try await first.startJob(paramsJSON: payload) == jobId)
+        await first.disconnect()
+
+        let second = IPCClient(mode: .unixSocket(path: sock))
+        var status = try await second.getJobStatus(id: jobId)
+        for _ in 0..<40 where !status.terminal {
+            try await Task.sleep(for: .milliseconds(25))
+            status = try await second.getJobStatus(id: jobId)
+        }
+        #expect(status.terminal)
+        #expect(status.stage == "failed")
+        #expect(status.installationStarted == false)
+        #expect(try await second.startJob(paramsJSON: payload) == jobId)
+        #expect(try await second.getJobStatus(id: jobId) == status)
+        await second.disconnect()
     }
 
     @Test("Stdio fallback daemon.hello round-trip")

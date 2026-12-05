@@ -49,4 +49,7 @@ release-local:
     chmod +x scripts/release.sh
     ./scripts/release.sh --local
 
-ci: fmt-check clippy test-rust deny test-swift lint-swift build-app release-local check-hygiene
+test-bundle: release-local
+    python3 tests/audit/smoke_bundle.py macos/Quantloadly/build/Build/Products/Release/Quantloadly.app --dmg build/Quantloadly-arm64.dmg --pkg build/Quantloadly-arm64.pkg
+
+ci: fmt-check clippy test-rust deny test-swift lint-swift build-app test-bundle check-hygiene

@@ -189,6 +189,8 @@ fn request(ipa_path: PathBuf, signing_mode: SigningMode) -> JobRequest {
         export_path: None,
         export_signed: false,
         apple_id: None,
+        team_id: None,
+        refresh: None,
         p12_path: None,
         p12_password: None,
         reuse_development_p12: false,

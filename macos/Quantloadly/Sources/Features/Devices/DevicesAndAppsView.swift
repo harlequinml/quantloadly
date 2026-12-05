@@ -117,8 +117,25 @@ public struct DevicesAndAppsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: QLSpacing.lg) {
                 QLSettingsSection("Managed apps") {
+                    if let error = vm.deviceDiscoveryError {
+                        Text(error).font(.caption).textSelection(.enabled)
+                    } else if let checked = vm.lastDeviceCheck {
+                        Text("Devices checked \(checked.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if vm.recoveryJobId != nil {
+                        Button("Reconnect to job", action: vm.reconnectToJob)
+                    }
+                    if vm.canCheckInstallation {
+                        Button("Check installation on device") {
+                            Task { await vm.verifyInstallationOnDevice() }
+                        }
+                    }
                     HStack(spacing: QLSpacing.sm) {
-                        if !vm.hasConnectedIOSDevice && !vm.managedApps.isEmpty {
+                        if vm.deviceDiscoveryError != nil {
+                            QLSpecBadge("Device discovery failed")
+                        } else if !vm.hasConnectedIOSDevice && !vm.managedApps.isEmpty {
                             QLSpecBadge("Waiting for iPhone")
                         } else if let mins = vm.settings.refreshIntervalMinutes,
                                   vm.settings.autoRefreshEnabled {
@@ -199,7 +216,7 @@ public struct DevicesAndAppsView: View {
                     .monospacedDigit()
                     .foregroundStyle(expiryColor)
                 if let refreshed = app.lastRefreshedAt, let local = QLFormat.formattedLocalRefresh(refreshed) {
-                    Text(local)
+                    Text("Last renewed \(local)")
                         .font(.system(size: 11, weight: .regular, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

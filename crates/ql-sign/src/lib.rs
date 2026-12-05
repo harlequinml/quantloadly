@@ -21,6 +21,7 @@ pub enum SigningMode {
     AppleIdSideload,
     NormalInstall,
     AdHocSign,
+    Pkcs12,
     ExportIpa,
 }
 

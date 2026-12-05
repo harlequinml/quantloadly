@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import pwd
+import re
 import shutil
 import signal
 import sqlite3
@@ -33,6 +34,15 @@ def run(arguments, *, env=None, timeout=20):
         if process.returncode:
             raise AssertionError(f"{arguments[0]} returned {process.returncode}\n{output}{error}")
         return output
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def project_version():
+    cargo = (REPO / "Cargo.toml").read_text()
+    workspace = cargo.split("[workspace.package]", 1)[1].split("\n[", 1)[0]
+    return re.search(r'^version = "([^"]+)"$', workspace, re.MULTILINE).group(1)
 
 
 class BundleSmoke(unittest.TestCase):
@@ -98,7 +108,7 @@ class BundleSmoke(unittest.TestCase):
         probe = self.root / "view-model-probe"
         run(
             ["/usr/bin/swiftc", "-swift-version", "6", "-parse-as-library",
-             *(sources / "IPCClient").glob("IPC*.swift"), sources / "Models/AppViewModel.swift",
+             *(sources / "IPCClient").glob("IPC*.swift"), *(sources / "Models").glob("AppViewModel*.swift"),
              Path(__file__).with_name("ViewModelProbe.swift"), "-o", probe],
             env=self.env,
             timeout=90,
@@ -144,6 +154,14 @@ class BundleSmoke(unittest.TestCase):
         for filename in ["LICENSE", "THIRD_PARTY_LICENSES.md"]:
             self.assertTrue((self.contents / "Resources" / filename).is_file())
 
+    def test_release_version_consistency(self):
+        version = project_version()
+        xcode = (REPO / "macos/Quantloadly/project.yml").read_text()
+        self.assertEqual(re.search(r'^    MARKETING_VERSION: "([^"]+)"$', xcode, re.MULTILINE).group(1), version)
+        self.assertIn(f"Version `{version}`", (REPO / "README.md").read_text())
+        notes = (REPO / f"docs/release-notes/v{version}.md").read_text()
+        self.assertTrue(notes.startswith(f"# Quantloadly v{version}\n"))
+
     def test_local_dmg_and_pkg(self):
         if not OPTIONS.dmg or not OPTIONS.pkg:
             self.skipTest("DMG and PKG are optional for Debug builds")
@@ -177,8 +195,8 @@ class BundleSmoke(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
-    parser.add_argument("--version", default="0.1.0")
-    parser.add_argument("--build-number", default="1")
+    parser.add_argument("--version", default=project_version())
+    parser.add_argument("--build-number", default=os.environ.get("QL_BUILD_NUMBER", "1"))
     parser.add_argument("--dmg", type=Path)
     parser.add_argument("--pkg", type=Path)
     parser.add_argument("--ipc-source", type=Path, default=Path(__file__).resolve().parents[2]

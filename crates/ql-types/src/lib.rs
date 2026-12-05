@@ -48,6 +48,11 @@ pub enum ErrorCode {
     AppleTwoFactorFailed,
     AppleSmsUnavailable,
     AppleDevelopmentCertificateUnavailable,
+    AppleTeamSelectionRequired,
+    AppleSigningIdentityChanged,
+    RemoteAnisetteConsentRequired,
+    ManagedAppChanged,
+    DeviceBusy,
     // Device
     DeviceUntrusted,
     DeviceLocked,

@@ -69,7 +69,14 @@ public struct SettingsView: View {
     private var anisetteCard: some View {
         QLSettingsSection("Anisette authentication") {
             VStack(alignment: .leading, spacing: QLSpacing.sm) {
-                Picker("Anisette provider", selection: $vm.settings.anisetteMode) {
+                Picker("Anisette provider", selection: Binding(
+                    get: { vm.settings.anisetteMode },
+                    set: { mode in
+                        vm.settings.anisetteMode = mode
+                        vm.settings.remoteConsentAccepted = false
+                        Task { await vm.saveSettings() }
+                    }
+                )) {
                     Text("Auto").tag("auto")
                     Text("SideStore").tag("sidestore")
                     Text("jkcoxson").tag("jkcoxson")
@@ -77,14 +84,14 @@ public struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .onChange(of: vm.settings.anisetteMode) { _, _ in
-                    Task { await vm.saveSettings() }
-                }
 
-                Toggle("Allow Remote Anisette", isOn: $vm.settings.remoteConsentAccepted)
-                    .onChange(of: vm.settings.remoteConsentAccepted) { _, _ in
+                Toggle("Allow Remote Anisette", isOn: Binding(
+                    get: { vm.settings.remoteConsentAccepted },
+                    set: { allowed in
+                        vm.settings.remoteConsentAccepted = allowed
                         Task { await vm.saveSettings() }
                     }
+                ))
                 Text(
                     "The selected Anisette server receives your IP address and device provisioning metadata. "
                         + "Quantloadly sends Apple ID authentication data directly to Apple."
@@ -162,11 +169,15 @@ public struct SettingsView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
-                if vm.exportSigned && (vm.p12Path.isEmpty || vm.reuseDevelopmentP12) && vm.selectedAppleId != nil {
-                    QLSettingsRow("Use selected Apple ID", subtitle: "When off, use local ad-hoc signing") {
-                        Toggle("", isOn: $vm.useAppleIDForExport)
-                            .toggleStyle(.switch)
-                            .labelsHidden()
+                if vm.exportSigned {
+                    QLSettingsRow("Export identity") {
+                        Picker("Export identity", selection: $vm.exportSigning) {
+                            ForEach(ExportSigning.allCases) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 162)
                     }
                 }
             }

@@ -105,7 +105,7 @@ fn upgrades_unversioned_settings_with_concurrent_connections() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     assert_eq!(mode(&path), 0o600);
 }
 

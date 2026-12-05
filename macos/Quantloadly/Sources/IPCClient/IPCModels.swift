@@ -77,6 +77,19 @@ public struct AccountRecordDTO: Sendable, Codable, Identifiable, Equatable, Hash
     }
 }
 
+public struct DeveloperTeamDTO: Sendable, Decodable, Identifiable, Equatable {
+    public var id: String { teamId }
+    public let teamId: String
+    public let name: String
+    public let isPaid: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case teamId = "team_id"
+        case name
+        case isPaid = "is_paid"
+    }
+}
+
 public struct ManagedAppDTO: Sendable, Decodable, Identifiable, Equatable {
     public let id: String
     public let deviceUdid: String
@@ -108,7 +121,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
     public var anisetteMode: String
     public var remoteServers: [String]
     public var remoteConsentAccepted: Bool {
-        didSet { remoteConsentRevision = 1 }
+        didSet { remoteConsentRevision = 2 }
     }
     private var remoteConsentRevision: Int
     public var dynamicUpload: Bool
@@ -128,7 +141,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
             "https://ani.iloader.app",
             "https://ani.sidestore.io"
         ],
-        remoteConsentAccepted: Bool = true,
+        remoteConsentAccepted: Bool = false,
         dynamicUpload: Bool = true,
         uploadChunkMb: Int = 1,
         refreshWindowHours: Int = 48,
@@ -141,7 +154,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         self.anisetteMode = anisetteMode
         self.remoteServers = remoteServers
         self.remoteConsentAccepted = remoteConsentAccepted
-        self.remoteConsentRevision = 1
+        self.remoteConsentRevision = 2
         self.dynamicUpload = dynamicUpload
         self.uploadChunkMb = uploadChunkMb
         self.refreshWindowHours = refreshWindowHours
@@ -156,10 +169,10 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.anisetteMode = try c.decodeIfPresent(String.self, forKey: .anisetteMode) ?? "auto"
         self.remoteServers = try c.decodeIfPresent([String].self, forKey: .remoteServers) ?? []
-        let revision = try c.decodeIfPresent(Int.self, forKey: .remoteConsentRevision) ?? 1
-        let accepted = try c.decodeIfPresent(Bool.self, forKey: .remoteConsentAccepted) ?? true
-        self.remoteConsentAccepted = revision == 0 || (revision == 1 && accepted)
-        self.remoteConsentRevision = revision == 0 ? 1 : revision
+        let revision = try c.decodeIfPresent(Int.self, forKey: .remoteConsentRevision) ?? 0
+        let accepted = try c.decodeIfPresent(Bool.self, forKey: .remoteConsentAccepted) ?? false
+        self.remoteConsentAccepted = revision == 2 && accepted
+        self.remoteConsentRevision = 2
         self.dynamicUpload = try c.decodeIfPresent(Bool.self, forKey: .dynamicUpload) ?? true
         self.uploadChunkMb = try c.decodeIfPresent(Int.self, forKey: .uploadChunkMb) ?? 1
         self.refreshWindowHours = try c.decodeIfPresent(Int.self, forKey: .refreshWindowHours) ?? 48
@@ -200,12 +213,25 @@ public struct ProfileStatusDTO: Sendable, Decodable, Equatable {
     }
 }
 
-private struct DevicesListResult: Decodable { let devices: [DeviceSummaryDTO] }
-private struct DevicesListResponse: Decodable { let result: DevicesListResult }
+public struct DeviceDiscoveryDTO: Sendable, Decodable {
+    public let devices: [DeviceSummaryDTO]
+    public let deviceError: IPCFailureDetails?
+
+    enum CodingKeys: String, CodingKey {
+        case devices
+        case deviceError = "device_error"
+    }
+}
+private struct DevicesListResponse: Decodable { let result: DeviceDiscoveryDTO }
 private struct PreflightResponse: Decodable { let result: PreflightReportDTO }
 private struct SettingsResponse: Decodable { let result: AppSettingsDTO }
 private struct AccountsListResult: Decodable { let accounts: [AccountRecordDTO] }
 private struct AccountsListResponse: Decodable { let result: AccountsListResult }
+private struct TeamsListResponse: Decodable {
+    struct Result: Decodable { let teams: [DeveloperTeamDTO] }
+    let result: Result
+}
+private struct JobStatusResponse: Decodable { let result: JobProgressNotification }
 private struct AppsListResult: Decodable { let apps: [ManagedAppDTO] }
 private struct AppsListResponse: Decodable { let result: AppsListResult }
 private struct ProfileStatusResponse: Decodable { let result: ProfileStatusDTO }
@@ -226,8 +252,16 @@ private struct StartJobResponse: Decodable { let result: StartJobResult }
 
 extension IPCClient {
     public func listDevices() async throws -> [DeviceSummaryDTO] {
+        let discovery = try await discoverDevices()
+        if let details = discovery.deviceError {
+            throw IPCClientError.remoteFailure(code: -32010, details: details)
+        }
+        return discovery.devices
+    }
+
+    public func discoverDevices() async throws -> DeviceDiscoveryDTO {
         let raw = try await sendRawRequest(method: "devices.list", params: [:])
-        return try JSONDecoder().decode(DevicesListResponse.self, from: raw).result.devices
+        return try JSONDecoder().decode(DevicesListResponse.self, from: raw).result
     }
 
     public func inspectIPA(path: String, ignorePreflight: Bool = false) async throws -> PreflightReportDTO {
@@ -264,6 +298,16 @@ extension IPCClient {
         _ = try await sendRawRequest(method: "accounts.add", params: dict)
     }
 
+    public func listDeveloperTeams(appleId: String) async throws -> [DeveloperTeamDTO] {
+        let raw = try await sendRawRequest(method: "accounts.teams", params: ["apple_id": appleId])
+        return try JSONDecoder().decode(TeamsListResponse.self, from: raw).result.teams
+    }
+
+    public func getJobStatus(id: String) async throws -> JobProgressNotification {
+        let raw = try await sendRawRequest(method: "job.status", params: ["job_id": id])
+        return try JSONDecoder().decode(JobStatusResponse.self, from: raw).result
+    }
+
     public func listManagedApps() async throws -> [ManagedAppDTO] {
         let raw = try await sendRawRequest(method: "apps.list", params: [:])
         return try JSONDecoder().decode(AppsListResponse.self, from: raw).result.apps
@@ -274,8 +318,10 @@ extension IPCClient {
         return try JSONDecoder().decode(ProfileStatusResponse.self, from: raw).result
     }
 
-    public func triggerRefreshNow(force: Bool = false) async throws -> RefreshNowResultDTO {
-        let raw = try await sendRawRequest(method: "refresh.now", params: ["force": force])
+    public func triggerRefreshNow(force: Bool = false, jobId: String? = nil) async throws -> RefreshNowResultDTO {
+        var params: [String: Any] = ["force": force]
+        params["client_job_id"] = jobId
+        let raw = try await sendRawRequest(method: "refresh.now", params: params)
         return try JSONDecoder().decode(RefreshNowResponse.self, from: raw).result
     }
 

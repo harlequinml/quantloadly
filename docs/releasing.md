@@ -5,7 +5,7 @@ Quantloadly is distributed as an open-source project through GitHub. Apple Devel
 ## Publishing a source release
 
 1. Confirm the version in `Cargo.toml` (`workspace.package.version`) and update `CHANGELOG.md` and `docs/release-notes/v<version>.md`.
-2. Run `just ci` and resolve any failures.
+2. Run `just ci`. It checks the built Release app, both installer payloads, and the version in Cargo, Xcode, README and release notes.
 3. Review the repository history for credentials, signing material, pairing records, and personal or device data before making the repository public.
 4. Commit the release changes and create an annotated version tag, for example `git tag -a v0.1.0 -m "Quantloadly v0.1.0"`. Push the audited release commit and tag to the intended GitHub repository.
 5. Optional: build local installers with `just release-local`, then attach `build/Quantloadly-arm64.dmg` and `build/Quantloadly-arm64.pkg` to the release, and publish their SHA-256 digests (`shasum -a 256 build/Quantloadly-arm64.dmg build/Quantloadly-arm64.pkg`) in the release notes. These installers are ad-hoc signed and not notarized.

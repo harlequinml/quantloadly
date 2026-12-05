@@ -2,14 +2,18 @@
 targets = ["aarch64-apple-darwin"]
 
 [advisories]
+# Release maintainers: review each exception when changing Cargo.lock and before
+# tagging. Remove resolved exceptions and recheck the used API when its call path
+# changes. Record updated justification alongside any remaining exception.
 ignore = [
     # rsa 0.9.10 is used by ql-apple for local CSR signing and by idevice/apple-codesign.
     # These callers do not expose PKCS#1 v1.5 decryption to remote inputs.
     "RUSTSEC-2023-0071",
     # chrono is used by workspace crates and by idevice/apple-codesign. Track maintained alternatives.
     "RUSTSEC-2026-0543",
-    # zip 2.6.1 & ruzstd are pinned by apple-codesign 0.29.0; Quantloadly uses its own safe streaming extractor
-    # and never calls ZipArchive::extract, ZipStreamReader, AES-encrypted zip entries, or ruzstd.
+    # zip 2.6.1 is used directly by ql-ipa and through apple-codesign 0.29.0.
+    # ql-ipa uses bounded, manual extraction. Recheck the selected ZIP APIs and
+    # compression features on both paths when updating either dependency.
     "RUSTSEC-2026-0344",
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
