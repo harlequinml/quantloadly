@@ -87,7 +87,7 @@ uuid = { version = "1.16", features = ["v4"] }
 walkdir = "2"
 x509-certificate = "0.24"
 zeroize = { version = "1.8", features = ["derive"] }
-zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+zip = { version = "9.7.2", default-features = false, features = ["deflate-flate2"] }
 
 [profile.release]
 opt-level = "s"

@@ -17,13 +17,13 @@ Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 
 
 ## Download
 
-**Version `0.1.4` is a developer preview.** The [GitHub release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) includes source archives, an arm64 DMG, and an arm64 PKG. The app is ad-hoc signed and the installers are not notarized, so macOS may block them. Verify the published SHA-256 digests, or [build from source](CONTRIBUTING.md#build-and-test).
+**Version `0.1.4` is a public release.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
 
 ## Quick start
 
 1. Open `Quantloadly.app`. Connect an unlocked iPhone or iPad by USB and tap **Trust** on the device when prompted.
 2. Open **Sideload**, select your `.ipa`, and choose the target device.
-3. Sign in with an Apple ID and complete trusted-device or SMS two-factor authentication if prompted. Apple ID sign-in requires explicit consent for a Remote Anisette provider. You can also use a `.p12` certificate with a matching `.mobileprovision` profile.
+3. Sign in with an Apple ID and complete trusted-device or SMS two-factor authentication if prompted. Remote Anisette is enabled by default on new installations and can be turned off in Settings. You can also use a `.p12` certificate with a matching `.mobileprovision` profile.
 4. Start the installation. For Wi-Fi use, enable the device's Wi-Fi connection in Finder after USB pairing.
 
 ## What you can do
@@ -37,7 +37,7 @@ Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 
 
 ## Verification
 
-Automated checks cover the IPC transport, synthetic signing fixtures, and macOS build and installer smoke tests. Physical-device installs and Wi-Fi refresh, live Apple ID and 2FA, real Apple-issued signing material, Auto-Refresh after reboot, Local Mac with SIP enabled, and clean-Mac Gatekeeper checks still require manual verification. The deployment target is macOS 14. See the [implementation status](docs/STATUS.md) and [manual verification matrix](docs/manual-tests.md) for the tested environments and open scenarios.
+Automated checks cover IPC, synthetic signing fixtures, and macOS build and installer smoke tests. The maintainer manually confirmed installation on a clean Mac with SIP and Gatekeeper enabled, Apple ID sign-in and both 2FA methods, USB installation, and Wi-Fi Auto-Refresh after reboot with the GUI closed and app data preserved. Signing with a real P12 and Apple-issued profiles for an app with extensions also passed. See the [verification status](docs/STATUS.md) for the recorded scope and remaining scenarios.
 
 ## Documentation
 

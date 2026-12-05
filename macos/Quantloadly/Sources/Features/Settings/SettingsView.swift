@@ -56,19 +56,6 @@ public struct SettingsView: View {
         .qlTopProgressiveBlur(height: 92)
     }
 
-    var selectedAnisetteTestURL: String {
-        switch vm.settings.anisetteMode {
-        case "sidestore":
-            return "https://new.ani.sidestore.io"
-        case "jkcoxson":
-            return "https://mac-ani.jkcoxson.com"
-        case "iloader":
-            return "https://ani.iloader.app"
-        default:
-            return vm.settings.remoteServers.first ?? "https://new.ani.sidestore.io"
-        }
-    }
-
     func settingsBinding<Value>(_ keyPath: WritableKeyPath<AppSettingsDTO, Value>) -> Binding<Value> {
         Binding(
             get: { vm.settings[keyPath: keyPath] },

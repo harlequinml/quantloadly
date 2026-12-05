@@ -17,13 +17,13 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 
 ## Downloads
 
-**A versão `0.1.4` é uma prévia para desenvolvedores.** A [versão publicada no GitHub](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) inclui arquivos do código-fonte, um DMG e um PKG para arm64. O app usa uma assinatura ad hoc e os instaladores não foram notarizados pela Apple. O macOS pode bloqueá-los. Confira os hashes SHA-256 publicados ou [compile a partir do código-fonte](../../CONTRIBUTING.md#build-and-test).
+**Versão pública `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. O app tem assinatura ad hoc. O DMG e o PKG não têm assinatura nem notarização da Apple.
 
 ## Início rápido
 
 1. Abra o `Quantloadly.app`. Conecte um iPhone ou iPad desbloqueado via USB e toque em **Confiar** no dispositivo quando solicitado.
 2. Abra **Sideload**, selecione o arquivo `.ipa` e escolha o dispositivo de destino.
-3. Entre com um ID Apple. Se solicitado, conclua a autenticação de dois fatores em um dispositivo confiável ou por SMS. O login com ID Apple exige consentimento explícito para usar um provedor Remote Anisette. Como alternativa, use um certificado `.p12` com o perfil `.mobileprovision` correspondente.
+3. Entre com um ID Apple. Se solicitado, conclua a autenticação de dois fatores em um dispositivo confiável ou por SMS. O Remote Anisette vem ativado por padrão em novas instalações e pode ser desativado nos ajustes. Como alternativa, use um certificado `.p12` com o perfil `.mobileprovision` correspondente.
 4. Inicie a instalação. Para usar Wi-Fi, ative a conexão do dispositivo por Wi-Fi no Finder depois do emparelhamento via USB.
 
 ## Recursos
@@ -37,7 +37,7 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 
 ## Verificação
 
-As verificações automatizadas cobrem o transporte IPC, os casos de assinatura com dados sintéticos e os testes básicos da compilação para macOS e dos instaladores. Ainda precisam de verificação manual a instalação em dispositivos físicos, a renovação por Wi-Fi, o uso de ID Apple e autenticação de dois fatores com serviços reais, os materiais de assinatura emitidos pela Apple, a renovação automática após reiniciar, o Local Mac com SIP ativada e o Gatekeeper em uma instalação limpa. O alvo de implantação é o macOS 14. Veja os ambientes testados e os cenários pendentes no [estado da implementação](../STATUS.md) e na [lista de verificações manuais](../manual-tests.md).
+O mantenedor confirmou em um Mac limpo com SIP e Gatekeeper ativos o login com Apple ID pelos dois métodos de 2FA, a instalação por USB, a renovação por Wi-Fi após reiniciar com a interface fechada e os dados mantidos, além da assinatura de um app com extensões e perfis reais da Apple. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Documentação
 

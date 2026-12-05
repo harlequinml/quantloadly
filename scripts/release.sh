@@ -5,20 +5,10 @@ export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-mode="${1:---local}"
-case "$mode" in
-  --local) ;;
-  --distribution)
-    : "${DEVELOPER_ID_APP:?Developer ID Application identity required}"
-    : "${DEVELOPER_ID_INSTALLER:?Developer ID Installer identity required}"
-    : "${NOTARY_PROFILE:?notarytool Keychain profile required}"
-    : "${QL_BUILD_NUMBER:?numeric release build number required}"
-    if [ -n "${NOTARY_KEYCHAIN:-}" ]; then
-      [ -f "$NOTARY_KEYCHAIN" ] || { echo "NOTARY_KEYCHAIN does not exist: $NOTARY_KEYCHAIN" >&2; exit 2; }
-    fi
-    ;;
-  *) echo "Usage: $0 [--local|--distribution]" >&2; exit 2 ;;
-esac
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--local" ]; }; then
+  echo "Usage: $0 [--local]" >&2
+  exit 2
+fi
 version="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
 import json, sys
 print(next(package["version"] for package in json.load(sys.stdin)["packages"] if package["name"] == "quantloadlyd"))
@@ -34,8 +24,7 @@ cargo build --locked --release -p quantloadlyd --target aarch64-apple-darwin
 lipo -archs target/aarch64-apple-darwin/release/quantloadlyd | grep -qx "arm64"
 
 mkdir -p "$REPO_ROOT/build" target/release
-# Distribution-only artifacts from a previous run are not valid for local output.
-rm -f "$REPO_ROOT/build/SHA256SUMS" "$REPO_ROOT/build/quantloadly.rb"
+rm -f "$REPO_ROOT/build/SHA256SUMS"
 cp target/aarch64-apple-darwin/release/quantloadlyd target/release/quantloadlyd
 
 cd "$REPO_ROOT/macos/Quantloadly"
@@ -87,10 +76,6 @@ echo "OK: bundle contents and Info.plist versions ($version / $build_number)"
 
 app_sign=(--force --options runtime --timestamp=none --sign -)
 pkg_args=(--identifier com.quantloadly.app --version "$version" --install-location /Applications)
-if [ "$mode" = "--distribution" ]; then
-  app_sign=(--force --options runtime --timestamp --sign "$DEVELOPER_ID_APP")
-  pkg_args+=(--sign "$DEVELOPER_ID_INSTALLER")
-fi
 for code in "$APP_PATH/Contents/MacOS/quantloadlyd" "$DAEMON_APP" "$APP_PATH"; do
   codesign "${app_sign[@]}" "$code"
   codesign --verify --strict "$code"
@@ -146,36 +131,8 @@ if ! pkgutil --payload-files "$PKG_OUT" | grep -qF "Quantloadly.app/Contents/Res
 fi
 echo "OK: PKG payload contents verified"
 
-if [ "$mode" = "--distribution" ]; then
-  codesign --force --timestamp --sign "$DEVELOPER_ID_APP" "$DMG_OUT"
-  codesign --verify --strict "$DMG_OUT"
-  pkgutil --check-signature "$PKG_OUT"
-  # These requests are available only through the explicit distribution mode.
-  notary_args=(--keychain-profile "$NOTARY_PROFILE")
-  if [ -n "${NOTARY_KEYCHAIN:-}" ]; then
-    notary_args+=(--keychain "$NOTARY_KEYCHAIN")
-  fi
-  for artifact in "$DMG_OUT" "$PKG_OUT"; do
-    notary_json="$(mktemp "${TMPDIR:-/tmp}/notary.XXXXXX.json")"
-    xcrun notarytool submit "$artifact" --output-format json "${notary_args[@]}" --wait > "$notary_json"
-    notary_status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$notary_json")"
-    rm -f "$notary_json"
-    if [ "$notary_status" != "Accepted" ]; then
-      echo "ERROR: notarization of $(basename "$artifact") returned status '$notary_status' (expected 'Accepted')" >&2
-      exit 1
-    fi
-    echo "OK: notarization Accepted: $(basename "$artifact")"
-    xcrun stapler staple "$artifact"
-    xcrun stapler validate "$artifact"
-  done
-  spctl --assess --type open --context context:primary-signature "$DMG_OUT"
-  spctl --assess --type install "$PKG_OUT"
-  (cd "$REPO_ROOT/build" && shasum -a 256 Quantloadly-arm64.dmg Quantloadly-arm64.pkg > SHA256SUMS)
-  (cd "$REPO_ROOT/build" && shasum -a 256 -c SHA256SUMS)
-  digest="$(shasum -a 256 "$DMG_OUT" | awk '{print $1}')"
-  sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
-    "$REPO_ROOT/packaging/homebrew/quantloadly.rb.in" > "$REPO_ROOT/build/quantloadly.rb"
-fi
+(cd "$REPO_ROOT/build" && shasum -a 256 Quantloadly-arm64.dmg Quantloadly-arm64.pkg > SHA256SUMS)
+(cd "$REPO_ROOT/build" && shasum -a 256 -c SHA256SUMS)
 
 echo "=== Release Build Complete ==="
 echo "App: $APP_PATH"

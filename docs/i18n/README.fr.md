@@ -17,13 +17,13 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 
 ## Téléchargement
 
-**La version `0.1.4` est un aperçu destiné aux développeurs.** La [version publiée sur GitHub](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) comprend les archives du code source, un DMG et un PKG pour arm64. L’application utilise une signature ad hoc et les installateurs ne sont pas notarisés par Apple. macOS peut donc les bloquer. Vérifiez les empreintes SHA-256 publiées ou [compilez à partir du code source](../../CONTRIBUTING.md#build-and-test).
+**Version publique `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. L’application est signée ad hoc. Le DMG et le PKG sont non signés et non notarisés par Apple.
 
 ## Démarrage rapide
 
 1. Ouvrez `Quantloadly.app`. Branchez un iPhone ou un iPad déverrouillé en USB et touchez **Se fier** lorsque l’appareil vous le demande.
 2. Ouvrez **Sideload**, puis sélectionnez le fichier `.ipa` et l’appareil cible.
-3. Connectez-vous avec un identifiant Apple et effectuez, si nécessaire, l’authentification à deux facteurs depuis un appareil de confiance ou par SMS. Cette connexion exige votre consentement explicite à l’utilisation d’un fournisseur Remote Anisette. Vous pouvez aussi utiliser un certificat `.p12` avec un profil `.mobileprovision` correspondant.
+3. Connectez-vous avec un identifiant Apple et effectuez, si nécessaire, l’authentification à deux facteurs depuis un appareil de confiance ou par SMS. Remote Anisette est activé par défaut sur les nouvelles installations. Vous pouvez le désactiver dans les réglages. Vous pouvez aussi utiliser un certificat `.p12` avec un profil `.mobileprovision` correspondant.
 4. Lancez l’installation. Pour utiliser le Wi-Fi, activez la connexion Wi-Fi de l’appareil dans le Finder après l’avoir jumelé en USB.
 
 ## Fonctionnalités
@@ -37,7 +37,7 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 
 ## Vérification
 
-Les tests automatisés couvrent le transport IPC, la signature avec des données de synthèse et les vérifications de base de la compilation macOS et des installateurs. Restent à vérifier manuellement les installations sur des appareils physiques, le renouvellement en Wi-Fi, l’identifiant Apple et l’authentification à deux facteurs en conditions réelles, les éléments de signature émis par Apple, le renouvellement automatique après redémarrage, Local Mac avec SIP activée et Gatekeeper sur une installation propre. La cible de déploiement est macOS 14. Consultez l’[état de l’implémentation](../STATUS.md) et la [liste des vérifications manuelles](../manual-tests.md) pour les environnements testés et les scénarios restants.
+Le mainteneur a validé sur un Mac propre avec SIP et Gatekeeper actifs la connexion Apple avec les deux méthodes 2FA, l’installation USB, le renouvellement Wi-Fi après redémarrage avec l’interface fermée et les données conservées, ainsi que la signature avec de vrais profils Apple et des extensions. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Documentation
 

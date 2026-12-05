@@ -78,6 +78,16 @@ if __name__ == "__main__":
             reply(request["id"], result=FIXED_RESULTS[method])
             continue
         params = request["params"]
+        if method in {"refresh.now", "job.status"}:
+            saved = (HOME / "pending-job").read_text()
+            if method == "refresh.now":
+                assert params["client_job_id"] == saved
+                reply(request["id"], result={"started": True, "job_id": saved, "due_count": 1})
+            else:
+                assert params["job_id"] == saved
+                reply(request["id"], result={"job_id": saved, "stage": "interrupted", "percent": 0,
+                                             "message": "Fixture job interrupted", "terminal": True})
+            continue
         if method == "settings.set":
             assert params["remote_consent_accepted"] is True
             assert params["remote_consent_revision"] == 2

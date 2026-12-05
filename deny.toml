@@ -11,10 +11,15 @@ ignore = [
     "RUSTSEC-2023-0071",
     # chrono is used by workspace crates and by idevice/apple-codesign. Track maintained alternatives.
     "RUSTSEC-2026-0543",
-    # zip 2.6.1 is used directly by ql-ipa and through apple-codesign 0.29.0.
-    # ql-ipa uses bounded, manual extraction. Recheck the selected ZIP APIs and
-    # compression features on both paths when updating either dependency.
+    # apple-codesign 0.29.0 -> object 0.36.7 -> ruzstd 0.7.3. The production Mach-O
+    # signing path uses object for Mach-O structures and does not inflate debug sections.
     "RUSTSEC-2026-0344",
+    # ql-ipa uses zip 9.x for IPA input and validates entry headers. The remaining zip
+    # 2.6.1 belongs to apple-codesign 0.29.0, where zip is used to write notarization
+    # archives. Quantloadly uses only in-place signing with default features disabled.
+    # 0367/0368/0369/0429 need an extractor, 0545 needs AES reads, and 0548 needs
+    # streaming reads. None of these old-zip APIs is called by the signing path.
+    # Drop these six exceptions once apple-codesign allows a patched ZIP dependency.
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
     "RUSTSEC-2026-0369",

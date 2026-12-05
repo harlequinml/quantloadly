@@ -18,17 +18,18 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 
-def run(arguments, *, env=None, timeout=20):
+def run(arguments, *, env=None, timeout=20, input_text=None):
     with subprocess.Popen(
         [str(arg) for arg in arguments],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE if input_text is not None else None,
         text=True,
         start_new_session=True,
     ) as process:
         try:
-            output, error = process.communicate(timeout=timeout)
+            output, error = process.communicate(input_text, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
@@ -135,6 +136,26 @@ class BundleSmoke(unittest.TestCase):
 
     def test_view_model_drops_stale_inspection_and_recovers(self):
         self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4)
+
+    def test_view_model_recovers_the_job_after_reopening(self):
+        self.invoke_view_model_probe("job-recovery", [
+            "refresh.now", "daemon.hello", "settings.get", "devices.list", "accounts.list",
+            "apps.list", "profile.status", "daemon.hello", "job.status",
+        ])
+
+    def test_demo_rpc_is_absent_from_the_bundle(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "spike.streamDemo"}
+        response = json.loads(run(
+            [self.daemon, "serve", "--stdio"], env=self.env, input_text=json.dumps(request) + "\n",
+        ))
+        self.assertEqual(response["error"]["code"], -32601)
+
+    def test_refresh_subprocess_reports_exit_status_and_timeout(self):
+        runner = REPO / "macos/Quantloadly/DaemonSources/SubprocessRunner.swift"
+        source = Path(__file__).with_name("SubprocessRunnerProbe.swift")
+        probe = self.root / "subprocess-probe"
+        run(["/usr/bin/swiftc", "-swift-version", "6", runner, source, "-o", probe], env=self.env, timeout=90)
+        run([probe], env=self.env)
 
     def test_view_model_sms_sign_in_requires_consent_and_recovers_after_expiry(self):
         self.invoke_view_model_probe("authentication", [

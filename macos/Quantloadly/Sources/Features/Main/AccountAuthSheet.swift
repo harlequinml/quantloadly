@@ -80,20 +80,17 @@ public struct AccountAuthSheet: View {
             }
             .qlCard(padding: 0, radius: QLRadius.card)
 
-            if !vm.settings.remoteConsentAccepted {
-                QLInlineNotice(
-                    icon: .shield,
-                    tone: .neutral,
-                    title: "Remote Anisette · \(vm.anisetteProviderTitle)",
-                    message: "Servers: \(vm.anisetteProviderHosts). The provider receives your IP address "
-                        + "and provisioning metadata. Apple ID authentication goes directly to Apple.",
-                    trailing: {
-                        Button("Allow") {
-                            Task { await vm.allowRemoteAnisette() }
-                        }
-                        .controlSize(.small)
+            QLInlineNotice(
+                icon: .shield,
+                title: "Remote Anisette · \(vm.anisetteProviderTitle)",
+                message: anisetteDisclosure
+            ) {
+                if !vm.settings.remoteConsentAccepted {
+                    Button("Allow") {
+                        Task { await vm.allowRemoteAnisette() }
                     }
-                )
+                    .controlSize(.small)
+                }
             }
 
             if let err = vm.authError {
@@ -106,6 +103,13 @@ public struct AccountAuthSheet: View {
 
             signInFooter
         }
+    }
+
+    private var anisetteDisclosure: String {
+        let hosts = vm.anisetteProviderHosts
+        let servers = hosts.isEmpty ? "" : "Servers: \(hosts). "
+        return servers + "The provider receives your IP address and provisioning metadata. "
+            + "Apple ID authentication goes directly to Apple."
     }
 
     private var signInFooter: some View {

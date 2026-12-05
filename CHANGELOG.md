@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Enable Remote Anisette by default for new installations and honor saved settings. Display and test the daemon's configured provider list.
+- Restore the last pending job when Quantloadly reopens and confirm quitting while a job uses the bundled stdio daemon.
+- Show timeouts, failed status checks, reauthentication, missing IPA inputs, and disconnected devices in Auto-Refresh.
+- Use patched ZIP 9.x for IPA processing and keep the demo streaming RPC in test builds.
+- Remove the older-iOS compatibility switch from Advanced options. Saved recipes still apply their existing options.
+
 ### Tests
 
 - Cover Remote Anisette consent, SMS 2FA retries, and recovery after a challenge expires.
@@ -15,7 +23,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Documentation
 
 - Rebuild the English README and add ten translations, a user guide, and a documentation index.
-- Update the implementation status, architecture notes, and publishing instructions to reflect the current code and published preview.
+- Update the implementation status, architecture notes, and publishing instructions to reflect the current code and published releases.
 
 ## [0.1.4] - 2026-12-05
 
@@ -75,7 +83,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [0.1.0] - 2026-12-05
 
-First public developer preview for Apple Silicon Macs. The GitHub release ships the source plus an arm64 DMG and PKG built from it; the installers are ad-hoc signed and are not notarized or Gatekeeper-validated.
+First public release for Apple Silicon Macs. The GitHub release ships the source plus an arm64 DMG and PKG built from it; the app is ad-hoc signed and the installer containers are unsigned and unnotarized.
 
 ### Added
 
@@ -105,7 +113,7 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Local IPC restricted to same-UID peers; directly bound sockets use mode `0600` inside a `0700` directory; launchd-owned sockets publish a stable symlink at `~/Library/Application Support/Quantloadly/run/d.sock`.
 - Archive extraction enforces path, file-type, compression-ratio, and size checks; exports publish atomically.
 - Remote Anisette requires explicit user consent and public HTTPS services; Apple-domain allow-list with bounded responses and retry backoff.
-- This GitHub release does not use Apple Developer ID certificates or notarization. The attached ad-hoc installers are experimental and may be blocked by macOS; clean-Mac Gatekeeper validation is not part of this distribution model.
+- This GitHub release does not use Apple Developer ID certificates or notarization. The attached installers contain the ad-hoc-signed app and macOS may block them.
 
 ### Documentation
 

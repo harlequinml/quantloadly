@@ -98,7 +98,15 @@ struct DaemonStatusOutput {
     due_connected_count: usize,
     show_menu_bar_icon: bool,
     devices: Vec<ql_device::DeviceSummary>,
-    managed_apps: Vec<ql_store::ManagedAppRecord>,
+    managed_apps: Vec<RefreshAppStatus>,
+    device_discovery_failed: bool,
+}
+
+#[derive(serde::Serialize)]
+struct RefreshAppStatus {
+    #[serde(flatten)]
+    app: ql_store::ManagedAppRecord,
+    input_unavailable: bool,
 }
 
 #[allow(unsafe_code)]
@@ -163,15 +171,19 @@ async fn main() -> Result<()> {
             let cb: ql_core::StageCallback = std::sync::Arc::new(|p| {
                 info!(stage = %p.stage, percent = p.percent, "{}", p.message);
             });
-            let refreshed = ql_core::refresh_due_apps(
-                &store,
-                &settings,
-                &svc,
-                cb,
-                tokio_util::sync::CancellationToken::new(),
-                force,
-            )
-            .await?;
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let mut terminate =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            let on_terminate = cancel.clone();
+            let signal_task = tokio::spawn(async move {
+                if terminate.recv().await.is_some() {
+                    on_terminate.cancel();
+                }
+            });
+            let result =
+                ql_core::refresh_due_apps(&store, &settings, &svc, cb, cancel, force).await;
+            signal_task.abort();
+            let refreshed = result?;
             info!(
                 refreshed_count = refreshed,
                 "quantloadlyd refresh complete; exiting cleanly"
@@ -255,7 +267,9 @@ async fn main() -> Result<()> {
                         .into_iter()
                         .filter(|a| local_udid.as_deref() != Some(a.device_udid.as_str()))
                         .collect();
-                    let devices = svc.list_devices().await.unwrap_or_default();
+                    let discovered = svc.list_devices().await;
+                    let device_discovery_failed = discovered.is_err();
+                    let devices = discovered.unwrap_or_default();
                     let due_connected_count = if settings.auto_refresh_enabled {
                         ql_core::AutoRefreshScheduler::apps_due_for_refresh_with_interval(
                             &store,
@@ -276,7 +290,15 @@ async fn main() -> Result<()> {
                         due_connected_count,
                         show_menu_bar_icon: settings.show_menu_bar_icon,
                         devices,
-                        managed_apps,
+                        managed_apps: managed_apps
+                            .into_iter()
+                            .map(|app| RefreshAppStatus {
+                                input_unavailable: app.auto_refresh
+                                    && !std::path::Path::new(&app.ipa_storage_path).is_file(),
+                                app,
+                            })
+                            .collect(),
+                        device_discovery_failed,
                     };
                     if json {
                         println!("{}", serde_json::to_string(&out)?);

@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import Foundation
 import os
 
@@ -10,82 +9,39 @@ private struct DaemonDeviceDTO: Decodable, Sendable {
 private struct DaemonManagedAppDTO: Decodable, Sendable {
     let id: String; let deviceUdid: String; let appName: String
     let profileExpiresAt: String; let autoRefresh: Bool; let status: String
+    let inputUnavailable: Bool?; let lastError: String?
     enum CodingKeys: String, CodingKey {
         case id, status; case deviceUdid = "device_udid"; case appName = "app_name"
         case profileExpiresAt = "profile_expires_at"; case autoRefresh = "auto_refresh"
+        case inputUnavailable = "input_unavailable"; case lastError = "last_error"
     }
 }
 
 private struct DaemonStatusSnapshot: Decodable, Sendable {
     let autoRefreshEnabled: Bool; let refreshIntervalMinutes: Int?; let refreshWindowHours: Int
     let dueConnectedCount: Int; let showMenuBarIcon: Bool?
+    let deviceDiscoveryFailed: Bool?
     let devices: [DaemonDeviceDTO]; let managedApps: [DaemonManagedAppDTO]
     enum CodingKeys: String, CodingKey {
         case devices; case autoRefreshEnabled = "auto_refresh_enabled"
         case refreshIntervalMinutes = "refresh_interval_minutes"; case refreshWindowHours = "refresh_window_hours"
         case dueConnectedCount = "due_connected_count"; case showMenuBarIcon = "show_menu_bar_icon"
         case managedApps = "managed_apps"
-    }
-}
-
-private final class SubprocessRunner: Sendable {
-    private let activeRefresh = OSAllocatedUnfairLock<Process?>(initialState: nil)
-
-    func terminateActiveRefresh() {
-        activeRefresh.withLock { current in
-            if let current, current.isRunning {
-                current.terminate()
-            }
-            current = nil
-        }
-    }
-
-    func run(binaryPath: String, arguments: [String], trackAsRefresh: Bool) async -> (Int32, Data) {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: binaryPath)
-                proc.arguments = arguments
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                proc.standardOutput = outPipe
-                proc.standardError = errPipe
-                do {
-                    try proc.run()
-                } catch {
-                    continuation.resume(returning: (-1, Data()))
-                    return
-                }
-                if trackAsRefresh {
-                    self?.activeRefresh.withLock { $0 = proc }
-                }
-                let errGroup = DispatchGroup()
-                errGroup.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    _ = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    errGroup.leave()
-                }
-                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                errGroup.wait()
-                proc.waitUntilExit()
-                if trackAsRefresh {
-                    self?.activeRefresh.withLock { current in
-                        if current === proc { current = nil }
-                    }
-                }
-                continuation.resume(returning: (proc.terminationStatus, outData))
-            }
-        }
+        case deviceDiscoveryFailed = "device_discovery_failed"
     }
 }
 
 @MainActor
 private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runner = SubprocessRunner()
+    private let logger = Logger(subsystem: "com.quantloadly.app.daemon", category: "Auto-Refresh")
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var snapshot: DaemonStatusSnapshot?
     private var isRefreshing = false
+    private var statusFailure: String?
+    private var refreshFailure: String?
+    private var statusRequest = 0
     private var pollTask: Task<Void, Never>?
     private var settingsUpdate: Task<Void, Never>?
     private var wakeWaiter: CheckedContinuation<Void, Never>?
@@ -167,6 +123,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
             btn.image = img
             btn.toolTip = "Quantloadly Auto-Refresh"
         }
+        menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
         statusItem = item
@@ -227,9 +184,9 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
                 }
                 guard !Task.isCancelled else { break }
                 guard !self.isRefreshing else { continue }
-                await self.fetchStatus()
+                let statusIsCurrent = await self.fetchStatus()
                 self.setMenuBarIconVisible(self.snapshot?.showMenuBarIcon ?? true)
-                if let snap = self.snapshot,
+                if statusIsCurrent, let snap = self.snapshot,
                    snap.autoRefreshEnabled,
                    snap.dueConnectedCount > 0 {
                     await self.runRefresh(force: false)
@@ -247,31 +204,52 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         return 300
     }
 
-    private func fetchStatus() async {
-        guard FileManager.default.isExecutableFile(atPath: quantloadlydPath) else { return }
-        let (code, data) = await runner.run(
+    @discardableResult
+    private func fetchStatus() async -> Bool {
+        statusRequest += 1
+        let request = statusRequest
+        let output = await runner.run(
             binaryPath: quantloadlydPath,
             arguments: ["cli", "status", "--json"],
-            trackAsRefresh: false
+            timeout: 20
         )
-        if code == 0, let decoded = try? JSONDecoder().decode(DaemonStatusSnapshot.self, from: data) {
+        guard request == statusRequest, !Task.isCancelled else { return false }
+        if output.status == 0, !output.timedOut,
+           let decoded = try? JSONDecoder().decode(DaemonStatusSnapshot.self, from: output.stdout) {
             snapshot = decoded
+            statusFailure = nil
+            return true
         }
+        let message = output.timedOut ? "Status check timed out" : "Auto-Refresh status unavailable"
+        reportFailure(message, output)
+        statusFailure = message
+        return false
     }
 
     private func runRefresh(force: Bool) async {
         guard !isRefreshing else { return }
-        guard FileManager.default.isExecutableFile(atPath: quantloadlydPath) else { return }
         isRefreshing = true
-        rebuildMenu()
-        var args = ["refresh"]
-        if force {
-            args.append("--force")
+        defer {
+            isRefreshing = false
+            rebuildMenu()
         }
-        _ = await runner.run(binaryPath: quantloadlydPath, arguments: args, trackAsRefresh: true)
-        isRefreshing = false
-        await fetchStatus()
+        refreshFailure = nil
         rebuildMenu()
+        let args = force ? ["refresh", "--force"] : ["refresh"]
+        let output = await runner.run(
+            binaryPath: quantloadlydPath, arguments: args, timeout: 30 * 60, trackAsRefresh: true
+        )
+        if output.timedOut || output.status != 0 {
+            let message = output.timedOut ? "Refresh timed out. Check the app on your device." : "Auto-Refresh failed"
+            reportFailure(message, output)
+            refreshFailure = message
+        }
+        await fetchStatus()
+    }
+
+    private func reportFailure(_ message: String, _ output: SubprocessRunner.Output) {
+        let details = String(data: output.stderr, encoding: .utf8) ?? "[non-UTF-8 diagnostic]"
+        logger.error("\(message, privacy: .public) (exit \(output.status ?? -1)): \(details, privacy: .private)")
     }
 
     private func rebuildMenu() {
@@ -282,16 +260,17 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         headerItem.isEnabled = false
         menu.addItem(headerItem)
 
-        let apps = snapshot?.managedApps ?? []
-        let countItem = NSMenuItem(title: "Managed apps: \(apps.count)", action: nil, keyEquivalent: "")
-        countItem.isEnabled = false
-        menu.addItem(countItem)
+        if statusFailure == nil, let apps = snapshot?.managedApps {
+            let countItem = NSMenuItem(title: "Managed apps: \(apps.count)", action: nil, keyEquivalent: "")
+            countItem.isEnabled = false
+            menu.addItem(countItem)
 
-        for app in apps.prefix(8) {
-            let line = "  \(app.appName) — \(expiryLabel(for: app.profileExpiresAt))"
-            let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
+            for app in apps.prefix(8) {
+                let line = "  \(app.appName) — \(refreshStatus(for: app))"
+                let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
         }
 
         let scheduleItem = NSMenuItem(title: scheduleTitle(), action: nil, keyEquivalent: "")
@@ -333,6 +312,8 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         if isRefreshing {
             return "Refreshing apps…"
         }
+        if let failure = statusFailure ?? refreshFailure { return failure }
+        if snapshot?.deviceDiscoveryFailed == true { return "Device discovery unavailable" }
         if let dev = snapshot?.devices.first {
             return "\(dev.name) · \(connectionLabel(dev.connection))"
         }
@@ -340,6 +321,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     private func scheduleTitle() -> String {
+        if statusFailure != nil { return "Open Quantloadly for details" }
         guard let snap = snapshot else {
             return "Auto-Refresh: Checking…"
         }
@@ -353,11 +335,25 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     private func canRefreshNow() -> Bool {
-        guard !isRefreshing, let snap = snapshot, !snap.managedApps.isEmpty else {
+        guard !isRefreshing, statusFailure == nil, let snap = snapshot, snap.deviceDiscoveryFailed != true else {
             return false
         }
         let connectedUDIDs = Set(snap.devices.map(\.udid))
-        return snap.managedApps.contains { $0.autoRefresh && connectedUDIDs.contains($0.deviceUdid) }
+        return snap.managedApps.contains { $0.autoRefresh && $0.status != "needs_reauth" && $0.status != "fatal_error"
+                && $0.inputUnavailable != true && connectedUDIDs.contains($0.deviceUdid) }
+    }
+
+    private func refreshStatus(for app: DaemonManagedAppDTO) -> String {
+        if !app.autoRefresh || snapshot?.autoRefreshEnabled == false { return expiryLabel(for: app.profileExpiresAt) }
+        if app.status == "needs_reauth" { return "Sign in again in Quantloadly" }
+        if app.inputUnavailable == true { return "Source IPA unavailable. Install it again in Quantloadly." }
+        if app.status == "fatal_error" { return "Refresh paused. See details in Quantloadly." }
+        if snapshot?.deviceDiscoveryFailed == true { return "Device status unavailable" }
+        if snapshot?.devices.contains(where: { $0.udid == app.deviceUdid }) != true {
+            return "Connect the iPhone or iPad"
+        }
+        if app.lastError != nil { return "Refresh failed. See details in Quantloadly." }
+        return expiryLabel(for: app.profileExpiresAt)
     }
 
     private func expiryLabel(for isoString: String) -> String {

@@ -189,11 +189,19 @@ public struct MainView: View {
         let activeError: String? = vm.errorBanner ?? (selectedPane == .sideload ? vm.deviceDiscoveryError : nil)
         let hasRecovery = selectedPane != .devices && (vm.recoveryJobId != nil || vm.canCheckInstallation)
 
-        if activeError != nil || hasRecovery {
+        if activeError != nil || hasRecovery || vm.recoveredJobResult != nil {
             VStack(spacing: 0) {
                 VStack(spacing: QLSpacing.sm) {
                     if let err = activeError {
                         errorNoticeBar(err)
+                    }
+                    if let result = vm.recoveredJobResult {
+                        QLInlineNotice(
+                            icon: .console,
+                            title: "Previous job",
+                            message: vm.redactDiagnostic(result),
+                            onDismiss: { vm.recoveredJobResult = nil }
+                        )
                     }
                     if hasRecovery {
                         QLRecoveryNoticeBar(vm: vm, checkLabel: "Check installation on device") {

@@ -28,7 +28,8 @@ enum ViewModelProbe {
             throw BehaviorMismatch("Missing isolated home")
         }
         let directory = URL(fileURLWithPath: home, isDirectory: true)
-        let model = AppViewModel()
+        let pendingJobFile = directory.appendingPathComponent("pending-job")
+        let model = AppViewModel(pendingJobFile: pendingJobFile)
         defer { model.shutdown() }
         await model.bootstrap()
         guard model.errorBanner == nil, model.settings.refreshIntervalMinutes == 37,
@@ -39,7 +40,29 @@ enum ViewModelProbe {
         switch CommandLine.arguments.dropFirst().first {
         case "inspection": try await checkInspection(model, in: directory)
         case "authentication": try await checkAuthentication(model, in: directory)
-        default: throw BehaviorMismatch("Expected inspection or authentication scenario")
+        case "job-recovery": try await checkJobRecovery(model, pendingJobFile: pendingJobFile)
+        default: throw BehaviorMismatch("Unknown view-model probe scenario")
+        }
+    }
+
+    @MainActor
+    private static func checkJobRecovery(_ model: AppViewModel, pendingJobFile: URL) async throws {
+        await model.triggerRefreshNow(force: true)
+        guard let id = model.activeJobId, model.savedJobID() == id, model.shouldConfirmQuit else {
+            throw BehaviorMismatch("The accepted stdio job was not saved or guarded on quit")
+        }
+        model.shutdown()
+
+        let reopened = AppViewModel(pendingJobFile: pendingJobFile)
+        defer { reopened.shutdown() }
+        await reopened.bootstrap()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while reopened.recoveryJobId != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard reopened.progressStage == "interrupted", reopened.canCheckInstallation,
+              reopened.savedJobID() == nil, !reopened.shouldConfirmQuit else {
+            throw BehaviorMismatch("Reopening did not recover and clear the interrupted job")
         }
     }
 

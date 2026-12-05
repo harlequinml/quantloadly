@@ -17,13 +17,13 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 
 ## 下載
 
-**`0.1.4` 是開發者預覽版。** [GitHub 發行頁面](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4)提供原始碼壓縮檔、arm64 DMG 和 arm64 PKG。App 採用臨時簽署（ad-hoc），安裝套件未經 Apple 公證，因此 macOS 可能會阻擋。請核對發行頁面上的 SHA-256 雜湊值，或[從原始碼建置](../../CONTRIBUTING.md#build-and-test)。
+**公開發行版 `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. App 採用 ad-hoc 簽署。DMG 和 PKG 容器未簽署，也未經 Apple 公證。
 
 ## 快速入門
 
 1. 開啟 `Quantloadly.app`。透過 USB 連接已解鎖的 iPhone 或 iPad，並在裝置提示時點一下**信任**。
 2. 開啟 **Sideload**，選取 `.ipa` 檔案和目標裝置。
-3. 使用 Apple ID 登入，並依提示透過受信任裝置或簡訊完成雙重認證。使用 Apple ID 登入前，須明確同意使用 Remote Anisette 服務。也可以使用 `.p12` 憑證和相符的 `.mobileprovision` 描述檔。
+3. 使用 Apple ID 登入，並依提示透過受信任裝置或簡訊完成雙重認證。全新安裝時，Remote Anisette 預設開啟，可在設定中關閉。也可以使用 `.p12` 憑證和相符的 `.mobileprovision` 描述檔。
 4. 開始安裝。若要使用 Wi-Fi，請先透過 USB 配對，再於 Finder 為裝置啟用 Wi-Fi 連線。
 
 ## 主要功能
@@ -37,7 +37,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 
 ## 驗證狀態
 
-自動化檢查涵蓋 IPC 通訊、模擬簽署樣本，以及 macOS 建置和安裝套件的基本測試。實體裝置安裝與 Wi-Fi 續簽、真實 Apple ID 與雙重認證、Apple 核發的簽署資料、重新開機後的自動續簽、啟用 SIP 時的 Local Mac，以及乾淨系統上的 Gatekeeper 檢查，仍需手動驗證。最低部署版本為 macOS 14。已測試環境及待驗證情境請見[實作狀態](../STATUS.md)與[手動驗證清單](../manual-tests.md)。
+維護者在啟用 SIP 與 Gatekeeper 的全新 Mac 上驗證了 Apple ID 的兩種雙重認證方式、USB 安裝、重新啟動後關閉介面時透過 Wi-Fi 自動續簽與資料保留，以及使用真實 Apple 描述檔簽署含延伸功能的 App。 [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## 文件
 

@@ -120,6 +120,7 @@ public struct ManagedAppDTO: Sendable, Decodable, Identifiable, Equatable {
 public struct AppSettingsDTO: Sendable, Codable, Equatable {
     public var anisetteMode: String
     public var remoteServers: [String]
+    public private(set) var anisetteServerLists: [String: [String]]?
     public var remoteConsentAccepted: Bool {
         didSet { remoteConsentRevision = 2 }
     }
@@ -135,13 +136,8 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
 
     public init(
         anisetteMode: String = "auto",
-        remoteServers: [String] = [
-            "https://new.ani.sidestore.io",
-            "https://mac-ani.jkcoxson.com",
-            "https://ani.iloader.app",
-            "https://ani.sidestore.io"
-        ],
-        remoteConsentAccepted: Bool = false,
+        remoteServers: [String] = [],
+        remoteConsentAccepted: Bool = true,
         dynamicUpload: Bool = true,
         uploadChunkMb: Int = 1,
         refreshWindowHours: Int = 48,
@@ -169,6 +165,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.anisetteMode = try c.decodeIfPresent(String.self, forKey: .anisetteMode) ?? "auto"
         self.remoteServers = try c.decodeIfPresent([String].self, forKey: .remoteServers) ?? []
+        self.anisetteServerLists = try c.decodeIfPresent([String: [String]].self, forKey: .anisetteServerLists)
         let revision = try c.decodeIfPresent(Int.self, forKey: .remoteConsentRevision) ?? 0
         let accepted = try c.decodeIfPresent(Bool.self, forKey: .remoteConsentAccepted) ?? false
         self.remoteConsentAccepted = revision == 2 && accepted
@@ -186,6 +183,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case anisetteMode = "anisette_mode"
         case remoteServers = "remote_servers"
+        case anisetteServerLists = "anisette_server_lists"
         case remoteConsentAccepted = "remote_consent_accepted"
         case remoteConsentRevision = "remote_consent_revision"
         case dynamicUpload = "dynamic_upload"
@@ -197,6 +195,11 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         case ignorePreflightErrors = "ignore_preflight_errors"
         case showMenuBarIcon = "show_menu_bar_icon"
     }
+}
+
+private struct AnisetteCheckResponse: Decodable {
+    struct Result: Decodable { let url: String }
+    let result: Result
 }
 
 public struct ProfileStatusDTO: Sendable, Decodable, Equatable {
@@ -344,9 +347,9 @@ extension IPCClient {
         _ = try await sendRawRequest(method: "apps.remove", params: ["id": id])
     }
 
-    public func checkAnisetteServer(url: String) async throws -> Bool {
-        _ = try await sendRawRequest(method: "anisette.checkServer", params: ["url": url])
-        return true
+    public func checkAnisetteServer() async throws -> String {
+        let raw = try await sendRawRequest(method: "anisette.checkServer", params: [:])
+        return try JSONDecoder().decode(AnisetteCheckResponse.self, from: raw).result.url
     }
 
     public func resetAnisette() async throws {

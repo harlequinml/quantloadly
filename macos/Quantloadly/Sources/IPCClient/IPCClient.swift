@@ -8,6 +8,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
     public let pid: Int
     public let transport: String
     public let supportsJobStatus: Bool?
+    public let supportsAnisetteServerLists: Bool?
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol"
@@ -15,6 +16,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
         case pid
         case transport
         case supportsJobStatus = "supports_job_status"
+        case supportsAnisetteServerLists = "supports_anisette_server_lists"
     }
 }
 
@@ -120,15 +122,6 @@ private struct RPCGenericEnvelope: Decodable {
 
 private struct JobProgressEnvelope: Decodable {
     let params: JobProgressNotification
-}
-
-private struct StartDemoStreamResult: Decodable {
-    let jobId: String
-    enum CodingKeys: String, CodingKey { case jobId = "job_id" }
-}
-
-private struct StartDemoStreamResponse: Decodable {
-    let result: StartDemoStreamResult
 }
 
 private struct CancelJobResult: Decodable {
@@ -279,14 +272,6 @@ public actor IPCClient {
             throw IPCClientError.protocolVersionMismatch(hello.protocolVersion)
         }
         return hello
-    }
-
-    public func startDemoStream(steps: Int = 5, stepDelayMs: Int = 20) async throws -> String {
-        let raw = try await sendRequest(
-            method: "spike.streamDemo",
-            params: ["steps": steps, "step_delay_ms": stepDelayMs]
-        )
-        return try JSONDecoder().decode(StartDemoStreamResponse.self, from: raw).result.jobId
     }
 
     public func cancelJob(id jobId: String) async throws -> Bool {

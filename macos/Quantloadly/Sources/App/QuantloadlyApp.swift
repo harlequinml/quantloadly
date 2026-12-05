@@ -59,16 +59,12 @@ private enum DaemonLauncher {
 final class QuantloadlyAppDelegate: NSObject, NSApplicationDelegate {
     var onWillTerminate: (() -> Void)?
     var autoRefreshEnabledProvider: (() -> Bool)?
+    var shouldConfirmQuit: (() -> Bool)?
+    var reopenMainWindow: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DaemonLauncher.ensureDaemonRunning()
         scheduleBackgroundAgentRegistration()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWindowWillClose(_:)),
-            name: NSWindow.willCloseNotification,
-            object: nil
-        )
     }
 
     /// Best-effort, non-blocking login item registration. The main scene wires the
@@ -91,30 +87,37 @@ final class QuantloadlyAppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard shouldConfirmQuit?() == true else { return .terminateNow }
+        let confirmation = NSAlert()
+        confirmation.messageText = "Keep the current job running?"
+        confirmation.informativeText = "Quitting stops the local daemon. "
+            + "Quantloadly will check the job status the next time it opens."
+        confirmation.addButton(withTitle: "Keep Running")
+        confirmation.addButton(withTitle: "Quit")
+        confirmation.buttons.first?.keyEquivalent = "\r"
+        guard confirmation.runModal() == .alertSecondButtonReturn else {
+            Task { @MainActor in
+                if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
+                    reopenMainWindow?()
+                }
+            }
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         onWillTerminate?()
         DaemonLauncher.ensureDaemonRunningSync()
     }
 
-    @objc private func handleWindowWillClose(_ notification: Notification) {
-        let closing = notification.object as? NSWindow
-        Task { @MainActor in
-            let hasVisibleMain = NSApp.windows.contains { win in
-                win !== closing
-                    && win.isVisible
-                    && win.canBecomeMain
-                    && win.level == .normal
-            }
-            if !hasVisibleMain {
-                NSApp.terminate(nil)
-            }
-        }
-    }
 }
 
 @main
 struct QuantloadlyApp: App {
     @NSApplicationDelegateAdaptor(QuantloadlyAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var vm = AppViewModel()
 
     var body: some Scene {
@@ -127,6 +130,8 @@ struct QuantloadlyApp: App {
                     appDelegate.autoRefreshEnabledProvider = { [vm] in
                         vm.settings.autoRefreshEnabled
                     }
+                    appDelegate.shouldConfirmQuit = { [vm] in vm.shouldConfirmQuit }
+                    appDelegate.reopenMainWindow = { openWindow(id: "main") }
                 }
         }
         .defaultSize(width: 880, height: 620)

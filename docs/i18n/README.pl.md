@@ -17,13 +17,13 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 
 ## Pobieranie
 
-**Wersja `0.1.4` to wydanie testowe dla deweloperów.** [Wydanie na GitHubie](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) zawiera archiwa kodu źródłowego, obraz DMG i pakiet PKG dla arm64. Aplikacja ma podpis ad hoc, a instalatory nie mają notaryzacji Apple, więc macOS może je zablokować. Zweryfikuj opublikowane sumy SHA-256 lub [zbuduj aplikację z kodu źródłowego](../../CONTRIBUTING.md#build-and-test).
+**Wydanie publiczne `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. Aplikacja jest podpisana ad hoc. Pliki DMG i PKG są niepodpisane i bez notaryzacji Apple.
 
 ## Szybki start
 
 1. Otwórz `Quantloadly.app`. Podłącz odblokowanego iPhone’a lub iPada przez USB i stuknij **Zaufaj**, gdy na urządzeniu pojawi się monit.
 2. Otwórz **Sideload**, wybierz plik `.ipa` i wskaż urządzenie docelowe.
-3. Zaloguj się za pomocą Apple ID i w razie potrzeby ukończ uwierzytelnianie dwupoziomowe na zaufanym urządzeniu lub przez SMS. Logowanie za pomocą Apple ID wymaga wyraźnej zgody na użycie dostawcy Remote Anisette. Możesz też użyć certyfikatu `.p12` z pasującym profilem `.mobileprovision`.
+3. Zaloguj się za pomocą Apple ID i w razie potrzeby ukończ uwierzytelnianie dwupoziomowe na zaufanym urządzeniu lub przez SMS. W nowych instalacjach Remote Anisette jest domyślnie włączone i można je wyłączyć w ustawieniach. Możesz też użyć certyfikatu `.p12` z pasującym profilem `.mobileprovision`.
 4. Rozpocznij instalację. Aby używać Wi-Fi, po sparowaniu przez USB włącz połączenie z urządzeniem przez Wi-Fi w Finderze.
 
 ## Funkcje
@@ -37,7 +37,7 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 
 ## Weryfikacja
 
-Testy automatyczne obejmują komunikację IPC, podpisywanie na sztucznych danych oraz podstawowe sprawdzenie kompilacji macOS i instalatorów. Ręcznej weryfikacji nadal wymagają instalacje na fizycznych urządzeniach, odnawianie podpisu przez Wi-Fi, rzeczywiste konta Apple ID i uwierzytelnianie dwupoziomowe, materiały do podpisywania wydane przez Apple, automatyczne odnawianie po ponownym uruchomieniu, Local Mac z włączonym SIP oraz Gatekeeper na czystej instalacji macOS. Minimalny system docelowy to macOS 14. Przetestowane środowiska i pozostałe scenariusze opisują [stan implementacji](../STATUS.md) i [lista testów ręcznych](../manual-tests.md).
+Opiekun projektu potwierdził na czystym Macu z włączonymi SIP i Gatekeeperem obie metody 2FA Apple ID, instalację przez USB, odnowienie przez Wi-Fi po restarcie przy zamkniętym GUI z zachowaniem danych oraz podpisanie aplikacji z rozszerzeniami przy użyciu rzeczywistych profili Apple. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Dokumentacja
 

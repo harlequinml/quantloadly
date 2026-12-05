@@ -17,13 +17,13 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Download
 
-**Version `0.1.4` ist eine Entwicklervorschau.** Das [GitHub-Release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) enthält Quellcodearchive sowie ein DMG und ein PKG für arm64. Die App ist ad hoc signiert und die Installationspakete sind nicht von Apple notarisiert. macOS kann sie deshalb blockieren. Prüfe die veröffentlichten SHA-256-Prüfsummen oder [baue die App aus dem Quellcode](../../CONTRIBUTING.md#build-and-test).
+**Öffentliche Version `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
 
 ## Schnellstart
 
 1. Öffne `Quantloadly.app`. Verbinde ein entsperrtes iPhone oder iPad per USB und tippe auf dem Gerät auf **Vertrauen**, wenn du dazu aufgefordert wirst.
 2. Öffne **Sideload**, wähle die `.ipa`-Datei und das Zielgerät aus.
-3. Melde dich mit einer Apple-ID an und bestätige die Zwei-Faktor-Authentifizierung bei Bedarf über ein vertrauenswürdiges Gerät oder per SMS. Die Anmeldung erfordert deine ausdrückliche Zustimmung zur Nutzung eines Remote-Anisette-Anbieters. Du kannst auch ein `.p12`-Zertifikat mit einem passenden `.mobileprovision`-Profil verwenden.
+3. Melde dich mit einer Apple-ID an und bestätige die Zwei-Faktor-Authentifizierung bei Bedarf über ein vertrauenswürdiges Gerät oder per SMS. Bei Neuinstallationen ist Remote Anisette standardmäßig aktiviert und kann in den Einstellungen deaktiviert werden. Du kannst auch ein `.p12`-Zertifikat mit einem passenden `.mobileprovision`-Profil verwenden.
 4. Starte die Installation. Für die Nutzung über WLAN aktiviere nach dem Koppeln per USB die WLAN-Verbindung für das Gerät im Finder.
 
 ## Funktionen
@@ -37,7 +37,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Verifizierung
 
-Die automatisierten Prüfungen decken die IPC-Kommunikation, künstliche Signatur-Testdaten sowie grundlegende Tests des macOS-Builds und der Installationspakete ab. Manuell zu prüfen sind Installationen auf echten Geräten, die Neusignierung über WLAN, Apple-ID und Zwei-Faktor-Authentifizierung im Livebetrieb, von Apple ausgestelltes Signaturmaterial, die automatische Neusignierung nach einem Neustart, Local Mac mit aktivem SIP sowie Gatekeeper auf einem frisch eingerichteten Mac. Das Bereitstellungsziel ist macOS 14. Getestete Umgebungen und offene Szenarien stehen im [Implementierungsstatus](../STATUS.md) und in der [Liste manueller Prüfungen](../manual-tests.md).
+Die Maintainer-Prüfung auf einem sauberen Mac mit aktivem SIP und Gatekeeper war erfolgreich. Sie umfasste Apple-ID mit beiden 2FA-Methoden, USB-Installation, automatische WLAN-Erneuerung nach Neustart bei geschlossener App mit erhaltenen App-Daten und echte Apple-Signaturprofile mit Erweiterungen. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Dokumentation
 

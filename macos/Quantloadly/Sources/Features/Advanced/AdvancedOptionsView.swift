@@ -118,15 +118,6 @@ public struct AdvancedOptionsView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
-            QLSettingsDivider()
-            QLSettingsRow(
-                "Support older iOS (7+)",
-                subtitle: "Lower MinimumOSVersion compatibility"
-            ) {
-                Toggle("Support older iOS (7+)", isOn: $vm.supportOlderIOS)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-            }
         }
     }
 

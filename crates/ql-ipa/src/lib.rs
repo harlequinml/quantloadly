@@ -363,6 +363,7 @@ pub struct PatchRecipe {
     pub custom_bundle_id: Option<String>,
     pub enable_file_sharing: bool,
     pub remove_device_limitations: bool,
+    #[serde(default)]
     pub support_older_ios: bool,
     pub remove_all_plugins: bool,
     pub remove_plugins: Vec<String>,

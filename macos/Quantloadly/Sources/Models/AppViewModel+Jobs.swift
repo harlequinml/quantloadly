@@ -21,7 +21,6 @@ extension AppViewModel {
             "custom_bundle_id": customBundleId.isEmpty ? NSNull() : customBundleId,
             "enable_file_sharing": enableFileSharing,
             "remove_device_limitations": removeDeviceLimitations,
-            "support_older_ios": supportOlderIOS,
             "remove_all_plugins": false,
             "remove_plugins": Array(removedPluginPaths),
             "info_plist_overrides": overrides,
@@ -87,8 +86,8 @@ extension AppViewModel {
             appendLog("Job parameters could not be encoded: \(error.localizedDescription)")
             return
         }
-        submittedJobId = requestedJobID
         do {
+            try recordJobSubmission(requestedJobID)
             let jobId = try await client.startJob(paramsJSON: paramsData)
             guard jobStartID == requestID else { return }
             appendLog("Started job \(jobId) [\(signingMode.label)]")
@@ -143,17 +142,18 @@ extension AppViewModel {
         defer { finishJobStart(requestID) }
         await startListening(client: client)
         do {
-            submittedJobId = requestID.uuidString.lowercased()
+            try recordJobSubmission(requestID.uuidString.lowercased())
             let res = try await client.triggerRefreshNow(force: force, jobId: submittedJobId)
             guard jobStartID == requestID else { return }
             let appsText = res.dueCount == 1 ? "1 app" : "\(res.dueCount) apps"
-            if res.started == true {
-                if let jid = res.jobId {
-                    acceptJob(jid)
-                }
+            if res.started == true, let jid = res.jobId {
+                acceptJob(jid)
                 appendLog("Auto-Refresh started for \(appsText)")
-            } else if !automatic {
-                appendLog("Background refresh check: \(appsText) due")
+            } else {
+                clearSavedJob()
+                if !automatic {
+                    appendLog("Background refresh check: \(appsText) due")
+                }
             }
         } catch {
             handleJobRequestFailure(error)
@@ -162,6 +162,7 @@ extension AppViewModel {
 
     private func beginJob() -> UUID {
         let id = UUID()
+        recoveredJobResult = nil
         jobStartID = id
         return id
     }
@@ -177,6 +178,35 @@ extension AppViewModel {
         activeJobId = id
         for note in pendingProgress where note.jobId == id {
             updateProgress(note)
+        }
+    }
+
+    private func recordJobSubmission(_ id: String) throws {
+        try FileManager.default.createDirectory(
+            at: pendingJobFile.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try Data(id.utf8).write(to: pendingJobFile, options: .atomic)
+        submittedJobId = id
+    }
+
+    func savedJobID() -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: pendingJobFile) else { return nil }
+        defer { try? handle.close() }
+        guard let bytes = try? handle.read(upToCount: 37),
+              bytes.count == 36,
+              let id = String(data: bytes, encoding: .utf8), UUID(uuidString: id) != nil else { return nil }
+        return id
+    }
+
+    private func clearSavedJob() {
+        guard let stored = savedJobID(),
+              [submittedJobId, activeJobId, recoveryJobId].contains(stored) else { return }
+        do {
+            try FileManager.default.removeItem(at: pendingJobFile)
+        } catch {
+            appendLog("Could not clear the saved job ID: \(error.localizedDescription)")
         }
     }
 
@@ -206,19 +236,21 @@ extension AppViewModel {
 
     private func handleJobRequestFailure(_ error: any Error) {
         if recoveryJobId != nil { return }
-        if let id = submittedJobId, let ipc = error as? IPCClientError {
-            switch ipc {
-            case .disconnected, .writeFailed, .requestTimedOut:
+        if let id = submittedJobId {
+            switch error as? IPCClientError {
+            case .disconnected, .writeFailed, .requestTimedOut, .invalidResponse, .none:
                 markJobForRecovery(id)
                 return
             default: break
             }
         }
+        clearSavedJob()
         errorBanner = error.localizedDescription
         appendLog("Job request failed: \(error.localizedDescription)")
     }
 
-    private func markJobForRecovery(_ id: String) {
+    func markJobForRecovery(_ id: String) {
+        progressMessage = ""
         recoveryJobId = id
         activeJobId = nil
         errorBanner = "The daemon connection was lost. Reconnect to recover the job status."
@@ -234,7 +266,8 @@ extension AppViewModel {
                 while recoveryJobId == id && !Task.isCancelled {
                     let note = try await client.getJobStatus(id: id)
                     guard recoveryJobId == id else { return }
-                    if note.terminal || note.stage != progressStage || note.percent != progressPercent {
+                    if note.terminal || note.stage != progressStage
+                        || note.percent != progressPercent || note.message != progressMessage {
                         updateProgress(note)
                     }
                     if !note.terminal {
@@ -243,6 +276,7 @@ extension AppViewModel {
                     }
                 }
             } catch IPCClientError.remoteFailure(_, let details) where details.code == "JOB_NOT_FOUND" {
+                clearSavedJob()
                 recoveryJobId = nil
                 canCheckInstallation = true
                 errorBanner = "No status is available for this job. Check the device before retrying."
@@ -264,11 +298,15 @@ extension AppViewModel {
         progressMessage = note.message
         appendLog("[\(note.stage)] \(note.percent)% — \(note.message)")
         guard note.terminal else { return }
+        clearSavedJob()
         if ["failed", "installed_with_warning", "refresh_incomplete", "outcome_unknown", "interrupted"]
             .contains(note.stage) {
             errorBanner = note.message
         } else {
             errorBanner = nil
+            if recoveryJobId != nil {
+                recoveredJobResult = note.message
+            }
         }
         canCheckInstallation = ["outcome_unknown", "interrupted"].contains(note.stage)
         submittedJobId = nil

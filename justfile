@@ -26,7 +26,8 @@ build-rust:
 build-rust-release:
     cargo build --locked --release -p quantloadlyd
 
-test-swift: build-rust
+test-swift:
+    cargo build --locked -p quantloadlyd --features test-rpc
     QUANTLOADLYD_BIN="{{justfile_directory()}}/target/debug/quantloadlyd" swift test --package-path macos/Quantloadly
 
 lint-swift:

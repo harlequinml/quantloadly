@@ -1,17 +1,22 @@
 import Foundation
-import QuantloadlyIPC
+@testable import QuantloadlyIPC
 import Testing
 
 @Suite("QuantloadlyIPC End-to-End Tests", .serialized, .timeLimit(.minutes(1)))
 struct IPCClientTests {
-    @Test("Remote Anisette requires a current explicit opt-in")
+    @Test("Remote Anisette defaults on and preserves saved permissions")
     func remoteAnisetteDefault() throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
-        #expect(!AppSettingsDTO().remoteConsentAccepted)
+        let defaults = AppSettingsDTO()
+        #expect(defaults.remoteConsentAccepted)
+        #expect(try decoder.decode(AppSettingsDTO.self, from: encoder.encode(defaults)).remoteConsentAccepted)
 
-        let accepted = AppSettingsDTO(remoteConsentAccepted: true)
-        #expect(try decoder.decode(AppSettingsDTO.self, from: encoder.encode(accepted)).remoteConsentAccepted)
+        let disabled = AppSettingsDTO(remoteConsentAccepted: false)
+        #expect(try !decoder.decode(AppSettingsDTO.self, from: encoder.encode(disabled)).remoteConsentAccepted)
+
+        let missing = Data(#"{"remote_consent_revision":2}"#.utf8)
+        #expect(try !decoder.decode(AppSettingsDTO.self, from: missing).remoteConsentAccepted)
 
         let legacy = Data(#"{"remote_consent_accepted":true,"remote_consent_revision":1}"#.utf8)
         #expect(try !decoder.decode(AppSettingsDTO.self, from: legacy).remoteConsentAccepted)
@@ -149,6 +154,11 @@ struct IPCClientTests {
         let repeated = try await client.hello()
         #expect(repeated.pid == hello.pid)
         #expect(repeated.protocolVersion == hello.protocolVersion)
+        let settings = try await client.getSettings()
+        #expect(settings.anisetteServerLists?["sidestore"] == [
+            "https://new.ani.sidestore.io", "https://ani.sidestore.io",
+        ])
+        #expect(settings.anisetteServerLists?["auto"] == settings.remoteServers)
         await client.disconnect()
     }
 
@@ -165,7 +175,13 @@ struct IPCClientTests {
 
         let client = IPCClient(mode: .unixSocket(path: sock))
         let stream = await client.notifications()
-        let jobId = try await client.startDemoStream(steps: 30, stepDelayMs: 40)
+        struct DemoResponse: Decodable {
+            let result: [String: String]
+        }
+        let raw = try await client.sendRawRequest(
+            method: "spike.streamDemo", params: ["steps": 30, "step_delay_ms": 40]
+        )
+        let jobId = try #require(JSONDecoder().decode(DemoResponse.self, from: raw).result["job_id"])
         let cancelled = try await client.cancelJob(id: jobId)
         #expect(cancelled == true)
 

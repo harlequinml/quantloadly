@@ -2,24 +2,24 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v0.1.4**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) is the published Apple Silicon developer preview. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the installers lack notarization. See the [release notes](release-notes/v0.1.4.md) for the changes in that tag.
+[**v0.1.4**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v0.1.4.md) for the changes in that tag.
 
 The main branch adds automated coverage for Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
 
 ## Compatibility and verification
 
-The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.2.1 on arm64 with SIP disabled, Xcode 27.2, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. A clean system with SIP and Gatekeeper enabled remains a separate verification scenario.
+The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.2.1 on arm64 with SIP disabled, Xcode 27.2, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. The maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
 
 | Area | Implemented | Pending manual verification |
 | --- | --- | --- |
-| Daemon and GUI | SwiftUI app and local Rust daemon, protocol handshake, launchd socket activation, stdio fallback, bounded jobs, and reconnect recovery | Background lifecycle and USB wake on a signed installation |
-| Devices | USB and Wi-Fi discovery and install, Local Mac wrapper, pairing export and backend injection, and backend syslog | Physical USB/Wi-Fi installs, pairing scenarios, and a SIP-enabled Local Mac launch |
-| Apple ID | Free and paid account path, explicit Remote Anisette consent, trusted-device and SMS challenges, team selection, and development certificate import or creation | Live Apple accounts, trusted-device push, SMS, and reauthentication |
-| IPA | Archive checks, metadata patches, signed and unsigned export, inside-out signing, and CMS, certificate, entitlement, and device checks for imported profiles | Real Apple-issued profiles and P12 material with nested extensions, including entitlement and App ID migration |
-| Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Auto-Refresh after reboot, notifications, and Wi-Fi refresh with app data preserved |
-| Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Clean-Mac Gatekeeper checks and runtime coverage across the supported OS range |
+| Daemon and GUI | SwiftUI app and local Rust daemon, protocol handshake, launchd socket activation, stdio fallback, bounded jobs, and reconnect recovery | USB wake independently of the tested reboot workflow |
+| Devices | USB and Wi-Fi discovery and install, Local Mac wrapper, pairing export and backend injection, and backend syslog | Pairing scenarios and a SIP-enabled Local Mac launch |
+| Apple ID | Free and paid account path, Remote Anisette enabled by default on new installations, trusted-device and SMS challenges, team selection, and development certificate import or creation | Session-expiry recovery against live Apple services |
+| IPA | Archive checks, metadata patches, signed and unsigned export, inside-out signing, and CMS, certificate, entitlement, and device checks for imported profiles | Entitlement and App ID migration outside the tested app |
+| Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Background notification delivery across configurations |
+| Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Runtime coverage across the supported OS range |
 
-The macOS UI is English. Localized README files cover the repository overview. Sparkle, app UI localization, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the preview. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
+The macOS UI is English. Localized README files cover the repository overview. Sparkle, app UI localization, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
 
 ## Automated checks
 

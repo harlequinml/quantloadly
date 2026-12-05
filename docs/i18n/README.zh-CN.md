@@ -17,13 +17,13 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 
 ## 下载
 
-**`0.1.4` 版为开发者预览版。** [GitHub 发布页](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4)提供源码压缩包、arm64 DMG 和 arm64 PKG。应用使用临时签名（ad-hoc），安装包未经 Apple 公证，因此 macOS 可能会阻止其运行。请核对发布页上的 SHA-256 校验值，或[从源码构建](../../CONTRIBUTING.md#build-and-test)。
+**公开发行版 `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. 应用使用 ad-hoc 签名。DMG 和 PKG 容器没有签名，也未经过 Apple 公证。
 
 ## 快速开始
 
 1. 打开 `Quantloadly.app`。通过 USB 连接已解锁的 iPhone 或 iPad，并在设备提示时点按**信任**。
 2. 打开 **Sideload**，选择 `.ipa` 文件和目标设备。
-3. 使用 Apple ID 登录，并按提示通过受信任设备或短信完成双重认证。Apple ID 登录需要明确同意使用 Remote Anisette 服务。也可以使用 `.p12` 证书及匹配的 `.mobileprovision` 描述文件。
+3. 使用 Apple ID 登录，并按提示通过受信任设备或短信完成双重认证。全新安装时，Remote Anisette 默认开启，可在设置中关闭。也可以使用 `.p12` 证书及匹配的 `.mobileprovision` 描述文件。
 4. 开始安装。如需通过 Wi-Fi 使用，请先通过 USB 配对，再在访达中为设备启用 Wi-Fi 连接。
 
 ## 主要功能
@@ -37,7 +37,7 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 
 ## 验证状态
 
-自动化检查涵盖 IPC 通信、模拟签名样本，以及 macOS 构建和安装包的冒烟测试。真机安装和 Wi-Fi 续签、真实 Apple ID 和双重认证、Apple 签发的签名材料、重启后的自动续签、启用 SIP 时的 Local Mac，以及干净系统上的 Gatekeeper 检查仍需手动验证。最低部署版本为 macOS 14。已测试环境和待验证场景见[实现状态](../STATUS.md)及[手动验证清单](../manual-tests.md)。
+维护者在启用 SIP 和 Gatekeeper 的全新 Mac 上验证了 Apple ID 的两种双重认证方式、USB 安装、重启后关闭界面时通过 Wi-Fi 自动续签及数据保留，以及使用真实 Apple 描述文件为带扩展的应用签名。 [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## 文档
 

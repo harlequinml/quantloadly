@@ -205,7 +205,7 @@ extension SettingsView {
     }
 
     private var anisetteDiagnosticsRow: some View {
-        let diagSubtitle = anisetteCheckResult ?? "Verify connectivity to \(selectedAnisetteTestURL)"
+        let diagSubtitle = anisetteCheckResult ?? "Check connectivity to the configured provider"
         let diagColor: Color = {
             guard let res = anisetteCheckResult else { return .secondary }
             if res.hasPrefix("OK") { return QLPalette.toneColor(.positive, for: colorScheme) }
@@ -228,10 +228,9 @@ extension SettingsView {
                     ProgressView().controlSize(.small)
                 }
                 Button("Test") {
-                    let target = selectedAnisetteTestURL
                     isCheckingAnisette = true
                     Task {
-                        anisetteCheckResult = await vm.checkAnisetteServer(target)
+                        anisetteCheckResult = await vm.checkAnisetteServer()
                         isCheckingAnisette = false
                     }
                 }

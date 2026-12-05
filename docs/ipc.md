@@ -1,6 +1,6 @@
 # Quantloadly IPC protocol 1
 
-The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. The server advertises job recovery with `supports_job_status`. The GUI uses its bundled daemon when an older socket server lacks the feature. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
+The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. The server advertises job recovery with `supports_job_status`. The daemon advertises server lists for all Anisette modes with `supports_anisette_server_lists`. The GUI uses its bundled daemon if an older socket server lacks either capability. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
 
 - **Child process.** The GUI can own a `quantloadlyd serve --stdio` child. Closing the connection ends the notification stream.
 - **Direct binding.** `quantloadlyd serve --socket <path>` binds a Unix-domain socket inside a user-private directory. Its path must fit in 103 bytes. The GUI checks its conventional application support socket location and falls back to a child.
@@ -14,7 +14,7 @@ The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded 
 | Daemon | `daemon.hello`, `daemon.ping` |
 | Devices | `devices.list`, `devices.apps.list`, `devices.pairing.export`, `devices.pairing.inject`, `device.syslog.start`, `device.syslog.stop` |
 | Accounts | `accounts.list`, `accounts.teams`, `accounts.add`, `accounts.remove`, `accounts.login`, `accounts.requestSms2fa`, `accounts.submit2fa`, `accounts.cancel2fa` |
-| IPA and jobs | `ipa.inspect`, `job.start`, `job.status`, `job.cancel`, `spike.streamDemo` |
+| IPA and jobs | `ipa.inspect`, `job.start`, `job.status`, `job.cancel` |
 | Managed apps | `apps.list`, `apps.setAutoRefresh`, `apps.remove`, `refresh.now` |
 | Settings | `settings.get`, `settings.set`, `anisette.status`, `anisette.checkServer`, `anisette.reset`, `profile.status` |
 

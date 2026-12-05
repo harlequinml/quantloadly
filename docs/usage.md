@@ -45,7 +45,7 @@ quantloadlyd cli profile-status
 | Sign-in stalls or fails | Check the Remote Anisette provider and consent in Settings. Review which data the provider receives and complete any 2FA prompt. See the [security policy](../SECURITY.md). |
 | Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise review the existing certificate or request in your Apple Developer account or Xcode before retrying. |
 | Auto-Refresh is inactive | Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
-| macOS blocks the download | The preview installers lack notarization. Verify the SHA-256 digest published on the release page and use a [source build](../CONTRIBUTING.md#build-and-test) if needed. |
+| macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. Verify the SHA-256 digest published on the release page and use a [source build](../CONTRIBUTING.md#build-and-test) if needed. |
 | Vault fails after moving to another Mac | Its key is tied to the original Mac. Keep the original state and set up a fresh profile on the new Mac. |
 
 ## Data and uninstall

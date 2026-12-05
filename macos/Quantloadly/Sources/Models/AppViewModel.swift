@@ -85,7 +85,6 @@ public final class AppViewModel {
     public var customBundleId: String = ""
     public var enableFileSharing: Bool = false
     public var removeDeviceLimitations: Bool = false
-    public var supportOlderIOS: Bool = false
     public var removedPluginPaths: Set<String> = []
     public var infoPlistEntries: [InfoPlistEntry] = []
     public var tweakPaths: [String] = []
@@ -99,6 +98,7 @@ public final class AppViewModel {
     // Job & Logs
     public internal(set) var activeJobId: String?
     public internal(set) var recoveryJobId: String?
+    public var recoveredJobResult: String?
     public internal(set) var canCheckInstallation = false
     public var progressStage: String = ""
     public var progressPercent: Int = 0
@@ -117,12 +117,18 @@ public final class AppViewModel {
     var notificationTask: Task<Void, Never>?
     var recoveryTask: Task<Void, Never>?
     var submittedJobId: String?
+    let pendingJobFile: URL
+    private var usesStdio = false
     private var hasBootstrapped: Bool = false
     private var knownDeviceNames: [String: String] = UserDefaults.standard
         .dictionary(forKey: "ql.knownDeviceNames") as? [String: String] ?? [:]
 
     public var hasConnectedIOSDevice: Bool {
         devices.contains { $0.connection != "local_mac" }
+    }
+
+    var shouldConfirmQuit: Bool {
+        usesStdio && (activeJobId != nil || submittedJobId != nil)
     }
 
     public var connectedIOSDeviceName: String? {
@@ -133,7 +139,9 @@ public final class AppViewModel {
         devices.contains { $0.udid == udid && $0.connection != "local_mac" }
     }
 
-    public init() {
+    public init(pendingJobFile: URL? = nil) {
+        self.pendingJobFile = pendingJobFile ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Quantloadly/gui-pending-job")
         daemonBin = Bundle.main.executableURL?
             .deletingLastPathComponent()
             .appendingPathComponent("quantloadlyd")
@@ -145,15 +153,19 @@ public final class AppViewModel {
             self.client = IPCClient(mode: .unixSocket(path: sockPath))
         } else {
             self.client = IPCClient(mode: .stdio(executablePath: daemonBin))
+            usesStdio = true
         }
     }
 
     public func bootstrap() async {
         guard let client else { return }
+        let firstLaunch = !hasBootstrapped
         if !hasBootstrapped {
             do {
                 let hello = try await client.hello()
-                if hello.transport != "stdio" && hello.supportsJobStatus != true {
+                usesStdio = hello.transport == "stdio"
+                if hello.transport != "stdio"
+                    && (hello.supportsJobStatus != true || hello.supportsAnisetteServerLists != true) {
                     await client.disconnect()
                     try await connectBundledDaemon()
                 }
@@ -171,13 +183,20 @@ public final class AppViewModel {
             }
             hasBootstrapped = true
         }
+        if firstLaunch, let id = savedJobID() {
+            markJobForRecovery(id)
+        }
         await refreshAll()
+        if firstLaunch, recoveryJobId != nil {
+            reconnectToJob()
+        }
     }
 
     private func connectBundledDaemon() async throws {
         let fallback = IPCClient(mode: .stdio(executablePath: daemonBin))
         _ = try await fallback.hello()
         self.client = fallback
+        usesStdio = true
     }
 
     public func shutdown() {
@@ -264,18 +283,6 @@ public final class AppViewModel {
         return exportSigned ? "Export with \(exportSigning.rawValue) signing" : "Unsigned export"
     }
 
-    public var anisetteProviderDescription: String {
-        switch settings.anisetteMode {
-        case "sidestore": return "SideStore"
-        case "jkcoxson": return "jkcoxson"
-        case "iloader": return "iLoader"
-        default:
-            return settings.remoteServers.isEmpty
-                ? "Automatic (SideStore, jkcoxson and iLoader)"
-                : "Automatic, using \(settings.remoteServers.joined(separator: ", "))"
-        }
-    }
-
     public var anisetteProviderTitle: String {
         switch settings.anisetteMode {
         case "sidestore": return "SideStore"
@@ -286,35 +293,8 @@ public final class AppViewModel {
     }
 
     public var anisetteProviderHosts: String {
-        switch settings.anisetteMode {
-        case "sidestore":
-            return "new.ani.sidestore.io"
-        case "jkcoxson":
-            return "mac-ani.jkcoxson.com"
-        case "iloader":
-            return "ani.iloader.app"
-        default:
-            let hosts = settings.remoteServers
-                .map { Self.stripAnisetteServer($0) }
-                .filter { !$0.isEmpty }
-            return hosts.isEmpty
-                ? "new.ani.sidestore.io, mac-ani.jkcoxson.com, ani.iloader.app"
-                : hosts.joined(separator: ", ")
-        }
-    }
-
-    private static func stripAnisetteServer(_ server: String) -> String {
-        var host = server.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowered = host.lowercased()
-        if lowered.hasPrefix("https://") {
-            host = String(host.dropFirst("https://".count))
-        } else if lowered.hasPrefix("http://") {
-            host = String(host.dropFirst("http://".count))
-        }
-        while host.hasSuffix("/") {
-            host.removeLast()
-        }
-        return host
+        let servers = settings.anisetteServerLists?[settings.anisetteMode] ?? []
+        return servers.compactMap { URL(string: $0)?.host }.joined(separator: ", ")
     }
 
     public func allowRemoteAnisette() async {
@@ -453,10 +433,10 @@ public final class AppViewModel {
         await refreshAll()
     }
 
-    public func checkAnisetteServer(_ url: String) async -> String {
+    public func checkAnisetteServer() async -> String {
         guard let client else { return "Daemon unavailable" }
         do {
-            _ = try await client.checkAnisetteServer(url: url)
+            let url = try await client.checkAnisetteServer()
             return "OK (\(url))"
         } catch {
             return "Failed: \(error.localizedDescription)"

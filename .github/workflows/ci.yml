@@ -64,8 +64,8 @@ jobs:
       - name: License & dependency audit (cargo-deny)
         run: cargo deny --locked check
 
-      - name: Build quantloadlyd
-        run: cargo build --locked -p quantloadlyd
+      - name: Build IPC test daemon
+        run: cargo build --locked -p quantloadlyd --features test-rpc
 
       - name: Swift 6 IPC integration tests
         run: QUANTLOADLYD_BIN="$PWD/target/debug/quantloadlyd" swift test --package-path macos/Quantloadly
@@ -75,11 +75,12 @@ jobs:
 
       - name: Build Quantloadly.app (arm64 only)
         run: |
+          cargo build --locked -p quantloadlyd
           cd macos/Quantloadly
           xcodegen generate --spec project.yml
           xcodebuild -project Quantloadly.xcodeproj -scheme Quantloadly -configuration Debug -arch arm64 -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 
-      - name: Release packaging (ad-hoc signed DMG + PKG)
+      - name: Release packaging (DMG + PKG with ad-hoc-signed app)
         run: ./scripts/release.sh --local
 
       - name: Verify packaged Release app and installer payloads

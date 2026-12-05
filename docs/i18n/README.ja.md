@@ -17,13 +17,13 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 
 ## ダウンロード
 
-**バージョン `0.1.4` は開発者向けプレビューです。** [GitHub リリース](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4)にはソースアーカイブ、arm64 用の DMG と PKG が含まれます。アプリはアドホック署名で、インストーラは Apple の公証を受けていないため、macOS によってブロックされる場合があります。公開されている SHA-256 を確認するか、[ソースからビルド](../../CONTRIBUTING.md#build-and-test)してください。
+**公開リリース `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. アプリは ad-hoc 署名済みです。DMG と PKG は未署名で、Apple の公証を受けていません。
 
 ## クイックスタート
 
 1. `Quantloadly.app` を開きます。ロックを解除した iPhone または iPad を USB で接続し、端末に確認が表示されたら **「信頼」** をタップします。
 2. **Sideload** を開き、`.ipa` ファイルとインストール先の端末を選択します。
-3. Apple ID でサインインします。確認を求められたら、信頼できるデバイスまたは SMS で 2 ファクタ認証を完了します。Apple ID でのサインインには Remote Anisette プロバイダの利用への明示的な同意が必要です。代わりに `.p12` 証明書と対応する `.mobileprovision` プロファイルも使えます。
+3. Apple ID でサインインします。確認を求められたら、信頼できるデバイスまたは SMS で 2 ファクタ認証を完了します。新規インストールでは Remote Anisette がデフォルトで有効になり、設定で無効にできます。代わりに `.p12` 証明書と対応する `.mobileprovision` プロファイルも使えます。
 4. インストールを開始します。Wi-Fi を使う場合は、USB でペアリングした後に Finder で端末の Wi-Fi 接続を有効にします。
 
 ## 主な機能
@@ -37,7 +37,7 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 
 ## 検証状況
 
-自動チェックの対象は、IPC 通信、合成データを使った署名、および macOS のビルドとインストーラの基本動作です。実機へのインストールと Wi-Fi 経由の更新、実際の Apple ID と 2 ファクタ認証、Apple が発行した署名データ、再起動後の自動更新、SIP が有効な環境での Local Mac、クリーンな Mac での Gatekeeper は、引き続き手動検証が必要です。デプロイメントターゲットは macOS 14 です。検証済みの環境と未検証の項目は[実装状況](../STATUS.md)と[手動検証一覧](../manual-tests.md)を参照してください。
+メンテナーは SIP と Gatekeeper が有効なクリーンな Mac で、Apple ID の両方の 2FA 方式、USB インストール、再起動後に GUI を閉じた状態での Wi-Fi 更新とデータ保持、および実際の Apple プロファイルを使った拡張機能付きアプリの署名を確認しました。 [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## ドキュメント
 

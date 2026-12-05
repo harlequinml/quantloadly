@@ -49,7 +49,7 @@ Run `just ci` for formatting, lints, tests, build and installer smoke checks, an
 
 ## What not to commit
 
-- Secrets: Apple ID credentials, P12 keys, pairing records, notarytool profiles, signing identities.
+- Secrets: Apple ID credentials, P12 keys, pairing records, signing identities.
 - IPA files, `.mobileprovision` profiles, or any user-identifiable device data (UDIDs, logs containing them).
 - Generated build products (`target/`, `macos/Quantloadly/build/`, `macos/Quantloadly/.build/`, the generated `.xcodeproj`).
 

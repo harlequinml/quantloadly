@@ -17,13 +17,13 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 
 ## 다운로드
 
-**버전 `0.1.4`는 개발자 프리뷰입니다.** [GitHub 릴리스](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4)에는 소스 압축 파일과 arm64 DMG 및 PKG가 포함되어 있습니다. 앱에는 임시(ad-hoc) 서명이 적용되며 설치 파일은 Apple 공증을 받지 않아 macOS에서 차단될 수 있습니다. 공개된 SHA-256 해시를 확인하거나 [소스에서 빌드](../../CONTRIBUTING.md#build-and-test)하세요.
+**공개 릴리스 `0.1.4`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
 
 ## 빠른 시작
 
 1. `Quantloadly.app`을 실행합니다. 잠금이 해제된 iPhone 또는 iPad를 USB로 연결하고 기기에 메시지가 표시되면 **신뢰**를 누릅니다.
 2. **Sideload**에서 `.ipa` 파일과 대상 기기를 선택합니다.
-3. Apple ID로 로그인합니다. 요청이 표시되면 신뢰하는 기기나 SMS로 이중 인증을 완료합니다. Apple ID 로그인에는 Remote Anisette 제공업체 사용에 대한 명시적 동의가 필요합니다. 대신 `.p12` 인증서와 그에 맞는 `.mobileprovision` 프로파일을 사용할 수도 있습니다.
+3. Apple ID로 로그인합니다. 요청이 표시되면 신뢰하는 기기나 SMS로 이중 인증을 완료합니다. 새로 설치하면 Remote Anisette가 기본적으로 활성화되며 설정에서 끌 수 있습니다. 대신 `.p12` 인증서와 그에 맞는 `.mobileprovision` 프로파일을 사용할 수도 있습니다.
 4. 설치를 시작합니다. Wi-Fi로 연결하려면 USB로 페어링한 뒤 Finder에서 해당 기기의 Wi-Fi 연결을 활성화합니다.
 
 ## 주요 기능
@@ -37,7 +37,7 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 
 ## 검증 현황
 
-자동화 검사는 IPC 전송, 합성 서명 테스트 데이터, macOS 빌드와 설치 파일의 기본 동작을 다룹니다. 실물 기기에서의 설치 및 Wi-Fi 갱신, 실제 Apple ID와 이중 인증, Apple에서 발급한 서명 자료, 재부팅 후 자동 갱신, SIP가 활성화된 상태의 Local Mac, 초기 상태의 Mac에서 Gatekeeper 동작은 수동 검증이 필요합니다. 배포 대상은 macOS 14입니다. 테스트 환경과 남은 시나리오는 [구현 현황](../STATUS.md)과 [수동 검증 목록](../manual-tests.md)을 참고하세요.
+관리자는 SIP와 Gatekeeper가 활성화된 초기 상태의 Mac에서 Apple ID의 두 가지 2FA 방식, USB 설치, 재부팅 후 GUI를 닫은 상태에서의 Wi-Fi 갱신과 앱 데이터 유지, 실제 Apple 프로파일을 사용한 확장 앱 서명을 확인했습니다. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## 문서
 

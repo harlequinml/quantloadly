@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ql_types::{ErrorCode, QlError};
 use walkdir::WalkDir;
+use zip::read::ZipReadOptions;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -123,7 +124,8 @@ fn unpack_archive(
     let mut buf = [0u8; 64 * 1024];
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| {
+        let options = ZipReadOptions::new().enforce_header_consistency(true);
+        let mut entry = archive.by_index_with_options(i, options).map_err(|e| {
             QlError::new(
                 ErrorCode::IpaCorruptArchive,
                 format!("corrupt zip entry {i}: {e}"),
@@ -131,7 +133,16 @@ fn unpack_archive(
             )
         })?;
         validate_archive_entry(entry.compressed_size(), entry.size())?;
-        let raw_name = entry.name().to_owned();
+        let raw_name = entry
+            .name()
+            .map_err(|error| {
+                QlError::new(
+                    ErrorCode::IpaCorruptArchive,
+                    format!("invalid ZIP entry name: {error}"),
+                    false,
+                )
+            })?
+            .into_owned();
         let rel = sanitize_relative_path(&raw_name)?;
         let out_path = dest_dir.join(&rel);
 
@@ -828,7 +839,7 @@ mod tests {
             .unwrap();
         drop(writer.finish().unwrap());
         let mut archive = ZipArchive::new(File::open(&ipa).unwrap()).unwrap();
-        let offset = archive.by_name(name).unwrap().data_start();
+        let offset = archive.by_name(name).unwrap().data_start().unwrap();
         let mut output = OpenOptions::new().write(true).open(&ipa).unwrap();
         output.seek(SeekFrom::Start(offset + 512)).unwrap();
         output.write_all(b"b").unwrap();
@@ -867,7 +878,7 @@ mod tests {
         let mut archive = ZipArchive::new(file).unwrap();
         let mut names = Vec::new();
         for i in 0..archive.len() {
-            names.push(archive.by_index(i).unwrap().name().to_owned());
+            names.push(archive.by_index(i).unwrap().name().unwrap().into_owned());
         }
         assert!(names.iter().any(|n| n == "Payload/Demo.app/Info.plist"));
         assert!(!names.iter().any(|n| n.contains("signed_output.ipa")));

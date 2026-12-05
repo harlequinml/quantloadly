@@ -23,7 +23,7 @@ use tokio::io::{
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, Notify, mpsc};
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
 
 /// JSON-RPC 2.0 request envelope.
@@ -708,6 +708,7 @@ async fn dispatch_request(
                 "pid": std::process::id(),
                 "transport": state.transport_label,
                 "supports_job_status": true,
+                "supports_anisette_server_lists": true,
             }),
         )),
         "daemon.ping" => {
@@ -1033,7 +1034,17 @@ async fn dispatch_request(
             }
         }
         "settings.get" => match load_settings(&state.store) {
-            Ok(settings) => Some(ok_response(id, json!(settings))),
+            Ok(settings) => {
+                use ql_anisette::AnisetteMode::{Auto, Iloader, Jkcoxson, Sidestore};
+                let mut wire = json!(settings);
+                wire["anisette_server_lists"] = json!({
+                    "auto": settings.anisette_servers(Auto),
+                    "sidestore": settings.anisette_servers(Sidestore),
+                    "jkcoxson": settings.anisette_servers(Jkcoxson),
+                    "iloader": settings.anisette_servers(Iloader),
+                });
+                Some(ok_response(id, wire))
+            }
             Err(err) => Some(domain_error_response(id, -32030, err)),
         },
         "settings.set" => {
@@ -1309,26 +1320,34 @@ async fn dispatch_request(
             Some(ok_response(id, json!(status)))
         }
         "anisette.checkServer" => {
-            let Some(url) = req.params.get("url").and_then(Value::as_str) else {
-                return Some(error_response(
-                    id,
-                    -32602,
-                    "missing required param: url",
-                    ErrorCode::IpcProtocolError,
-                ));
-            };
             let settings = match load_settings(&state.store) {
                 Ok(settings) => settings,
                 Err(err) => return Some(domain_error_response(id, -32030, err)),
             };
-            match ql_anisette::RemoteV3AnisetteProvider::with_defaults(
+            let servers = settings.anisette_servers(settings.anisette_mode);
+            let provider = match ql_anisette::RemoteV3AnisetteProvider::new(
+                servers,
                 settings.has_remote_consent(),
             ) {
-                Ok(p) => match p.check_server_health(url).await {
-                    Ok(info) => Some(ok_response(id, json!({ "ok": true, "client_info": info }))),
-                    Err(err) => Some(domain_error_response(id, -32040, err)),
-                },
-                Err(err) => Some(domain_error_response(id, -32040, err)),
+                Ok(provider) => provider,
+                Err(error) => return Some(domain_error_response(id, -32040, error)),
+            };
+            let result = if let Some(url) = req.params.get("url").and_then(Value::as_str) {
+                provider
+                    .check_server_health(url)
+                    .await
+                    .map(|info| (url.to_owned(), info))
+            } else {
+                provider.pick_working_server().await
+            };
+            match result {
+                Ok((url, info)) => Some(ok_response(
+                    id,
+                    json!({
+                        "ok": true, "url": url, "client_info": info,
+                    }),
+                )),
+                Err(error) => Some(domain_error_response(id, -32040, error)),
             }
         }
         "refresh.now" => {
@@ -1451,6 +1470,7 @@ async fn dispatch_request(
                 Err(err) => Some(domain_error_response(id, -32050, err)),
             }
         }
+        #[cfg(any(test, all(debug_assertions, feature = "test-rpc")))]
         "spike.streamDemo" => {
             let steps = req
                 .params
@@ -1518,7 +1538,7 @@ async fn dispatch_request(
                 }
                 state_bg.jobs.lock().await.remove(&job_id_bg);
                 state_bg.activity_notify.notify_one();
-                debug!(job_id = %job_id_bg, "demo stream job finished");
+                tracing::debug!(job_id = %job_id_bg, "demo stream job finished");
             });
 
             Some(ok_response(id, json!({ "job_id": job_id })))

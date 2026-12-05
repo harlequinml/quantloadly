@@ -85,24 +85,7 @@ impl AnisetteContext {
                 false,
             ));
         }
-        let servers = match settings.anisette_mode {
-            AnisetteMode::Sidestore => vec![
-                "https://new.ani.sidestore.io".to_owned(),
-                "https://ani.sidestore.io".to_owned(),
-            ],
-            AnisetteMode::Jkcoxson => vec!["https://mac-ani.jkcoxson.com".to_owned()],
-            AnisetteMode::Iloader => vec!["https://ani.iloader.app".to_owned()],
-            AnisetteMode::Auto => {
-                if settings.remote_servers.is_empty() {
-                    DEFAULT_REMOTE_SERVERS
-                        .iter()
-                        .map(|s| (*s).to_owned())
-                        .collect()
-                } else {
-                    settings.remote_servers.clone()
-                }
-            }
-        };
+        let servers = settings.anisette_servers(settings.anisette_mode);
 
         let mut state: AnisetteV3State = store
             .get_setting("anisette_v3_state")?
@@ -423,6 +406,27 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
+    pub fn anisette_servers(&self, mode: AnisetteMode) -> Vec<String> {
+        match mode {
+            AnisetteMode::Sidestore => vec![
+                "https://new.ani.sidestore.io".to_owned(),
+                "https://ani.sidestore.io".to_owned(),
+            ],
+            AnisetteMode::Jkcoxson => vec!["https://mac-ani.jkcoxson.com".to_owned()],
+            AnisetteMode::Iloader => vec!["https://ani.iloader.app".to_owned()],
+            AnisetteMode::Auto => {
+                if self.remote_servers.is_empty() {
+                    DEFAULT_REMOTE_SERVERS
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect()
+                } else {
+                    self.remote_servers.clone()
+                }
+            }
+        }
+    }
+
     pub fn has_remote_consent(&self) -> bool {
         self.remote_consent_accepted && self.remote_consent_revision == remote_consent_revision()
     }
@@ -436,7 +440,7 @@ impl Default for AppSettings {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-            remote_consent_accepted: false,
+            remote_consent_accepted: true,
             remote_consent_revision: remote_consent_revision(),
             dynamic_upload: true,
             upload_chunk_mb: 1,
@@ -1758,10 +1762,25 @@ mod tests {
     use chrono::{DateTime, Duration};
 
     #[test]
-    fn remote_anisette_requires_explicit_current_consent() {
+    fn remote_anisette_defaults_on_and_preserves_saved_permissions() {
         let defaults = AppSettings::default();
-        assert!(!defaults.has_remote_consent());
+        assert!(defaults.has_remote_consent());
         let mut saved = serde_json::to_value(defaults).unwrap();
+        saved["remote_consent_accepted"] = serde_json::json!(false);
+        assert!(
+            !serde_json::from_value::<AppSettings>(saved.clone())
+                .unwrap()
+                .has_remote_consent()
+        );
+        saved
+            .as_object_mut()
+            .unwrap()
+            .remove("remote_consent_accepted");
+        assert!(
+            !serde_json::from_value::<AppSettings>(saved.clone())
+                .unwrap()
+                .has_remote_consent()
+        );
         saved["remote_consent_accepted"] = serde_json::json!(true);
         assert!(
             serde_json::from_value::<AppSettings>(saved.clone())
@@ -1873,11 +1892,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn login_does_not_start_networking_without_consent() {
+    async fn login_does_not_start_networking_when_remote_anisette_is_disabled() {
         let store = StateStore::open_in_memory().unwrap();
+        let settings = AppSettings {
+            remote_consent_accepted: false,
+            ..AppSettings::default()
+        };
         let result = start_apple_login(
             &store,
-            &AppSettings::default(),
+            &settings,
             "fixture@example.invalid",
             &SecretString::new("fixture".to_owned()),
             false,
