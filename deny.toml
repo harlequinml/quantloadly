@@ -1,0 +1,55 @@
+[graph]
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+ignore = [
+    # rsa 0.9.10 is used by ql-apple for local CSR signing and by idevice/apple-codesign.
+    # These callers do not expose PKCS#1 v1.5 decryption to remote inputs.
+    "RUSTSEC-2023-0071",
+    # chrono is used by workspace crates and by idevice/apple-codesign. Track maintained alternatives.
+    "RUSTSEC-2026-0543",
+    # zip 2.6.1 & ruzstd are pinned by apple-codesign 0.29.0; Quantloadly uses its own safe streaming extractor
+    # and never calls ZipArchive::extract, ZipStreamReader, AES-encrypted zip entries, or ruzstd.
+    "RUSTSEC-2026-0344",
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+    # crypto-bigint 0.5.5 is part of apple-codesign's p256 dependency. Track updates for local signing.
+    "RUSTSEC-2026-0387",
+    # AVX-512 x86_64 backend only; Quantloadly targets aarch64-apple-darwin exclusively.
+    "RUSTSEC-2026-0620",
+]
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BlueOak-1.0.0",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+    # Approved by project owner (ADR-0001, 2026-11-29) for unmodified apple-codesign 0.29.0
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

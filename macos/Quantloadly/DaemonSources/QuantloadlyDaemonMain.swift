@@ -1,0 +1,398 @@
+import AppKit
+import Darwin
+import Foundation
+import os
+
+private struct DaemonDeviceDTO: Decodable, Sendable {
+    let udid: String
+    let name: String
+    let connection: String
+}
+
+private struct DaemonManagedAppDTO: Decodable, Sendable {
+    let id: String
+    let deviceUdid: String
+    let appName: String
+    let profileExpiresAt: String
+    let autoRefresh: Bool
+    let status: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case deviceUdid = "device_udid"
+        case appName = "app_name"
+        case profileExpiresAt = "profile_expires_at"
+        case autoRefresh = "auto_refresh"
+        case status
+    }
+}
+
+private struct DaemonStatusSnapshot: Decodable, Sendable {
+    let autoRefreshEnabled: Bool
+    let refreshIntervalMinutes: Int?
+    let refreshWindowHours: Int
+    let dueConnectedCount: Int
+    let showMenuBarIcon: Bool?
+    let devices: [DaemonDeviceDTO]
+    let managedApps: [DaemonManagedAppDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case autoRefreshEnabled = "auto_refresh_enabled"
+        case refreshIntervalMinutes = "refresh_interval_minutes"
+        case refreshWindowHours = "refresh_window_hours"
+        case dueConnectedCount = "due_connected_count"
+        case showMenuBarIcon = "show_menu_bar_icon"
+        case devices
+        case managedApps = "managed_apps"
+    }
+}
+
+private final class SubprocessRunner: Sendable {
+    private let activeRefresh = OSAllocatedUnfairLock<Process?>(initialState: nil)
+
+    func terminateActiveRefresh() {
+        activeRefresh.withLock { current in
+            if let current, current.isRunning {
+                current.terminate()
+            }
+            current = nil
+        }
+    }
+
+    func run(binaryPath: String, arguments: [String], trackAsRefresh: Bool) async -> (Int32, Data) {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: binaryPath)
+                proc.arguments = arguments
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+                do {
+                    try proc.run()
+                } catch {
+                    continuation.resume(returning: (-1, Data()))
+                    return
+                }
+                if trackAsRefresh {
+                    self?.activeRefresh.withLock { $0 = proc }
+                }
+                let errGroup = DispatchGroup()
+                errGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    errGroup.leave()
+                }
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                errGroup.wait()
+                proc.waitUntilExit()
+                if trackAsRefresh {
+                    self?.activeRefresh.withLock { current in
+                        if current === proc { current = nil }
+                    }
+                }
+                continuation.resume(returning: (proc.terminationStatus, outData))
+            }
+        }
+    }
+}
+
+@MainActor
+private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let runner = SubprocessRunner()
+    private var statusItem: NSStatusItem?
+    private let menu = NSMenu()
+    private var snapshot: DaemonStatusSnapshot?
+    private var isRefreshing = false
+    private var pollTask: Task<Void, Never>?
+    private var settingsUpdate: Task<Void, Never>?
+    private var wakeWaiter: CheckedContinuation<Void, Never>?
+
+    private var mainAppURL: URL {
+        Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private var quantloadlydPath: String {
+        mainAppURL.appendingPathComponent("Contents/MacOS/quantloadlyd").path
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication
+            .runningApplications(withBundleIdentifier: "com.quantloadly.app.daemon")
+            .filter { $0.processIdentifier != myPID }
+        if !others.isEmpty {
+            NSApp.terminate(nil)
+            return
+        }
+
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleMenuBarIconNotification(_:)),
+            name: Notification.Name("com.quantloadly.app.menuBarIconChanged"),
+            object: nil
+        )
+        startPollingLoop()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
+        pollTask?.cancel()
+        pollTask = nil
+        settingsUpdate?.cancel()
+        signalWake()
+        runner.terminateActiveRefresh()
+    }
+
+    @objc private func handleMenuBarIconNotification(_ notification: Notification) {
+        signalWake()
+        guard settingsUpdate == nil else { return }
+        settingsUpdate = Task { [weak self] in
+            guard let self else { return }
+            defer { self.settingsUpdate = nil }
+            await self.fetchStatus()
+            guard !Task.isCancelled, let visible = self.snapshot?.showMenuBarIcon else { return }
+            self.setMenuBarIconVisible(visible)
+        }
+    }
+
+    private func waitForWake() async {
+        await withCheckedContinuation { continuation in wakeWaiter = continuation }
+    }
+
+    private func signalWake() { wakeWaiter?.resume(); wakeWaiter = nil }
+
+    private func setMenuBarIconVisible(_ visible: Bool) {
+        if visible {
+            if statusItem == nil {
+                setupStatusItem()
+            } else {
+                rebuildMenu()
+            }
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+    }
+
+    private func setupStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let btn = item.button {
+            let img = NSImage(
+                systemSymbolName: "arrow.triangle.2.circlepath.circle",
+                accessibilityDescription: "Quantloadly Auto-Refresh"
+            )
+            img?.isTemplate = true
+            btn.image = img
+            btn.toolTip = "Quantloadly Auto-Refresh"
+        }
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+        rebuildMenu()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        rebuildMenu()
+        Task {
+            await fetchStatus()
+            setMenuBarIconVisible(snapshot?.showMenuBarIcon ?? true)
+        }
+    }
+
+    private func startPollingLoop() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            await self.fetchStatus()
+            self.setMenuBarIconVisible(self.snapshot?.showMenuBarIcon ?? true)
+            while !Task.isCancelled {
+                if self.snapshot?.autoRefreshEnabled == false {
+                    await self.waitForWake()
+                } else {
+                    let sleepSecs = self.nextPollIntervalSeconds()
+                    try? await Task.sleep(for: .seconds(sleepSecs))
+                }
+                guard !Task.isCancelled else { break }
+                guard !self.isRefreshing else { continue }
+                await self.fetchStatus()
+                self.setMenuBarIconVisible(self.snapshot?.showMenuBarIcon ?? true)
+                if let snap = self.snapshot,
+                   snap.autoRefreshEnabled,
+                   snap.dueConnectedCount > 0 {
+                    await self.runRefresh(force: false)
+                }
+            }
+        }
+    }
+
+    private func nextPollIntervalSeconds() -> Int {
+        if snapshot?.refreshIntervalMinutes == 1 {
+            return 30
+        }
+        // Auto-Refresh works against a 48-hour expiry window. A five-minute
+        // check is plenty and cuts idle wakeups and CLI process churn by 5x.
+        return 300
+    }
+
+    private func fetchStatus() async {
+        guard FileManager.default.isExecutableFile(atPath: quantloadlydPath) else { return }
+        let (code, data) = await runner.run(
+            binaryPath: quantloadlydPath,
+            arguments: ["cli", "status", "--json"],
+            trackAsRefresh: false
+        )
+        if code == 0, let decoded = try? JSONDecoder().decode(DaemonStatusSnapshot.self, from: data) {
+            snapshot = decoded
+        }
+    }
+
+    private func runRefresh(force: Bool) async {
+        guard !isRefreshing else { return }
+        guard FileManager.default.isExecutableFile(atPath: quantloadlydPath) else { return }
+        isRefreshing = true
+        rebuildMenu()
+        var args = ["refresh"]
+        if force {
+            args.append("--force")
+        }
+        _ = await runner.run(binaryPath: quantloadlydPath, arguments: args, trackAsRefresh: true)
+        isRefreshing = false
+        await fetchStatus()
+        rebuildMenu()
+    }
+
+    private func rebuildMenu() {
+        menu.removeAllItems()
+
+        let headerTitle = statusHeaderTitle()
+        let headerItem = NSMenuItem(title: headerTitle, action: nil, keyEquivalent: "")
+        headerItem.isEnabled = false
+        menu.addItem(headerItem)
+
+        let apps = snapshot?.managedApps ?? []
+        let countItem = NSMenuItem(title: "Managed Apps: \(apps.count)", action: nil, keyEquivalent: "")
+        countItem.isEnabled = false
+        menu.addItem(countItem)
+
+        for app in apps.prefix(8) {
+            let line = "  \(app.appName) — \(expiryLabel(for: app.profileExpiresAt))"
+            let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+
+        let scheduleItem = NSMenuItem(title: scheduleTitle(), action: nil, keyEquivalent: "")
+        scheduleItem.isEnabled = false
+        menu.addItem(scheduleItem)
+
+        menu.addItem(.separator())
+
+        let openItem = NSMenuItem(
+            title: "Open Quantloadly",
+            action: #selector(handleOpenQuantloadly),
+            keyEquivalent: ""
+        )
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let refreshItem = NSMenuItem(
+            title: isRefreshing ? "Refreshing…" : "Refresh All Now",
+            action: #selector(handleRefreshNow),
+            keyEquivalent: ""
+        )
+        refreshItem.target = self
+        refreshItem.isEnabled = canRefreshNow()
+        menu.addItem(refreshItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: "Quit Auto-Refresh Daemon",
+            action: #selector(handleQuit),
+            keyEquivalent: ""
+        )
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    private func statusHeaderTitle() -> String {
+        if isRefreshing {
+            return "Refreshing apps…"
+        }
+        if let dev = snapshot?.devices.first {
+            return "iPhone: \(dev.name) (\(dev.connection.uppercased()))"
+        }
+        return "Waiting for iPhone…"
+    }
+
+    private func scheduleTitle() -> String {
+        guard let snap = snapshot else {
+            return "Auto-Refresh: Checking…"
+        }
+        guard snap.autoRefreshEnabled else {
+            return "Auto-Refresh: Disabled"
+        }
+        if let mins = snap.refreshIntervalMinutes {
+            return "Auto-Refresh: Every \(mins) min"
+        }
+        return "Auto-Refresh: Automatic (< \(snap.refreshWindowHours)h)"
+    }
+
+    private func canRefreshNow() -> Bool {
+        guard !isRefreshing, let snap = snapshot, !snap.managedApps.isEmpty else {
+            return false
+        }
+        let connectedUDIDs = Set(snap.devices.map(\.udid))
+        return snap.managedApps.contains { $0.autoRefresh && connectedUDIDs.contains($0.deviceUdid) }
+    }
+
+    private func expiryLabel(for isoString: String) -> String {
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        guard let date = withFrac.date(from: isoString) ?? standard.date(from: isoString) else {
+            return "Expires \(isoString.prefix(10))"
+        }
+        let remaining = date.timeIntervalSinceNow
+        if remaining <= 0 { return "Expired" }
+        if remaining < 86_400 {
+            let hours = max(1, Int(ceil(remaining / 3600)))
+            return "Expires in \(hours)h"
+        }
+        let days = Int(ceil(remaining / 86_400))
+        return days == 1 ? "Expires in 1 day" : "Expires in \(days) days"
+    }
+
+    @objc private func handleOpenQuantloadly() {
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: mainAppURL, configuration: cfg)
+    }
+
+    @objc private func handleRefreshNow() {
+        Task { await runRefresh(force: true) }
+    }
+
+    @objc private func handleQuit() {
+        runner.terminateActiveRefresh()
+        NSApp.terminate(nil)
+    }
+}
+
+@main
+enum QuantloadlyDaemonEntry {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = DaemonAppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

@@ -1,0 +1,31 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Swift / Xcode
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+macos/Quantloadly/build/
+/build/
+
+# macOS
+.DS_Store
+*.swp
+*~
+
+# Secrets, certs, signing artifacts, user data
+*.ipa
+*.mobileprovision
+*.p12
+*.cer
+*.crt
+*.key
+*.pem
+state.db
+state.db-wal
+state.db-shm
+.env
+.env.*

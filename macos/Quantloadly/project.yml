@@ -1,0 +1,95 @@
+name: Quantloadly
+options:
+  bundleIdPrefix: com.quantloadly
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+settings:
+  base:
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  QuantloadlyDaemon:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: DaemonSources
+    info:
+      path: DaemonResources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantloadly.app.daemon
+        PRODUCT_NAME: QuantloadlyDaemon
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: NO
+      configs:
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+  Quantloadly:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+      - path: Resources/Assets.xcassets
+      - path: Resources/AppIcon.icns
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: Find and refresh paired iOS devices over your local network.
+        CFBundleIconName: AppIcon
+    dependencies:
+      - target: QuantloadlyDaemon
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantloadly.app
+        PRODUCT_NAME: Quantloadly
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: NO
+      configs:
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+    postBuildScripts:
+      - name: Embed quantloadlyd, QuantloadlyDaemon, and LaunchAgent plists
+        script: |
+          set -euo pipefail
+          REPO_ROOT="${SRCROOT}/../.."
+          DAEMON_BIN="${REPO_ROOT}/target/debug/quantloadlyd"
+          if [ "${CONFIGURATION:-Debug}" = "Release" ] && [ -f "${REPO_ROOT}/target/release/quantloadlyd" ]; then
+            DAEMON_BIN="${REPO_ROOT}/target/release/quantloadlyd"
+          elif [ ! -f "${DAEMON_BIN}" ] && [ -f "${REPO_ROOT}/target/release/quantloadlyd" ]; then
+            DAEMON_BIN="${REPO_ROOT}/target/release/quantloadlyd"
+          fi
+          if [ -f "${DAEMON_BIN}" ]; then
+            cp "${DAEMON_BIN}" "${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/quantloadlyd"
+            chmod +x "${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/quantloadlyd"
+          fi
+          HELPER_SRC="${BUILT_PRODUCTS_DIR}/QuantloadlyDaemon.app"
+          HELPER_DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/QuantloadlyDaemon.app"
+          if [ -d "${HELPER_SRC}" ]; then
+            mkdir -p "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+            rm -rf "${HELPER_DST}"
+            cp -R "${HELPER_SRC}" "${HELPER_DST}"
+          fi
+          RESOURCES_DST="${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          mkdir -p "${RESOURCES_DST}"
+          cp "${REPO_ROOT}/THIRD_PARTY_LICENSES.md" "${RESOURCES_DST}/THIRD_PARTY_LICENSES.md"
+          cp "${REPO_ROOT}/LICENSE" "${RESOURCES_DST}/LICENSE"
+          mkdir -p "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents"
+          cp "${SRCROOT}/Resources/com.quantloadly.app.agent.plist" \
+             "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/com.quantloadly.app.agent.plist"
+          cp "${SRCROOT}/Resources/com.quantloadly.app.helper.plist" \
+             "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/com.quantloadly.app.helper.plist"

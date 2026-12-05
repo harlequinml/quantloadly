@@ -1,0 +1,86 @@
+name: CI (macOS arm64)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+          targets: aarch64-apple-darwin
+
+      - name: Install CLI tools
+        env:
+          SWIFTLINT_VERSION: "0.65.1"
+          SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+          XCODEGEN_VERSION: "2.49.0"
+          XCODEGEN_SHA256: "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --version 0.22.2 --locked
+
+          tools="$RUNNER_TEMP/quantloadly-ci-tools"
+          mkdir -p "$tools" "$HOME/.local/bin"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip" \
+            -o "$tools/swiftlint.zip"
+          echo "${SWIFTLINT_SHA256}  $tools/swiftlint.zip" | shasum -a 256 -c -
+          unzip -o -q "$tools/swiftlint.zip" -d "$tools/swiftlint"
+          install -m 0755 "$tools/swiftlint/swiftlint" "$HOME/.local/bin/swiftlint"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
+            -o "$tools/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $tools/xcodegen.zip" | shasum -a 256 -c -
+          unzip -o -q "$tools/xcodegen.zip" -d "$tools/xcodegen"
+          install -m 0755 "$tools/xcodegen/xcodegen/bin/xcodegen" "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --locked --workspace
+
+      - name: License & dependency audit (cargo-deny)
+        run: cargo deny --locked check
+
+      - name: Build quantloadlyd
+        run: cargo build --locked -p quantloadlyd
+
+      - name: Swift 6 IPC integration tests
+        run: QUANTLOADLYD_BIN="$PWD/target/debug/quantloadlyd" swift test --package-path macos/Quantloadly
+
+      - name: SwiftLint
+        run: swiftlint lint --config .swiftlint.yml
+
+      - name: Build Quantloadly.app (arm64 only)
+        run: |
+          cd macos/Quantloadly
+          xcodegen generate --spec project.yml
+          xcodebuild -project Quantloadly.xcodeproj -scheme Quantloadly -configuration Debug -arch arm64 -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+      - name: Release packaging (ad-hoc signed DMG + PKG)
+        run: ./scripts/release.sh --local
+
+      - name: Hygiene & arm64 verification
+        run: ./scripts/check-hygiene.sh

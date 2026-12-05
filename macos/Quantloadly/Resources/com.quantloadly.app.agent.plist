@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.quantloadly.app.agent</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>com.quantloadly.app</string>
+    </array>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/quantloadlyd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>Contents/MacOS/quantloadlyd</string>
+        <string>serve</string>
+        <string>--launchd-socket</string>
+        <string>QuantloadlyIPC</string>
+        <string>--idle-timeout-secs</string>
+        <string>60</string>
+    </array>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>LowPriorityIO</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>Sockets</key>
+    <dict>
+        <key>QuantloadlyIPC</key>
+        <dict>
+            <key>SecureSocketWithKey</key>
+            <string>QUANTLOADLY_LAUNCHD_SOCKET</string>
+            <key>SockPathMode</key>
+            <integer>384</integer>
+        </dict>
+    </dict>
+    <key>LaunchEvents</key>
+    <dict>
+        <key>com.apple.iokit.matching</key>
+        <dict>
+            <key>AppleUSBDevice</key>
+            <dict>
+                <key>IOProviderClass</key>
+                <string>IOUSBHostDevice</string>
+                <key>idVendor</key>
+                <integer>1452</integer>
+            </dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

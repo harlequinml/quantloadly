@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Quantloadly Updates</title>
+    <item>
+      <title>Version 0.1.0</title>
+      <sparkle:version>1</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/harlequinml/quantloadly/releases/download/v0.1.0/Quantloadly-arm64.dmg"
+                 sparkle:edSignature="REPLACE_WITH_ED25519_SIGNATURE"
+                 length="0"
+                 type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>

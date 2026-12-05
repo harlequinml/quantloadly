@@ -1,0 +1,13 @@
+included:
+  - macos/Quantloadly/Sources
+  - macos/Quantloadly/DaemonSources
+  - macos/Quantloadly/Tests
+
+disabled_rules:
+  - identifier_name
+  - trailing_comma
+  - type_body_length
+
+line_length:
+  warning: 140
+  error: 180

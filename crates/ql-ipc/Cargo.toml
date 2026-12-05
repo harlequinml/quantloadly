@@ -1,0 +1,32 @@
+[package]
+name = "ql-ipc"
+description = "JSON-RPC 2.0 IPC protocol types and server (Unix socket, launchd activation, stdio) for Quantloadly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+libc.workspace = true
+ql-anisette = { path = "../ql-anisette" }
+ql-apple = { path = "../ql-apple" }
+ql-core = { path = "../ql-core" }
+ql-device = { path = "../ql-device" }
+ql-store = { path = "../ql-store" }
+ql-types = { path = "../ql-types" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

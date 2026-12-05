@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `docs/internal/design-spec.md`: the original Russian design specification, moved from the repository root and marked as historical maintainer material.
+
+### Changed
+
+- Public-repository documentation: this changelog, contributing guide, code of conduct, issue and pull request templates, and release notes for v0.1.0.
+
+## [0.1.0] - 2026-12-05
+
+First public developer preview for Apple Silicon Macs. The GitHub release ships the source plus an arm64 DMG and PKG built from it; the installers are ad-hoc signed and are not notarized or Gatekeeper-validated.
+
+### Added
+
+- SwiftUI GUI app for macOS 14+ (arm64) backed by a local Rust daemon (`quantloadlyd`) over JSON-RPC IPC (Unix-domain socket, launchd socket activation, or stdio fallback).
+- IPA inspection: preflight architectures, FairPlay encryption status, PlugIns, and App IDs; bundle-metadata patching, extension removal, and user-tweak injection.
+- Inside-out signing of nested `.appex`, frameworks, and dylibs; provisioning-profile verification (CMS signature, Apple certificate chain, expiry, Team/App ID rules, device UDID eligibility).
+- Apple ID sign-in for free and paid accounts, including trusted-device and SMS 2FA, via Remote Anisette v3 with explicit consent; P12 certificate plus `.mobileprovision` signing as an alternative.
+- USB and Wi-Fi device discovery and installation; one-second device-enumeration cache; pairing-file export.
+- Background Auto-Refresh helper registered as a login item (SMAppService with `~/Library/LaunchAgents` fallback), five-minute normal checks, 30-second test mode, no polling when disabled, cross-process refresh lock and retry backoff.
+- Local Mac installation of Apple Silicon iOS apps via a wrapper app.
+- CLI: `quantloadlyd cli devices`, `install-signed`, `inspect`, `status`, and `profile-status`.
+- Encrypted vault (AES-256-GCM, HKDF-SHA256 key from the Mac's `IOPlatformUUID` and a per-vault salt) for account material.
+- Local arm64 packaging with an ad-hoc Release app, DMG, and PKG for testing (`just release-local`).
+- App icon verified in the built bundle; English UI.
+
+### Changed
+
+- Release Quantloadly under GPL-3.0-only and distribute the v0.1.0 source through GitHub.
+
+### Fixed
+
+- Keep pending Apple 2FA challenges alive across IPC timeouts. Clear expired challenges and reset the verification code when the session changes.
+
+### Security
+
+- Dependency and license audit enforced with `cargo deny`; `clippy::unwrap_used` and `clippy::expect_used` denied in production code.
+- Local IPC restricted to same-UID peers; directly bound sockets use mode `0600` inside a `0700` directory; launchd-owned sockets publish a stable symlink at `~/Library/Application Support/Quantloadly/run/d.sock`.
+- Archive extraction enforces path, file-type, compression-ratio, and size checks; exports publish atomically.
+- Remote Anisette requires explicit user consent and public HTTPS services; Apple-domain allow-list with bounded responses and retry backoff.
+- This GitHub release does not use Apple Developer ID certificates or notarization. The attached ad-hoc installers are experimental and may be blocked by macOS; clean-Mac Gatekeeper validation is not part of this distribution model.
+
+### Known limitations
+
+- The automated suite covers signing with synthetic fixtures. The [manual verification matrix](docs/manual-tests.md) tracks live Apple services, physical devices, and Auto-Refresh across a restart.
+- Local Mac install has not been verified on a SIP-enabled Mac.
+- Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
+
+[Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.0
