@@ -1,14 +1,18 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct SettingsView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
-    @State private var agentStatus = LaunchAgentManager.currentStatus()
-    @State private var helperStatus = LaunchAgentManager.helperStatus()
-    @State private var agentFeedback: String?
-    @State private var anisetteCheckResult: String?
-    @State private var showCustomCerts = false
+    @State var agentStatus = LaunchAgentManager.currentStatus()
+    @State var helperStatus = LaunchAgentManager.helperStatus()
+    @State var agentFeedback: String?
+    @State var anisetteCheckResult: String?
+    @State var isCheckingAnisette = false
+    @State var isUpdatingAgent = false
+    @State var showCustomCerts = false
 
     public init(vm: AppViewModel, isEmbedded: Bool = false) {
         self.vm = vm
@@ -16,35 +20,51 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            if !isEmbedded {
-                headerBar
-                Divider()
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: QLSpacing.lg) {
-                    anisetteCard
-                    signingModeCard
-                    uploadingAndRefreshCard
-                }
-                .padding(QLSpacing.xl)
+        Group {
+            if isEmbedded {
+                settingsScrollView
+            } else {
+                settingsScrollView
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        headerBar
+                            .background(.bar)
+                    }
             }
         }
         .frame(
-            minWidth: isEmbedded ? nil : 680,
-            idealWidth: isEmbedded ? nil : 680,
-            minHeight: isEmbedded ? nil : 580,
+            minWidth: isEmbedded ? nil : 540,
+            idealWidth: isEmbedded ? nil : 600,
+            minHeight: isEmbedded ? nil : 500,
             idealHeight: isEmbedded ? nil : 620
         )
+        .onAppear {
+            refreshAgentStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshAgentStatus()
+        }
+    }
+
+    private var settingsScrollView: some View {
+        ScrollView {
+            QLSettingsContainer {
+                signingSection
+                anisetteSection
+                autoRefreshSection
+                uploadsSection
+                backgroundServicesSection
+            }
+        }
+        .qlTopProgressiveBlur()
     }
 
     private var headerBar: some View {
         HStack {
-            VStack(alignment: .leading, spacing: QLSpacing.xs) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("Settings")
                     .font(.system(size: 16, weight: .semibold))
-                Text("Anisette, signing defaults, and background refresh")
-                    .font(.caption)
+                Text("Signing defaults, Anisette, uploads, and background services")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -53,7 +73,7 @@ public struct SettingsView: View {
         .padding(.vertical, QLSpacing.lg)
     }
 
-    private var selectedAnisetteTestURL: String {
+    var selectedAnisetteTestURL: String {
         switch vm.settings.anisetteMode {
         case "sidestore":
             return "https://new.ani.sidestore.io"
@@ -66,352 +86,110 @@ public struct SettingsView: View {
         }
     }
 
-    private var anisetteCard: some View {
-        QLSettingsSection("Anisette authentication") {
-            VStack(alignment: .leading, spacing: QLSpacing.sm) {
-                Picker("Anisette provider", selection: Binding(
-                    get: { vm.settings.anisetteMode },
-                    set: { mode in
-                        vm.settings.anisetteMode = mode
-                        vm.settings.remoteConsentAccepted = false
-                        Task { await vm.saveSettings() }
-                    }
-                )) {
-                    Text("Auto").tag("auto")
-                    Text("SideStore").tag("sidestore")
-                    Text("jkcoxson").tag("jkcoxson")
-                    Text("iLoader").tag("iloader")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                Toggle("Allow Remote Anisette", isOn: Binding(
-                    get: { vm.settings.remoteConsentAccepted },
-                    set: { allowed in
-                        vm.settings.remoteConsentAccepted = allowed
-                        Task { await vm.saveSettings() }
-                    }
-                ))
-                Text(
-                    "The selected Anisette server receives your IP address and device provisioning metadata. "
-                        + "Quantloadly sends Apple ID authentication data directly to Apple."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    func settingsBinding<Value>(_ keyPath: WritableKeyPath<AppSettingsDTO, Value>) -> Binding<Value> {
+        Binding(
+            get: { vm.settings[keyPath: keyPath] },
+            set: { newValue in
+                vm.settings[keyPath: keyPath] = newValue
+                Task { await vm.saveSettings() }
             }
-            .padding(.horizontal, QLSpacing.lg)
-            .padding(.vertical, QLSpacing.md)
-
-            QLSettingsDivider()
-
-            HStack(alignment: .center, spacing: QLSpacing.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Server diagnostics")
-                        .font(.callout)
-                    if let res = anisetteCheckResult {
-                        Text(res)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: QLSpacing.md)
-                HStack(spacing: QLSpacing.sm) {
-                    Button("Test server") {
-                        let target = selectedAnisetteTestURL
-                        Task { anisetteCheckResult = await vm.checkAnisetteServer(target) }
-                    }
-                    .disabled(!vm.settings.remoteConsentAccepted)
-                    Button("Reset Anisette") {
-                        Task {
-                            await vm.resetAnisette()
-                            anisetteCheckResult = "Anisette state cleared (will re-provision on next sign-in)"
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, QLSpacing.lg)
-            .padding(.vertical, 10)
-        }
+        )
     }
 
-    private var signingModeCard: some View {
-        QLSettingsSection("Signing mode") {
-            QLSpecBadge("Resets on relaunch")
-        } content: {
-            Picker("Signing mode", selection: $vm.signingMode) {
-                ForEach(SigningModeUI.allCases) { mode in
-                    Text(mode.label).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, QLSpacing.lg)
-            .padding(.vertical, QLSpacing.md)
-
-            if vm.signingMode == .adHocSign {
-                QLSettingsDivider()
-                Text("Local ad-hoc signing requires TrollStore, CoreTrust, or a jailbreak on iOS")
-                    .font(.caption)
-                    .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
-                    .padding(.horizontal, QLSpacing.lg)
-                    .padding(.vertical, 10)
-            }
-
-            if vm.signingMode == .exportIpa {
-                QLSettingsDivider()
-                QLSettingsRow(
-                    "Sign exported IPA",
-                    subtitle: "Attach signing identity to the exported archive"
-                ) {
-                    Toggle("", isOn: $vm.exportSigned)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                }
-                if vm.exportSigned {
-                    QLSettingsRow("Export identity") {
-                        Picker("Export identity", selection: $vm.exportSigning) {
-                            ForEach(ExportSigning.allCases) { option in
-                                Text(option.rawValue).tag(option)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 162)
-                    }
-                }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow(
-                "Ignore pre-flight binary errors",
-                subtitle: "Allow installing archives with architecture or encryption warnings"
-            ) {
-                Toggle("", isOn: $vm.settings.ignorePreflightErrors)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: vm.settings.ignorePreflightErrors) { _, _ in
-                        Task { await vm.saveSettings() }
-                    }
-            }
-
-            QLSettingsDivider()
-
-            customCertDisclosureRow
-        }
-    }
-
-    private var customCertDisclosureRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(QLMotion.quick) {
-                    showCustomCerts.toggle()
-                }
-            } label: {
-                HStack(spacing: QLSpacing.sm) {
-                    Text("Custom .p12 and .mobileprovision")
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showCustomCerts ? 90 : 0))
-                }
-                .contentShape(Rectangle())
-                .padding(.horizontal, QLSpacing.lg)
-                .padding(.vertical, 10)
-            }
-            .buttonStyle(.plain)
-
-            if showCustomCerts {
-                VStack(spacing: QLSpacing.sm) {
-                    HStack(spacing: QLSpacing.md) {
-                        Text(".p12 file")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 100, alignment: .leading)
-                        TextField("Path to certificate.p12", text: $vm.p12Path)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.callout, design: .monospaced))
-                    }
-                    HStack(spacing: QLSpacing.md) {
-                        Text("Password")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 100, alignment: .leading)
-                        SecureField("Certificate password", text: $vm.p12Password)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    Toggle("Use with Apple ID", isOn: $vm.reuseDevelopmentP12)
-                        .help("Reuse this development certificate and let Apple generate provisioning profiles.")
-                    HStack(spacing: QLSpacing.md) {
-                        Text("Provisioning")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 100, alignment: .leading)
-                        TextField("Path to profile.mobileprovision", text: $vm.mobileprovisionPath)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.callout, design: .monospaced))
-                    }
-                }
-                .padding(.horizontal, QLSpacing.lg)
-                .padding(.bottom, QLSpacing.md)
-            }
-        }
-    }
-
-    private var uploadingAndRefreshCard: some View {
-        QLSettingsSection("Uploading & background refresh") {
-            QLSettingsRow(
-                "Dynamic upload",
-                subtitle: "Stream chunks to reduce total signing time"
-            ) {
-                Toggle("", isOn: $vm.settings.dynamicUpload)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: vm.settings.dynamicUpload) { _, _ in
-                        Task { await vm.saveSettings() }
-                    }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow("Upload chunk size") {
-                HStack(spacing: QLSpacing.sm) {
-                    Text("\(vm.settings.uploadChunkMb) MB")
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Stepper("", value: $vm.settings.uploadChunkMb, in: 1...16)
-                        .labelsHidden()
-                        .onChange(of: vm.settings.uploadChunkMb) { _, _ in
-                            Task { await vm.saveSettings() }
-                        }
-                }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow(
-                "Auto-Refresh",
-                subtitle: "Re-sign iPhone apps automatically before expiry"
-            ) {
-                Toggle("", isOn: $vm.settings.autoRefreshEnabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: vm.settings.autoRefreshEnabled) { _, _ in
-                        Task { await vm.saveSettings() }
-                    }
-            }
-
-            if vm.settings.autoRefreshEnabled {
-                QLSettingsDivider()
-                QLSettingsRow("Schedule") {
-                    Picker("", selection: $vm.settings.refreshIntervalMinutes) {
-                        Text("Before expiry (Standard)").tag(Int?.none)
-                        Text("Every 1 minute (Test)").tag(Optional(1))
-                        Text("Every 5 minutes").tag(Optional(5))
-                        Text("Every 60 minutes").tag(Optional(60))
-                    }
-                    .labelsHidden()
-                    .frame(width: 216)
-                    .onChange(of: vm.settings.refreshIntervalMinutes) { _, _ in
-                        Task { await vm.saveSettings() }
-                    }
-                }
-
-                if vm.settings.refreshIntervalMinutes == nil {
-                    QLSettingsDivider()
-                    QLSettingsRow(
-                        "Refresh threshold",
-                        subtitle: "Re-sign when remaining validity drops below"
-                    ) {
-                        HStack(spacing: QLSpacing.sm) {
-                            Text("< \(vm.settings.refreshWindowHours)h")
-                                .font(.system(size: 12, weight: .regular, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Stepper("", value: $vm.settings.refreshWindowHours, in: 6...120, step: 6)
-                                .labelsHidden()
-                                .onChange(of: vm.settings.refreshWindowHours) { _, _ in
-                                    Task { await vm.saveSettings() }
-                                }
-                        }
-                    }
-                }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow(
-                "Show icon in menu bar",
-                subtitle: "Keep a status icon in the menu bar while Auto-Refresh runs in the background"
-            ) {
-                Toggle("", isOn: $vm.settings.showMenuBarIcon)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: vm.settings.showMenuBarIcon) { _, _ in
-                        Task { await vm.saveSettings() }
-                    }
-            }
-
-            QLSettingsDivider()
-
-            agentFooterRow
-        }
-    }
-
-    private var agentFooterRow: some View {
-        HStack(alignment: .center, spacing: QLSpacing.md) {
-            HStack(alignment: .top, spacing: QLSpacing.sm) {
-                QLStatusDot(active: agentStatus.isRegistered, size: 6)
-                    .padding(.top, 5)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Background agent")
-                        .font(.callout)
-                    Text(agentFeedback ?? agentStatus.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Text("Auto-Refresh helper: \(helperStatus.detail)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Text("The helper is a login item, so Auto-Refresh starts automatically after reboot or logout.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            Spacer(minLength: QLSpacing.md)
-            HStack(spacing: QLSpacing.sm) {
-                Button("Register agent") {
-                    do {
-                        try LaunchAgentManager.register()
-                        agentFeedback = "Registered in Login Items"
-                    } catch {
-                        agentFeedback = error.localizedDescription
-                    }
-                    refreshAgentStatus()
-                }
-                Button("Unregister") {
-                    do {
-                        try LaunchAgentManager.unregister()
-                        agentFeedback = "Background agents unregistered"
-                    } catch {
-                        agentFeedback = error.localizedDescription
-                    }
-                    refreshAgentStatus()
-                }
-            }
-        }
-        .padding(.horizontal, QLSpacing.lg)
-        .padding(.vertical, 10)
-    }
-
-    private func refreshAgentStatus() {
+    func refreshAgentStatus() {
         agentStatus = LaunchAgentManager.currentStatus()
         helperStatus = LaunchAgentManager.helperStatus()
+    }
+
+    func updateLaunchAgents(register: Bool) {
+        guard !isUpdatingAgent else { return }
+        isUpdatingAgent = true
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) {
+                let feedback: String
+                do {
+                    if register {
+                        try LaunchAgentManager.register()
+                        feedback = "Registered in Login Items"
+                    } else {
+                        try LaunchAgentManager.unregister()
+                        feedback = "Background agents unregistered"
+                    }
+                } catch {
+                    feedback = error.localizedDescription
+                }
+                let nextStatus = LaunchAgentManager.status()
+                return (feedback, nextStatus.agent, nextStatus.helper)
+            }.value
+            agentFeedback = outcome.0
+            agentStatus = outcome.1
+            helperStatus = outcome.2
+            isUpdatingAgent = false
+        }
+    }
+
+    func pickFile(extensions: [String], onSelect: (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        let types = extensions.compactMap { UTType(filenameExtension: $0) }
+        if !types.isEmpty {
+            panel.allowedContentTypes = types
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            onSelect(url.path)
+        }
+    }
+
+    var backgroundServicesSection: some View {
+        QLSettingsSection(
+            "Background Services",
+            footer: "Background services run as macOS Login Items so Auto-Refresh starts automatically after reboot or logout."
+        ) {
+            QLSettingsRow("Socket agent", subtitle: agentStatus.detail) {
+                serviceStatusIndicator(status: agentStatus, inactiveLabel: "Fallback")
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow("Auto-Refresh helper", subtitle: helperStatus.detail) {
+                serviceStatusIndicator(status: helperStatus, inactiveLabel: "Inactive")
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow(
+                "Login items",
+                subtitle: agentFeedback ?? "Start background services automatically at login"
+            ) {
+                HStack(spacing: QLSpacing.sm) {
+                    if isUpdatingAgent {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Register") {
+                        updateLaunchAgents(register: true)
+                    }
+                    .disabled(isUpdatingAgent)
+                    Button("Unregister") {
+                        updateLaunchAgents(register: false)
+                    }
+                    .disabled(isUpdatingAgent)
+                }
+            }
+        }
+    }
+
+    private func serviceStatusIndicator(status: LaunchAgentStatus, inactiveLabel: String) -> some View {
+        let label: String = {
+            if status.detail.localizedCaseInsensitiveContains("approval") {
+                return "Approval needed"
+            }
+            return status.isRegistered ? "Active" : inactiveLabel
+        }()
+        return HStack(spacing: 6) {
+            QLStatusDot(active: status.isRegistered, size: 7)
+            Text(label)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.secondary)
+        }
     }
 }

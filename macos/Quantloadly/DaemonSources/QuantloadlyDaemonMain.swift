@@ -4,45 +4,26 @@ import Foundation
 import os
 
 private struct DaemonDeviceDTO: Decodable, Sendable {
-    let udid: String
-    let name: String
-    let connection: String
+    let udid: String; let name: String; let connection: String
 }
 
 private struct DaemonManagedAppDTO: Decodable, Sendable {
-    let id: String
-    let deviceUdid: String
-    let appName: String
-    let profileExpiresAt: String
-    let autoRefresh: Bool
-    let status: String
-
+    let id: String; let deviceUdid: String; let appName: String
+    let profileExpiresAt: String; let autoRefresh: Bool; let status: String
     enum CodingKeys: String, CodingKey {
-        case id
-        case deviceUdid = "device_udid"
-        case appName = "app_name"
-        case profileExpiresAt = "profile_expires_at"
-        case autoRefresh = "auto_refresh"
-        case status
+        case id, status; case deviceUdid = "device_udid"; case appName = "app_name"
+        case profileExpiresAt = "profile_expires_at"; case autoRefresh = "auto_refresh"
     }
 }
 
 private struct DaemonStatusSnapshot: Decodable, Sendable {
-    let autoRefreshEnabled: Bool
-    let refreshIntervalMinutes: Int?
-    let refreshWindowHours: Int
-    let dueConnectedCount: Int
-    let showMenuBarIcon: Bool?
-    let devices: [DaemonDeviceDTO]
-    let managedApps: [DaemonManagedAppDTO]
-
+    let autoRefreshEnabled: Bool; let refreshIntervalMinutes: Int?; let refreshWindowHours: Int
+    let dueConnectedCount: Int; let showMenuBarIcon: Bool?
+    let devices: [DaemonDeviceDTO]; let managedApps: [DaemonManagedAppDTO]
     enum CodingKeys: String, CodingKey {
-        case autoRefreshEnabled = "auto_refresh_enabled"
-        case refreshIntervalMinutes = "refresh_interval_minutes"
-        case refreshWindowHours = "refresh_window_hours"
-        case dueConnectedCount = "due_connected_count"
-        case showMenuBarIcon = "show_menu_bar_icon"
-        case devices
+        case devices; case autoRefreshEnabled = "auto_refresh_enabled"
+        case refreshIntervalMinutes = "refresh_interval_minutes"; case refreshWindowHours = "refresh_window_hours"
+        case dueConnectedCount = "due_connected_count"; case showMenuBarIcon = "show_menu_bar_icon"
         case managedApps = "managed_apps"
     }
 }
@@ -182,11 +163,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let btn = item.button {
-            let img = NSImage(
-                systemSymbolName: "arrow.triangle.2.circlepath.circle",
-                accessibilityDescription: "Quantloadly Auto-Refresh"
-            )
-            img?.isTemplate = true
+            let img = makeMenuBarTemplateIcon()
             btn.image = img
             btn.toolTip = "Quantloadly Auto-Refresh"
         }
@@ -194,6 +171,37 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         item.menu = menu
         statusItem = item
         rebuildMenu()
+    }
+
+    private func makeMenuBarTemplateIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.5
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            let center = CGPoint(x: 9, y: 9)
+            let radius: CGFloat = 5.6
+            let arrowLen: CGFloat = 2.475
+
+            for (startDeg, endDeg) in [(-152.0, -28.0), (28.0, 152.0)] {
+                let sRad = startDeg * .pi / 180
+                let eRad = endDeg * .pi / 180
+                path.move(to: CGPoint(x: center.x + radius * cos(sRad), y: center.y + radius * sin(sRad)))
+                path.appendArc(withCenter: center, radius: radius, startAngle: startDeg, endAngle: endDeg, clockwise: false)
+                let tip = CGPoint(x: center.x + radius * cos(eRad), y: center.y + radius * sin(eRad))
+                let leg1 = (endDeg + 225) * .pi / 180
+                let leg2 = (endDeg - 45) * .pi / 180
+                path.move(to: CGPoint(x: tip.x + arrowLen * cos(leg1), y: tip.y + arrowLen * sin(leg1)))
+                path.line(to: tip)
+                path.line(to: CGPoint(x: tip.x + arrowLen * cos(leg2), y: tip.y + arrowLen * sin(leg2)))
+            }
+            path.stroke()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Quantloadly Auto-Refresh"
+        return image
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -352,37 +360,24 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     private func expiryLabel(for isoString: String) -> String {
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
+        let withFrac = ISO8601DateFormatter(); withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter(); standard.formatOptions = [.withInternetDateTime]
         guard let date = withFrac.date(from: isoString) ?? standard.date(from: isoString) else {
             return "Expires \(isoString.prefix(10))"
         }
         let remaining = date.timeIntervalSinceNow
         if remaining <= 0 { return "Expired" }
-        if remaining < 86_400 {
-            let hours = max(1, Int(ceil(remaining / 3600)))
-            return "Expires in \(hours)h"
-        }
+        if remaining < 86_400 { return "Expires in \(max(1, Int(ceil(remaining / 3600))))h" }
         let days = Int(ceil(remaining / 86_400))
         return days == 1 ? "Expires in 1 day" : "Expires in \(days) days"
     }
 
     @objc private func handleOpenQuantloadly() {
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.activates = true
+        let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
         NSWorkspace.shared.openApplication(at: mainAppURL, configuration: cfg)
     }
-
-    @objc private func handleRefreshNow() {
-        Task { await runRefresh(force: true) }
-    }
-
-    @objc private func handleQuit() {
-        runner.terminateActiveRefresh()
-        NSApp.terminate(nil)
-    }
+    @objc private func handleRefreshNow() { Task { await runRefresh(force: true) } }
+    @objc private func handleQuit() { runner.terminateActiveRefresh(); NSApp.terminate(nil) }
 }
 
 @main

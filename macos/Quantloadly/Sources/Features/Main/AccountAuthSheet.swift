@@ -36,7 +36,7 @@ public struct AccountAuthSheet: View {
                 Text("Sign in with Apple ID")
                     .font(.system(size: 15, weight: .semibold))
                 Text("Use a secondary Apple ID when possible. Free accounts work without a paid certificate.")
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
 
@@ -66,54 +66,63 @@ public struct AccountAuthSheet: View {
             .qlCard(padding: 0, radius: QLRadius.card)
 
             if !vm.settings.remoteConsentAccepted {
-                VStack(alignment: .leading, spacing: QLSpacing.xs) {
-                    Text("Remote Anisette provider: \(vm.anisetteProviderDescription)")
-                        .font(.caption.weight(.semibold))
-                    Text("The provider receives your IP address and provisioning metadata. Apple ID authentication goes directly to Apple.")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Allow Remote Anisette") {
-                        Task { await vm.allowRemoteAnisette() }
+                QLInlineNotice(
+                    icon: .shield,
+                    tone: .neutral,
+                    title: "Remote Anisette: \(vm.anisetteProviderDescription)",
+                    message: "The provider receives your IP address and provisioning metadata. "
+                        + "Apple ID authentication goes directly to Apple.",
+                    trailing: {
+                        Button("Allow") {
+                            Task { await vm.allowRemoteAnisette() }
+                        }
+                        .controlSize(.small)
                     }
-                }
+                )
             }
 
             if let err = vm.authError {
                 Text(err)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: QLSpacing.sm) {
-                if vm.isAuthenticating {
-                    ProgressView().controlSize(.small)
-                }
-                Spacer()
-                Button("Cancel") {
-                    password = ""
-                    onDismiss()
-                }
-                Button("Sign in") {
-                    let email = appleId.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let pw = password
-                    Task {
-                        if await vm.signInAppleID(
-                            email: email,
-                            password: pw,
-                            savePassword: false,
-                            preferSms: preferSms2FA
-                        ) {
-                            appleId = ""
-                            password = ""
-                            onDismiss()
-                        }
+            signInFooter
+        }
+    }
+
+    private var signInFooter: some View {
+        HStack(spacing: QLSpacing.sm) {
+            if vm.isAuthenticating {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+            Button("Cancel") {
+                password = ""
+                onDismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            Button("Sign in") {
+                let email = appleId.trimmingCharacters(in: .whitespacesAndNewlines)
+                let pw = password
+                Task {
+                    if await vm.signInAppleID(
+                        email: email,
+                        password: pw,
+                        savePassword: false,
+                        preferSms: preferSms2FA
+                    ) {
+                        appleId = ""
+                        password = ""
+                        onDismiss()
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating || !vm.settings.remoteConsentAccepted)
             }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.borderedProminent)
+            .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating || !vm.settings.remoteConsentAccepted)
         }
     }
 
@@ -127,11 +136,11 @@ public struct AccountAuthSheet: View {
                         .first(where: { $0.id == vm.selectedPhoneId })?
                         .display ?? "your trusted phone number"
                     Text("Enter the 6-digit code sent via SMS to \(vm.redact(selectedPhone))")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Enter the 6-digit code shown on your trusted Apple device")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -162,53 +171,62 @@ public struct AccountAuthSheet: View {
 
             if let info = vm.smsStatusMessage {
                 Text(info.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(QLPalette.toneColor(.positive, for: colorScheme))
             }
             if let err = vm.authError {
                 Text(err)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: QLSpacing.sm) {
-                if vm.pending2FAMethod == "sms" {
-                    Button("Resend SMS") {
-                        Task { await vm.requestSMS2FA(phoneId: vm.selectedPhoneId) }
-                    }
-                    .disabled(vm.isAuthenticating)
-                } else {
-                    Button {
-                        Task { await vm.requestSMS2FA() }
-                    } label: {
-                        Label("Send via SMS", systemImage: "message")
-                    }
-                    .disabled(vm.isAuthenticating)
+            twoFactorFooter
+        }
+    }
+
+    private var twoFactorFooter: some View {
+        HStack(spacing: QLSpacing.sm) {
+            if vm.pending2FAMethod == "sms" {
+                Button("Resend SMS") {
+                    Task { await vm.requestSMS2FA(phoneId: vm.selectedPhoneId) }
                 }
-                if vm.isAuthenticating {
-                    ProgressView().controlSize(.small)
-                }
-                Spacer()
-                Button("Cancel") {
-                    vm.cancel2FA()
-                    twoFactorCode = ""
-                    onDismiss()
-                }
-                Button("Verify") {
-                    let code = twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task {
-                        if await vm.submit2FA(code: code) {
-                            twoFactorCode = ""
-                            password = ""
-                            onDismiss()
-                        }
+                .disabled(vm.isAuthenticating)
+            } else {
+                Button {
+                    Task { await vm.requestSMS2FA() }
+                } label: {
+                    HStack(spacing: 5) {
+                        QLIconView(.message, size: 13)
+                        Text("Send via SMS")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(twoFactorCode.count < 6 || vm.isAuthenticating)
+                .disabled(vm.isAuthenticating)
             }
+            if vm.isAuthenticating {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+            Button("Cancel") {
+                vm.cancel2FA()
+                twoFactorCode = ""
+                onDismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            Button("Verify") {
+                let code = twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task {
+                    if await vm.submit2FA(code: code) {
+                        twoFactorCode = ""
+                        password = ""
+                        onDismiss()
+                    }
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.borderedProminent)
+            .disabled(twoFactorCode.count < 6 || vm.isAuthenticating)
         }
     }
 }

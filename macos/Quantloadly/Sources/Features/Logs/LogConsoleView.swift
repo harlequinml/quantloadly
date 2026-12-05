@@ -42,35 +42,90 @@ public struct LogConsoleView: View {
 
     private var consoleContent: some View {
         VStack(spacing: 0) {
-            HStack(spacing: QLSpacing.sm) {
-                QLStatusDot(active: vm.activeJobId != nil, size: 6)
-                Text("Console")
-                    .font(.system(size: 12, weight: .medium))
-                Text(filteredLogs.count == 1 ? "1 line" : "\(filteredLogs.count) lines")
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                TextField("Filter", text: $filterText)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(maxWidth: 200)
-                Spacer()
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(filteredLogs.joined(separator: "\n"), forType: .string)
-                }
-                .controlSize(.small)
-                Button("Clear") {
-                    vm.installLogs.removeAll()
-                }
-                .controlSize(.small)
-            }
-            .padding(.horizontal, QLSpacing.lg)
-            .padding(.vertical, QLSpacing.sm)
-            .background(isFullPane ? Color.clear : QLPalette.cardSurface(for: colorScheme))
-
+            consoleHeader
             Divider()
+            consoleBody
+        }
+    }
 
+    private var consoleHeader: some View {
+        HStack(spacing: QLSpacing.sm) {
+            QLStatusDot(active: vm.activeJobId != nil, size: 6)
+            Text("Console")
+                .font(.system(size: 12, weight: .semibold))
+            Text(filteredLogs.count == 1 ? "1 line" : "\(filteredLogs.count) lines")
+                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            filterField
+            Spacer()
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(filteredLogs.joined(separator: "\n"), forType: .string)
+            } label: {
+                HStack(spacing: 4) {
+                    QLIconView(.copy, size: 11)
+                    Text("Copy")
+                }
+            }
+            .controlSize(.small)
+            .disabled(filteredLogs.isEmpty)
+
+            Button {
+                vm.installLogs.removeAll()
+            } label: {
+                HStack(spacing: 4) {
+                    QLIconView(.trash, size: 11)
+                    Text("Clear")
+                }
+            }
+            .controlSize(.small)
+            .disabled(vm.installLogs.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, QLSpacing.sm)
+        .background(isFullPane ? Color.clear : QLPalette.cardSurface(for: colorScheme))
+    }
+
+    private var filterField: some View {
+        let shape = RoundedRectangle(cornerRadius: QLRadius.tag, style: .continuous)
+        return HStack(spacing: 5) {
+            QLIconView(.search, size: 11)
+                .foregroundStyle(.secondary)
+            TextField("Filter", text: $filterText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+            if !filterText.isEmpty {
+                Button {
+                    filterText = ""
+                } label: {
+                    QLIconView(.close, size: 10)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Clear filter")
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .frame(maxWidth: 196)
+        .background(QLPalette.raisedSurface(for: colorScheme), in: shape)
+        .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+    }
+
+    @ViewBuilder
+    private var consoleBody: some View {
+        if filteredLogs.isEmpty {
+            VStack(spacing: QLSpacing.sm) {
+                QLIconView(.console, size: 22)
+                    .foregroundStyle(.secondary)
+                Text(vm.installLogs.isEmpty ? "No log entries yet" : "No matching log entries")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(QLSpacing.xl)
+        } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -86,17 +141,14 @@ public struct LogConsoleView: View {
                             .frame(height: 1)
                             .id("log-bottom")
                     }
-                    .padding(.horizontal, QLSpacing.lg)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, QLSpacing.sm)
                 }
-                .scrollDisabled(vm.activeJobId != nil)
                 .onAppear {
                     proxy.scrollTo("log-bottom", anchor: .bottom)
                 }
                 .onChange(of: vm.installLogs.count) { _, _ in
-                    if vm.activeJobId != nil {
-                        proxy.scrollTo("log-bottom", anchor: .bottom)
-                    }
+                    proxy.scrollTo("log-bottom", anchor: .bottom)
                 }
                 .onChange(of: vm.activeJobId) { _, _ in
                     proxy.scrollTo("log-bottom", anchor: .bottom)

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-05
+
+### Changed
+
+- Redesigned the macOS SwiftUI interface to match Apple macOS System Settings with grouped cards, unified sizing, inset footers, and progressive blur beneath the category titlebar (`scrollEdgeEffectStyle(.soft, for: .top)` on macOS 26+ with a progressive blur fallback on macOS 14–15).
+- Replaced all mixed SF Symbols across the app and menu-bar daemon helper with a unified 22-icon monochrome vector SVG template pack.
+- Added `NSOpenPanel` file pickers for `.p12` and `.mobileprovision` inputs in Settings, file-type filters and deduplication for tweaks, a `true`/`false` picker for `Bool` `Info.plist` overrides, and keyboard shortcuts in the Apple ID sign-in and 2FA sheet.
+
+### Fixed
+
+- Fixed Settings layout breakage caused by the 5-segment signing-mode picker and overflowing controls in Settings and Apps & Devices (`deviceDiscoveryError` and recovery actions moved out of the section header).
+- Made global error notices visible across all sidebar panes and allowed dismissing device-discovery notices cleanly.
+- Fixed duplicate refresh text (`"Renewed …"`), `"Local Mac"` connection labeling, the Pairing export guard when Local Mac is selected, non-blocking `LaunchAgentManager` registration, PlugIns toggle polarity, and active-job log scrolling in Console.
+
 ## [0.1.2] - 2026-12-05
 
 ### Changed
@@ -79,6 +93,7 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
 [Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.3]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.3
 [0.1.2]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.2
 [0.1.1]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.1
 [0.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.0

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
+enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
     case sideload
     case devices
     case settings
@@ -19,21 +19,12 @@ private enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var systemImage: String {
+    var icon: QLIcon {
         switch self {
-        case .sideload: return "square.and.arrow.down"
-        case .devices: return "iphone.gen3"
-        case .settings: return "gearshape.fill"
-        case .console: return "terminal.fill"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .sideload: return .blue
-        case .devices: return .teal
-        case .settings: return .gray
-        case .console: return .indigo
+        case .sideload: return .sideload
+        case .devices: return .devices
+        case .settings: return .settings
+        case .console: return .console
         }
     }
 }
@@ -41,8 +32,7 @@ private enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
 public struct MainView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var vm: AppViewModel
-    @State private var selectedPane: SidebarPane? = .sideload
-    @State private var showAdvanced = false
+    @State private var selectedPane: SidebarPane = .sideload
     @State private var showAddAccountSheet = false
     @State private var isDropTargeted = false
 
@@ -54,59 +44,29 @@ public struct MainView: View {
         self.vm = vm
     }
 
-    private var activePane: SidebarPane {
-        selectedPane ?? .sideload
-    }
-
     private var selectedDevice: DeviceSummaryDTO? {
         vm.devices.first(where: { $0.udid == vm.selectedDeviceUDID })
-    }
-
-    private var isSelectedIOS: Bool {
-        guard let dev = selectedDevice else { return false }
-        return dev.connection != "local_mac"
-    }
-
-    private var selectedAccount: AccountRecordDTO? {
-        vm.accounts.first(where: { $0.appleId == vm.selectedAppleId })
-    }
-
-    private var deviceSubtitle: String {
-        guard let dev = selectedDevice else {
-            return "Connect and unlock iPhone over USB or Wi-Fi"
-        }
-        if dev.connection == "local_mac" {
-            return "Installs to /Applications on this Mac (no Auto-Refresh)"
-        }
-        return "iOS \(dev.iosVersion ?? "?") · \(vm.redact(dev.udid))"
-    }
-
-    private var accountSubtitle: String {
-        guard let acct = selectedAccount else {
-            return "Sign in with an Apple ID to sign for iPhone"
-        }
-        if acct.isPaid {
-            return "Apple Developer team"
-        }
-        if let rem = acct.cachedAppIdsRemaining {
-            return "Free personal team · \(QLFormat.appIDsRemaining(rem))"
-        }
-        return "Free personal team · 7-day certificate"
     }
 
     public var body: some View {
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 204, ideal: 216, max: 240)
+                .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 236)
         } detail: {
             detailContent
-                .navigationTitle(activePane.title)
+                .navigationTitle(selectedPane.title)
+                .qlTopProgressiveBlur()
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 820, idealWidth: 880, minHeight: 560, idealHeight: 620)
+        .frame(minWidth: 780, idealWidth: 880, minHeight: 540, idealHeight: 620)
         .toolbar { mainToolbar }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
+        }
+        .overlay {
+            if isDropTargeted {
+                windowDropOverlay
+            }
         }
         .animation(QLMotion.quick, value: isDropTargeted)
         .sheet(isPresented: $showAddAccountSheet) {
@@ -122,7 +82,7 @@ public struct MainView: View {
     private var sidebarContent: some View {
         List(SidebarPane.allCases, selection: $selectedPane) { pane in
             HStack(spacing: QLSpacing.sm) {
-                QLSidebarIcon(systemName: pane.systemImage, tint: pane.tint)
+                QLSidebarIcon(icon: pane.icon, isSelected: selectedPane == pane)
                 Text(pane.title)
                     .font(.system(size: 13, weight: .regular))
                 Spacer()
@@ -142,32 +102,121 @@ public struct MainView: View {
     }
 
     private var detailContent: some View {
-        VStack(spacing: 0) {
-            Group {
-                switch activePane {
-                case .sideload:
-                    sideloadPane
-                case .devices:
-                    DevicesAndAppsView(vm: vm, isEmbedded: true)
-                case .settings:
-                    SettingsView(vm: vm, isEmbedded: true)
-                case .console:
-                    LogConsoleView(vm: vm, isFullPane: true)
+        Group {
+            switch selectedPane {
+            case .sideload:
+                SideloadPaneView(
+                    vm: vm,
+                    isDropTargeted: isDropTargeted,
+                    onShowAddAccount: { showAddAccountSheet = true },
+                    onOpenSettings: { selectedPane = .settings }
+                )
+            case .devices:
+                DevicesAndAppsView(vm: vm, isEmbedded: true)
+            case .settings:
+                SettingsView(vm: vm, isEmbedded: true)
+            case .console:
+                LogConsoleView(vm: vm, isFullPane: true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            globalNoticeStrip
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            bottomDetailBar
+        }
+    }
+
+    @ViewBuilder
+    private var bottomDetailBar: some View {
+        let showConsole = selectedPane == .sideload && vm.showLogConsole
+        let showAction = selectedPane == .sideload || vm.activeJobId != nil
+        if showConsole || showAction {
+            VStack(spacing: 0) {
+                if showConsole {
+                    Divider()
+                    LogConsoleView(vm: vm, isFullPane: false)
+                        .frame(height: 176)
+                }
+                if showAction {
+                    Divider()
+                    actionBar
+                        .padding(.horizontal, QLSpacing.xl)
+                        .padding(.vertical, QLSpacing.md)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+    }
 
-            if activePane == .sideload && vm.showLogConsole {
-                Divider()
-                LogConsoleView(vm: vm, isFullPane: false)
-                    .frame(height: 176)
+    @ViewBuilder
+    private var globalNoticeStrip: some View {
+        let activeError: String? = vm.errorBanner ?? (selectedPane == .sideload ? vm.deviceDiscoveryError : nil)
+        let hasRecovery = selectedPane != .devices && (vm.recoveryJobId != nil || vm.canCheckInstallation)
+
+        if activeError != nil || hasRecovery {
+            VStack(spacing: QLSpacing.sm) {
+                if let err = activeError {
+                    errorNoticeBar(err)
+                }
+                if hasRecovery {
+                    recoveryNoticeBar
+                }
             }
+            .padding(.horizontal, QLSpacing.xl)
+            .padding(.top, QLSpacing.md)
+            .padding(.bottom, QLSpacing.sm)
+        }
+    }
 
-            if activePane == .sideload || vm.activeJobId != nil {
-                Divider()
-                actionBar
-                    .padding(.horizontal, QLSpacing.xl)
-                    .padding(.vertical, QLSpacing.md)
+    private func errorNoticeBar(_ err: String) -> some View {
+        let redacted = vm.redactDiagnostic(err)
+        return QLInlineNotice(
+            icon: .alert,
+            tone: .danger,
+            message: redacted,
+            onDismiss: {
+                if vm.errorBanner != nil {
+                    vm.errorBanner = nil
+                } else {
+                    vm.deviceDiscoveryError = nil
+                }
+            },
+            trailing: {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(redacted, forType: .string)
+                } label: {
+                    HStack(spacing: 4) {
+                        QLIconView(.copy, size: 12)
+                        Text("Copy")
+                    }
+                }
+                .controlSize(.small)
+            }
+        )
+    }
+
+    private var recoveryNoticeBar: some View {
+        let message = vm.recoveryJobId != nil
+            ? "Connection to the active daemon job was interrupted."
+            : "Verify whether the app finished installing on your device."
+        return QLInlineNotice(icon: .refresh, tone: .warning, message: message) {
+            HStack(spacing: QLSpacing.sm) {
+                if vm.recoveryJobId != nil {
+                    Button("Reconnect to job", action: vm.reconnectToJob)
+                        .controlSize(.small)
+                }
+                if vm.canCheckInstallation {
+                    Button("Check installation on device") {
+                        Task {
+                            await vm.verifyInstallationOnDevice()
+                            selectedPane = .devices
+                        }
+                    }
+                    .controlSize(.small)
+                }
             }
         }
     }
@@ -178,27 +227,26 @@ public struct MainView: View {
             Button {
                 Task { await vm.refreshAll() }
             } label: {
-                Label("Refresh devices", systemImage: "arrow.clockwise")
+                QLIconView(.refresh, size: 15)
             }
+            .accessibilityLabel("Refresh devices")
             .keyboardShortcut("r", modifiers: .command)
             .help("Rescan connected devices (⌘R)")
 
             Button {
                 withAnimation(QLMotion.quick) {
-                    if activePane == .sideload {
+                    if selectedPane == .sideload {
                         vm.showLogConsole.toggle()
                     } else {
                         selectedPane = .console
                     }
                 }
             } label: {
-                Label("Console", systemImage: "terminal")
-                    .foregroundStyle(
-                        (vm.showLogConsole && activePane == .sideload) || activePane == .console
-                            ? Color.accentColor
-                            : .primary
-                    )
+                let consoleActive = (vm.showLogConsole && selectedPane == .sideload) || selectedPane == .console
+                QLIconView(.console, size: 15)
+                    .foregroundStyle(consoleActive ? Color.accentColor : .primary)
             }
+            .accessibilityLabel("Console")
             .keyboardShortcut("l", modifiers: .command)
             .help("Toggle Console (⌘L)")
 
@@ -206,304 +254,35 @@ public struct MainView: View {
                 vm.isPrivacyMode.toggle()
                 Task { await vm.saveSettings() }
             } label: {
-                Label(
-                    "Hide sensitive data",
-                    systemImage: vm.isPrivacyMode ? "eye.slash.fill" : "eye"
-                )
-                .foregroundStyle(vm.isPrivacyMode ? Color.accentColor : .primary)
+                QLIconView(vm.isPrivacyMode ? .eyeOff : .eye, size: 15)
+                    .foregroundStyle(vm.isPrivacyMode ? Color.accentColor : .primary)
             }
+            .accessibilityLabel("Hide sensitive data")
             .help("Mask Apple IDs, UDIDs, and personal paths")
         }
     }
 
-    private var sideloadPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: QLSpacing.lg) {
-                packageSection
-                destinationSection
-                advancedSection
-            }
-            .padding(QLSpacing.xl)
-        }
-    }
-
-    private var packageSection: some View {
-        VStack(alignment: .leading, spacing: QLSpacing.sm) {
-            Text("Package")
-                .font(.system(size: 13, weight: .medium))
-
-            if let report = vm.preflight {
-                bundleInspectorCard(report)
-            } else {
-                emptyDropBay
-            }
-        }
-    }
-
-    private func bundleInspectorCard(_ report: PreflightReportDTO) -> some View {
-        HStack(alignment: .center, spacing: QLSpacing.lg) {
-            if let icon = vm.currentAppIcon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: QLRadius.card, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: QLRadius.card, style: .continuous)
-                            .strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.5)
-                    )
-                    .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 2)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: QLRadius.card, style: .continuous)
-                        .fill(QLPalette.raisedSurface(for: colorScheme))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QLRadius.card, style: .continuous)
-                                .strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 1)
-                        )
-                    Image(systemName: "app.badge.checkmark")
-                        .font(.system(size: 24, weight: .regular))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 56, height: 56)
-            }
-
-            VStack(alignment: .leading, spacing: QLSpacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: QLSpacing.sm) {
-                    Text(report.displayName)
-                        .font(.system(size: 16, weight: .medium))
-                        .lineLimit(1)
-                    Text("v\(report.version)")
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                Text(report.bundleId)
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                HStack(spacing: QLSpacing.sm) {
-                    if !report.architectures.isEmpty {
-                        QLSpecBadge(report.architectures.joined(separator: ", "))
-                    }
-                    if let minOS = report.minimumOsVersion {
-                        QLSpecBadge("iOS \(minOS)+")
-                    }
-                    QLSpecBadge(QLFormat.appIDs(report.appIdsRequired))
-                    if report.isEncrypted {
-                        QLSpecBadge("FairPlay encrypted", tone: .danger)
-                    }
-                }
-                .padding(.top, QLSpacing.xs)
-            }
-
-            Spacer(minLength: QLSpacing.md)
-
-            Button("Change IPA…") { pickIPAFile() }
-        }
-        .qlCard(padding: QLSpacing.lg, radius: QLRadius.card)
-    }
-
-    private var emptyDropBay: some View {
-        let shape = RoundedRectangle(cornerRadius: QLRadius.card, style: .continuous)
-        let borderColor = isDropTargeted
-            ? Color.accentColor.opacity(0.75)
-            : QLPalette.hairline(for: colorScheme).opacity(1.6)
-        let fillColor = isDropTargeted
-            ? Color.accentColor.opacity(colorScheme == .dark ? 0.10 : 0.06)
-            : QLPalette.cardSurface(for: colorScheme)
-
-        return VStack(spacing: QLSpacing.sm) {
-            Image(systemName: "arrow.down.doc")
-                .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
-            Text("Drop an .ipa package")
-                .font(.system(size: 14, weight: .medium))
-            Text("Or choose a local archive to inspect and sign")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("Select IPA…") { pickIPAFile() }
-                .padding(.top, QLSpacing.xs)
-        }
-        .frame(maxWidth: .infinity, minHeight: 116)
-        .padding(QLSpacing.lg)
-        .background(fillColor, in: shape)
-        .overlay(
-            shape.strokeBorder(
-                borderColor,
-                style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-            )
-        )
-    }
-
-    private var destinationSection: some View {
-        let isLocalMac = selectedDevice?.connection == "local_mac"
-        return QLSettingsSection("Destination & signing") {
-            QLSettingsRow("Target device", subtitle: deviceSubtitle) {
-                HStack(spacing: QLSpacing.sm) {
-                    QLStatusDot(active: isSelectedIOS, size: 8)
-                    Picker("Device", selection: $vm.selectedDeviceUDID) {
-                        if vm.selectedDeviceUDID == nil {
-                            Text("Select device…").tag(String?.none)
-                        }
-                        ForEach(vm.devices) { dev in
-                            Text("\(dev.name) (\(connectionLabel(dev.connection)))")
-                                .tag(Optional(dev.udid))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 224)
-                }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow("Apple ID", subtitle: accountSubtitle) {
-                HStack(spacing: QLSpacing.sm) {
-                    Picker("Apple ID", selection: $vm.selectedAppleId) {
-                        if vm.accounts.isEmpty {
-                            Text("No account added").tag(String?.none)
-                        }
-                        ForEach(vm.accounts) { acct in
-                            Text(vm.redact(acct.appleId)).tag(Optional(acct.appleId))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 196)
-
-                    Button {
-                        showAddAccountSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .frame(width: 14, height: 14)
-                    }
-                    .help("Add Apple ID")
-
-                    Button {
-                        Task { await vm.removeSelectedAccount() }
-                    } label: {
-                        Image(systemName: "minus")
-                            .frame(width: 14, height: 14)
-                    }
-                    .disabled(vm.selectedAppleId == nil)
-                    .help("Remove selected Apple ID")
-                }
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow("Signing mode") {
-                Picker("Signing mode", selection: $vm.signingMode) {
-                    ForEach(SigningModeUI.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 200)
-            }
-
-            if vm.usesAppleID && vm.selectedAppleId != nil {
-                QLSettingsDivider()
-                QLSettingsRow("Apple Developer team") {
-                    if vm.developerTeams.isEmpty {
-                        Button("Load teams") { Task { await vm.loadDeveloperTeams() } }
-                    } else {
-                        Picker("Apple Developer team", selection: $vm.selectedTeamID) {
-                            Text("Choose a team").tag(String?.none)
-                            ForEach(vm.developerTeams) { team in
-                                Text(team.name).tag(Optional(team.id))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 230)
-                    }
-                }
-            }
-
-            if vm.signingMode == .appleIdSideload && !isLocalMac {
-                QLSettingsDivider()
-                QLSettingsRow(
-                    "Auto-Refresh",
-                    subtitle: "Re-sign automatically before the 7-day certificate expires"
-                ) {
-                    Toggle("", isOn: $vm.autoRefresh)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                }
-            }
-        }
-    }
-
-    private var advancedSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(QLMotion.standard) {
-                    showAdvanced.toggle()
-                }
-            } label: {
-                HStack(spacing: QLSpacing.sm) {
-                    Text("Advanced options")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showAdvanced ? 90 : 0))
-                }
-                .contentShape(Rectangle())
-                .padding(.horizontal, QLSpacing.lg)
-                .padding(.vertical, QLSpacing.md)
-            }
-            .buttonStyle(.plain)
-
-            if showAdvanced {
-                Divider()
-                AdvancedOptionsView(vm: vm)
-            }
-        }
-        .qlCard(padding: 0, radius: QLRadius.card)
-    }
-
     private var actionBar: some View {
-        VStack(alignment: .leading, spacing: QLSpacing.sm) {
-            if let err = vm.errorBanner ?? vm.deviceDiscoveryError {
-                errorBannerView(err)
-            }
-            if vm.recoveryJobId != nil {
-                Button("Reconnect to job", action: vm.reconnectToJob)
-            }
-            if vm.canCheckInstallation {
-                Button("Check installation on device") {
-                    Task {
-                        await vm.verifyInstallationOnDevice()
-                        selectedPane = .devices
-                    }
+        HStack(spacing: QLSpacing.md) {
+            Text(readinessSummary)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer()
+
+            if vm.activeJobId != nil {
+                pipelineProgressStrip
+            } else {
+                Button(vm.signingMode == .exportIpa ? "Export IPA" : "Install") {
+                    Task { await vm.startJob() }
                 }
-            }
-
-            HStack(spacing: QLSpacing.md) {
-                Text(readinessSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                if vm.activeJobId != nil {
-                    pipelineProgressStrip
-                } else {
-                    Button(vm.signingMode == .exportIpa ? "Export IPA" : "Install") {
-                        Task { await vm.startJob() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(
-                        vm.selectedIPAPath == nil
-                            || vm.recoveryJobId != nil
-                            || (vm.signingMode != .exportIpa && vm.selectedDeviceUDID == nil)
-                    )
-                }
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    vm.selectedIPAPath == nil
+                        || vm.recoveryJobId != nil
+                        || (vm.signingMode != .exportIpa && vm.selectedDeviceUDID == nil)
+                )
             }
         }
     }
@@ -527,35 +306,6 @@ public struct MainView: View {
         return "Connect an iPhone or iPad to install"
     }
 
-    private func errorBannerView(_ err: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: QLRadius.control, style: .continuous)
-        let danger = QLPalette.toneColor(.danger, for: colorScheme)
-        return HStack(spacing: QLSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(danger)
-            Text(vm.redactDiagnostic(err))
-                .font(.caption)
-                .lineLimit(2)
-            Spacer()
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(vm.redactDiagnostic(err), forType: .string)
-            }
-            .controlSize(.small)
-            Button {
-                vm.errorBanner = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .help("Dismiss error")
-        }
-        .padding(QLSpacing.sm)
-        .background(danger.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay(shape.strokeBorder(danger.opacity(0.28), lineWidth: 1))
-    }
-
     private var pipelineProgressStrip: some View {
         let currentIdx = Self.pipelineStages.firstIndex(of: vm.progressStage.lowercased()) ?? 0
         return HStack(spacing: QLSpacing.md) {
@@ -567,7 +317,7 @@ public struct MainView: View {
                         .fill(
                             isDone || isActive
                                 ? Color.accentColor.opacity(isActive ? 1.0 : 0.55)
-                                : QLPalette.hairline(for: colorScheme).opacity(1.8)
+                                : QLPalette.strongHairline(for: colorScheme)
                         )
                         .frame(width: 16, height: 4)
                 }
@@ -585,13 +335,26 @@ public struct MainView: View {
         }
     }
 
-    private func connectionLabel(_ raw: String) -> String {
-        switch raw.lowercased() {
-        case "usb": return "USB"
-        case "wifi": return "Wi-Fi"
-        case "local_mac": return "Local Mac"
-        default: return raw.uppercased()
+    private var windowDropOverlay: some View {
+        let shape = RoundedRectangle(cornerRadius: QLRadius.panel, style: .continuous)
+        return ZStack {
+            shape
+                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                .overlay(
+                    shape.strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5)
+                )
+                .padding(QLSpacing.sm)
+            HStack(spacing: QLSpacing.sm) {
+                QLIconView(.uploadDrop, size: 16)
+                Text("Drop .ipa to inspect")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
         }
+        .allowsHitTesting(false)
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -604,14 +367,5 @@ public struct MainView: View {
             }
         }
         return true
-    }
-
-    private func pickIPAFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            Task { await vm.inspectIPA(url: url) }
-        }
     }
 }

@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 public struct AdvancedOptionsView: View {
     @Bindable var vm: AppViewModel
-    @State private var showPluginsSheet = false
-    @State private var showPlistEditor = false
+    @State var showPluginsSheet = false
+    @State var showPlistEditor = false
 
     public init(vm: AppViewModel) {
         self.vm = vm
@@ -18,9 +18,9 @@ public struct AdvancedOptionsView: View {
             return "Load an .ipa with extensions to configure"
         }
         if removed > 0 {
-            return "\(removed) of \(total) extensions marked for removal"
+            return "\(removed) of \(total) extensions excluded"
         }
-        return "\(total) extensions available to remove"
+        return "\(total) extensions included"
     }
 
     private var plistSubtitle: String {
@@ -37,6 +37,14 @@ public struct AdvancedOptionsView: View {
             return "No .dylib or .deb libraries added"
         }
         return count == 1 ? "1 tweak queued for injection" : "\(count) tweaks queued for injection"
+    }
+
+    private var runtimeSubtitle: String {
+        if !vm.hookingRuntimePath.isEmpty {
+            let name = URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent
+            return "Using \(name)"
+        }
+        return "Hooking library bundled when a tweak depends on Substrate"
     }
 
     public var body: some View {
@@ -58,21 +66,21 @@ public struct AdvancedOptionsView: View {
             QLSettingsRow("App name") {
                 TextField("Keep original", text: $vm.customName)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
+                    .frame(width: 210)
             }
             QLSettingsDivider()
             QLSettingsRow("Version") {
                 TextField("Keep original", text: $vm.customVersion)
                     .textFieldStyle(.roundedBorder)
                     .monospacedDigit()
-                    .frame(width: 240)
+                    .frame(width: 210)
             }
             QLSettingsDivider()
             QLSettingsRow("Bundle ID") {
                 TextField("Auto (team-scoped)", text: $vm.customBundleId)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.callout, design: .monospaced))
-                    .frame(width: 240)
+                    .frame(width: 210)
             }
         }
     }
@@ -125,20 +133,9 @@ public struct AdvancedOptionsView: View {
         }
     }
 
-    private var runtimeSubtitle: String {
-        if !vm.hookingRuntimePath.isEmpty {
-            let name = URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent
-            return "Using \(name)"
-        }
-        return "Hooking library bundled when a tweak depends on Substrate"
-    }
-
     private var tweakRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            QLSettingsRow(
-                "Tweak runtime",
-                subtitle: runtimeSubtitle
-            ) {
+            QLSettingsRow("Tweak runtime", subtitle: runtimeSubtitle) {
                 HStack(spacing: QLSpacing.sm) {
                     Picker("Runtime", selection: $vm.hookingRuntime) {
                         Text("ElleKit (Default)").tag("ElleKit")
@@ -147,200 +144,81 @@ public struct AdvancedOptionsView: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button("Choose .dylib…") {
+
+                    Button {
                         pickRuntimeDylib()
+                    } label: {
+                        HStack(spacing: 4) {
+                            QLIconView(.folder, size: 12)
+                            Text("Choose…")
+                        }
                     }
+
                     if !vm.hookingRuntimePath.isEmpty {
                         Button {
                             vm.setHookingRuntimePath("")
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption)
+                            QLIconView(.close, size: 11)
                                 .foregroundStyle(.secondary)
+                                .padding(4)
                         }
                         .buttonStyle(.borderless)
                         .help("Clear custom runtime .dylib")
                     }
                 }
             }
+
             QLSettingsDivider()
+
             QLSettingsRow("Injected tweaks", subtitle: tweaksSubtitle) {
                 Button {
                     pickTweakFile()
                 } label: {
-                    Label("Add tweak…", systemImage: "plus")
+                    HStack(spacing: 4) {
+                        QLIconView(.plus, size: 12)
+                        Text("Add tweak…")
+                    }
                 }
             }
+
             ForEach(vm.tweakPaths, id: \.self) { path in
                 QLSettingsDivider()
-                HStack(spacing: QLSpacing.sm) {
-                    Image(systemName: "doc")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(URL(fileURLWithPath: path).lastPathComponent)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .lineLimit(1)
-                    Spacer()
-                    Button(role: .destructive) {
-                        vm.tweakPaths.removeAll { $0 == path }
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove tweak")
-                }
-                .padding(.horizontal, QLSpacing.lg)
-                .padding(.vertical, QLSpacing.sm)
+                tweakPathRow(path)
             }
         }
     }
 
-    private var pluginsSheet: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("App extensions (PlugIns)")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Removing extensions saves \(QLFormat.appIDs(vm.removedPluginPaths.count))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Remove all") {
-                    for p in vm.preflight?.plugins ?? [] {
-                        vm.removedPluginPaths.insert(p.relativePath)
-                    }
-                }
+    private func tweakPathRow(_ path: String) -> some View {
+        HStack(spacing: QLSpacing.sm) {
+            QLIconView(.file, size: 13)
+                .foregroundStyle(.secondary)
+            Text(URL(fileURLWithPath: path).lastPathComponent)
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .lineLimit(1)
+            Spacer()
+            Button(role: .destructive) {
+                vm.tweakPaths.removeAll { $0 == path }
+            } label: {
+                QLIconView(.trash, size: 12)
+                    .foregroundStyle(.secondary)
+                    .padding(4)
             }
-            .padding(.horizontal, QLSpacing.xl)
-            .padding(.vertical, QLSpacing.lg)
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    let plugins = vm.preflight?.plugins ?? []
-                    ForEach(Array(plugins.enumerated()), id: \.element.id) { idx, plugin in
-                        if idx > 0 { QLSettingsDivider() }
-                        QLSettingsRow(plugin.name, subtitle: plugin.bundleId) {
-                            Toggle("", isOn: Binding(
-                                get: { vm.removedPluginPaths.contains(plugin.relativePath) },
-                                set: { remove in
-                                    if remove {
-                                        vm.removedPluginPaths.insert(plugin.relativePath)
-                                    } else {
-                                        vm.removedPluginPaths.remove(plugin.relativePath)
-                                    }
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                        }
-                    }
-                }
-                .qlCard(padding: 0, radius: QLRadius.card)
-                .padding(QLSpacing.xl)
-            }
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Done") { showPluginsSheet = false }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, QLSpacing.xl)
-            .padding(.vertical, QLSpacing.md)
+            .buttonStyle(.borderless)
+            .help("Remove tweak")
         }
-        .frame(width: 480, height: 380)
-    }
-
-    private var plistEditorSheet: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Info.plist overrides")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Add or replace keys before signing")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    vm.infoPlistEntries.append(InfoPlistEntry(key: "", valueType: "String", value: ""))
-                } label: {
-                    Label("Add field", systemImage: "plus")
-                }
-            }
-            .padding(.horizontal, QLSpacing.xl)
-            .padding(.vertical, QLSpacing.lg)
-
-            Divider()
-
-            ScrollView {
-                if vm.infoPlistEntries.isEmpty {
-                    Text("No custom Info.plist fields added")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 48)
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array($vm.infoPlistEntries.enumerated()), id: \.element.id) { idx, $entry in
-                            if idx > 0 { QLSettingsDivider() }
-                            HStack(spacing: QLSpacing.sm) {
-                                TextField("Key", text: $entry.key)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(.callout, design: .monospaced))
-                                Picker("", selection: $entry.valueType) {
-                                    Text("String").tag("String")
-                                    Text("Bool").tag("Bool")
-                                    Text("Int").tag("Int")
-                                }
-                                .labelsHidden()
-                                .frame(width: 88)
-                                TextField("Value", text: $entry.value)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(.callout, design: .monospaced))
-                                Button(role: .destructive) {
-                                    vm.infoPlistEntries.removeAll { $0.id == entry.id }
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            .padding(.horizontal, QLSpacing.lg)
-                            .padding(.vertical, QLSpacing.sm)
-                        }
-                    }
-                    .qlCard(padding: 0, radius: QLRadius.card)
-                    .padding(QLSpacing.xl)
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Done") { showPlistEditor = false }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, QLSpacing.xl)
-            .padding(.vertical, QLSpacing.md)
-        }
-        .frame(width: 560, height: 380)
+        .padding(.horizontal, 14)
+        .padding(.vertical, QLSpacing.sm)
     }
 
     private func pickTweakFile() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
+        let types = ["dylib", "deb"].compactMap { UTType(filenameExtension: $0) }
+        if !types.isEmpty {
+            panel.allowedContentTypes = types
+        }
         if panel.runModal() == .OK {
-            for url in panel.urls {
+            for url in panel.urls where !vm.tweakPaths.contains(url.path) {
                 vm.tweakPaths.append(url.path)
             }
         }
@@ -349,6 +227,9 @@ public struct AdvancedOptionsView: View {
     private func pickRuntimeDylib() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
+        if let dylib = UTType(filenameExtension: "dylib") {
+            panel.allowedContentTypes = [dylib]
+        }
         if panel.runModal() == .OK, let url = panel.url {
             vm.setHookingRuntimePath(url.path)
         }
