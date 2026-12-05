@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct DevicesAndAppsView: View {
@@ -24,12 +25,14 @@ public struct DevicesAndAppsView: View {
 
     var currentDeviceLabel: String {
         if let dev = selectedDevice {
-            return "\(dev.name) · \(QLFormat.connectionLabel(dev.connection))"
+            let name = vm.redactDeviceName(dev.name, productType: dev.productType, connection: dev.connection)
+            return "\(name) · \(QLFormat.connectionLabel(dev.connection))"
         }
-        if let name = vm.connectedIOSDeviceName {
+        if let iosDev = vm.devices.first(where: { $0.connection != "local_mac" }) {
+            let name = vm.redactDeviceName(iosDev.name, productType: iosDev.productType, connection: iosDev.connection)
             return "\(name) · Connected"
         }
-        return "No iPhone connected"
+        return "No iPhone or iPad connected"
     }
 
     var filteredDeviceApps: [InstalledAppDTO] {
@@ -57,7 +60,7 @@ public struct DevicesAndAppsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isEmbedded {
                 VStack(spacing: 0) {
-                    Divider()
+                    QLHairline()
                     standaloneFooter
                 }
                 .background(.bar)
@@ -78,16 +81,28 @@ public struct DevicesAndAppsView: View {
         }
     }
 
+    @ViewBuilder
     private var topControlsBar: some View {
+        if isEmbedded {
+            topControlsContent
+        } else {
+            topControlsContent
+                .background(.bar)
+        }
+    }
+
+    private var topControlsContent: some View {
         VStack(spacing: 0) {
             if !isEmbedded {
                 standaloneHeader
-                Divider()
+                QLHairline()
             }
             HStack {
                 Spacer()
-                Picker("", selection: $selectedTab) {
-                    Text("Auto-Refresh (\(vm.managedApps.count))").tag(0)
+                Picker("Section", selection: $selectedTab) {
+                    Text("Auto-Refresh (\(vm.managedApps.count))")
+                        .monospacedDigit()
+                        .tag(0)
                     Text("Installed").tag(1)
                     Text("Pairing").tag(2)
                 }
@@ -98,18 +113,21 @@ public struct DevicesAndAppsView: View {
             }
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.sm)
+            if !isEmbedded {
+                QLHairline()
+            }
         }
     }
 
     private var standaloneHeader: some View {
         HStack {
             VStack(alignment: .leading, spacing: QLSpacing.xs) {
-                Text("Apps & devices")
-                    .font(.system(size: 16, weight: .semibold))
+                Text("Apps & Devices")
+                    .font(QLType.sheetTitle)
                 HStack(spacing: QLSpacing.sm) {
-                    QLStatusDot(active: vm.hasConnectedIOSDevice, size: 7)
+                    QLStatusDot(active: vm.hasConnectedIOSDevice)
                     Text(currentDeviceLabel)
-                        .font(.system(size: 11.5))
+                        .font(QLType.caption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -124,7 +142,7 @@ public struct DevicesAndAppsView: View {
             Spacer()
             Button("Close") { dismiss() }
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.qlPrimary)
         }
         .padding(.horizontal, QLSpacing.xl)
         .padding(.vertical, QLSpacing.md)
@@ -143,7 +161,7 @@ public struct DevicesAndAppsView: View {
                 }
 
                 if vm.recoveryJobId != nil || vm.canCheckInstallation {
-                    recoveryNoticeBanner
+                    QLRecoveryNoticeBar(vm: vm)
                 }
 
                 QLSettingsSection("Managed apps") {
@@ -153,41 +171,30 @@ public struct DevicesAndAppsView: View {
                 }
             }
         }
-        .qlTopProgressiveBlur()
-    }
-
-    private var recoveryNoticeBanner: some View {
-        let message = vm.recoveryJobId != nil
-            ? "Connection to the active daemon job was interrupted."
-            : "Verify whether the app finished installing on your device."
-        return QLInlineNotice(icon: .refresh, tone: .warning, message: message) {
-            HStack(spacing: QLSpacing.sm) {
-                if vm.recoveryJobId != nil {
-                    Button("Reconnect to job", action: vm.reconnectToJob)
-                        .controlSize(.small)
-                }
-                if vm.canCheckInstallation {
-                    Button("Check installation") {
-                        Task { await vm.verifyInstallationOnDevice() }
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
+        .qlTopProgressiveBlur(height: 120)
     }
 
     private var managedAppsHeaderTrailing: some View {
         HStack(spacing: QLSpacing.sm) {
             if !vm.hasConnectedIOSDevice && !vm.managedApps.isEmpty {
-                QLSpecBadge("Waiting for iPhone")
+                HStack(spacing: QLSpacing.xs) {
+                    QLStatusDot(active: false)
+                    Text("Waiting for iPhone or iPad")
+                        .font(QLType.meta)
+                        .foregroundStyle(.secondary)
+                }
             } else if let mins = vm.settings.refreshIntervalMinutes, vm.settings.autoRefreshEnabled {
-                QLSpecBadge("Every \(mins) min")
+                Text("Every \(mins) min")
+                    .font(QLType.meta)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             } else if let checked = vm.lastDeviceCheck {
                 Text("Checked \(checked.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: 11))
+                    .font(QLType.meta)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Button("Refresh All") {
+            Button("Refresh all") {
                 Task { await vm.triggerRefreshNow(force: true) }
             }
             .controlSize(.small)
@@ -203,17 +210,16 @@ public struct DevicesAndAppsView: View {
     private var managedAppsListContent: some View {
         if vm.managedApps.isEmpty {
             VStack(spacing: QLSpacing.sm) {
-                QLIconView(.refresh, size: 26)
-                    .foregroundStyle(.secondary)
+                QLEmptyIconWell(.refresh)
                 Text("No managed apps")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(QLType.bodyMedium)
                 Text("Apps installed with Auto-Refresh appear here with 7-day signing countdowns")
-                    .font(.system(size: 12))
+                    .font(QLType.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
+            .padding(.vertical, 40)
             .padding(.horizontal, QLSpacing.lg)
         } else {
             ForEach(Array(vm.managedApps.enumerated()), id: \.element.id) { idx, app in
@@ -224,34 +230,56 @@ public struct DevicesAndAppsView: View {
     }
 
     private func managedAppRow(_ app: ManagedAppDTO) -> some View {
-        HStack(spacing: QLSpacing.md) {
-            appIconView(for: app)
-            managedAppSummary(app)
-            Spacer(minLength: QLSpacing.md)
-            managedAppTrailing(app)
+        HoverRow {
+            HStack(spacing: QLSpacing.md) {
+                appIconView(for: app)
+                managedAppSummary(app)
+                Spacer(minLength: QLSpacing.md)
+                managedAppTrailing(app)
+            }
+            .padding(.horizontal, QLSpacing.lg)
+            .padding(.vertical, QLSpacing.md)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, QLSpacing.md)
+        .contextMenu {
+            Button("Copy Bundle ID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(app.signedBundleId, forType: .string)
+            }
+        }
     }
 
     private func managedAppSummary(_ app: ManagedAppDTO) -> some View {
         let connected = vm.isDeviceConnected(app.deviceUdid)
+        let device = vm.devices.first(where: { $0.udid == app.deviceUdid })
+        let devLabel = vm.redactDeviceName(
+            vm.deviceDisplayName(for: app.deviceUdid),
+            productType: device?.productType,
+            connection: device?.connection
+        )
         return VStack(alignment: .leading, spacing: QLSpacing.xs) {
             HStack(spacing: QLSpacing.sm) {
                 Text(app.appName)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(QLType.bodyMedium)
                     .lineLimit(1)
-                devicePill(name: vm.deviceDisplayName(for: app.deviceUdid), connected: connected)
+                HStack(spacing: QLSpacing.xs) {
+                    QLStatusDot(active: connected)
+                    Text(devLabel)
+                        .font(QLType.meta)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Text("\(app.signedBundleId) · \(vm.redact(app.appleId))")
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(QLType.mono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if let err = app.lastError, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 11))
+                    .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(err)
             }
         }
     }
@@ -263,24 +291,28 @@ public struct DevicesAndAppsView: View {
             : QLPalette.toneColor(expiry.tone, for: colorScheme)
 
         return HStack(spacing: QLSpacing.md) {
-            VStack(alignment: .trailing, spacing: 2) {
+            VStack(alignment: .trailing, spacing: QLSpacing.xs) {
                 Text(expiry.text)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QLType.captionMedium)
                     .monospacedDigit()
                     .foregroundStyle(expiryColor)
+                QLLifespanBar(
+                    fraction: QLFormat.expiryFraction(for: app.profileExpiresAt),
+                    tone: expiry.tone
+                )
                 if let refreshed = app.lastRefreshedAt, let local = QLFormat.formattedLocalRefresh(refreshed) {
                     Text("Renewed \(local)")
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(QLType.mono)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 } else {
                     Text(app.status.capitalized)
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(QLType.mono)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Toggle("", isOn: Binding(
+            Toggle("Enable Auto-Refresh for \(app.appName)", isOn: Binding(
                 get: { app.autoRefresh },
                 set: { enabled in
                     Task { await vm.toggleManagedAppAutoRefresh(id: app.id, enabled: enabled) }
@@ -290,15 +322,9 @@ public struct DevicesAndAppsView: View {
             .labelsHidden()
             .help("Enable Auto-Refresh for \(app.appName)")
 
-            Button(role: .destructive) {
+            QLIconButton(icon: .trash, isDestructive: true, help: "Remove from Auto-Refresh") {
                 Task { await vm.removeManagedApp(id: app.id) }
-            } label: {
-                QLIconView(.trash, size: 13)
-                    .foregroundStyle(.secondary)
-                    .padding(4)
             }
-            .buttonStyle(.borderless)
-            .help("Remove from Auto-Refresh")
         }
     }
 
@@ -318,7 +344,7 @@ public struct DevicesAndAppsView: View {
                     shape
                         .fill(QLPalette.raisedSurface(for: colorScheme))
                         .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
-                    QLIconView(.package, size: 16)
+                    QLIconView(.package, size: QLIconSize.regular)
                         .foregroundStyle(.secondary)
                 }
                 .frame(width: 36, height: 36)
@@ -326,18 +352,22 @@ public struct DevicesAndAppsView: View {
         }
     }
 
-    private func devicePill(name: String, connected: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: QLRadius.tag, style: .continuous)
-        return HStack(spacing: QLSpacing.xs) {
-            QLStatusDot(active: connected, size: 6)
-            Text(name)
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    struct HoverRow<Content: View>: View {
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var isHovered = false
+        let content: Content
+
+        init(@ViewBuilder content: () -> Content) {
+            self.content = content()
         }
-        .padding(.horizontal, QLSpacing.sm)
-        .padding(.vertical, 2)
-        .background(QLPalette.raisedSurface(for: colorScheme), in: shape)
-        .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+
+        var body: some View {
+            content
+                .background(isHovered ? QLPalette.hoverSurface(for: colorScheme) : Color.clear)
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+                .animation(reduceMotion ? nil : QLMotion.quick, value: isHovered)
+        }
     }
 }

@@ -104,7 +104,7 @@ extension AppViewModel {
         let startingExport = exportSigning
         if usesAppleID {
             guard selectedAppleId != nil else {
-                errorBanner = "Sign in with an Apple ID before starting."
+                errorBanner = "Sign in with an Apple ID before starting"
                 return false
             }
             if developerTeams.isEmpty { await loadDeveloperTeams() }
@@ -114,18 +114,18 @@ extension AppViewModel {
                 return false
             }
             guard selectedTeamID != nil else {
-                if errorBanner == nil { errorBanner = "Choose the Apple Developer team for this job." }
+                if errorBanner == nil { errorBanner = "Choose an Apple Developer team for this job" }
                 return false
             }
         }
         let needsP12 = signingMode == .pkcs12 || (usesAppleID && reuseDevelopmentP12)
             || (signingMode == .exportIpa && exportSigned && exportSigning == .pkcs12)
         if needsP12 && p12Path.isEmpty {
-            errorBanner = "Choose a P12 file in Settings."
+            errorBanner = "Choose a .p12 file in Settings"
             return false
         }
         if signingMode == .pkcs12 && mobileprovisionPath.isEmpty {
-            errorBanner = "Choose a provisioning profile in Settings."
+            errorBanner = "Choose a provisioning profile in Settings"
             return false
         }
         return true
@@ -146,13 +146,14 @@ extension AppViewModel {
             submittedJobId = requestID.uuidString.lowercased()
             let res = try await client.triggerRefreshNow(force: force, jobId: submittedJobId)
             guard jobStartID == requestID else { return }
+            let appsText = res.dueCount == 1 ? "1 app" : "\(res.dueCount) apps"
             if res.started == true {
                 if let jid = res.jobId {
                     acceptJob(jid)
                 }
-                appendLog("Auto-Refresh started for \(res.dueCount) app(s)")
+                appendLog("Auto-Refresh started for \(appsText)")
             } else if !automatic {
-                appendLog("Background refresh check: \(res.dueCount) app(s) due")
+                appendLog("Background refresh check: \(appsText) due")
             }
         } catch {
             handleJobRequestFailure(error)

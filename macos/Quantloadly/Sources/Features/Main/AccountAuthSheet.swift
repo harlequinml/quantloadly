@@ -1,6 +1,11 @@
 import SwiftUI
 
 public struct AccountAuthSheet: View {
+    private enum AuthField: Hashable {
+        case appleId
+        case twoFactorCode
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var vm: AppViewModel
     let onDismiss: () -> Void
@@ -9,6 +14,7 @@ public struct AccountAuthSheet: View {
     @State private var password = ""
     @State private var preferSms2FA = false
     @State private var twoFactorCode = ""
+    @FocusState private var focusedField: AuthField?
 
     public init(vm: AppViewModel, onDismiss: @escaping () -> Void) {
         self.vm = vm
@@ -25,8 +31,12 @@ public struct AccountAuthSheet: View {
         }
         .padding(QLSpacing.xl)
         .frame(width: 460)
+        .onAppear {
+            focusedField = vm.pending2FASessionId == nil ? .appleId : .twoFactorCode
+        }
         .onChange(of: vm.pending2FASessionId) {
             twoFactorCode = ""
+            focusedField = vm.pending2FASessionId == nil ? .appleId : .twoFactorCode
         }
     }
 
@@ -34,23 +44,28 @@ public struct AccountAuthSheet: View {
         VStack(alignment: .leading, spacing: QLSpacing.md) {
             VStack(alignment: .leading, spacing: QLSpacing.xs) {
                 Text("Sign in with Apple ID")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("Use a secondary Apple ID when possible. Free accounts work without a paid certificate.")
-                    .font(.system(size: 11.5))
+                    .font(QLType.sheetTitle)
+                Text("Use a secondary Apple ID when possible — free accounts work without a paid membership")
+                    .font(QLType.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 0) {
                 QLSettingsRow("Apple ID") {
-                    TextField("name@example.com", text: $appleId)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
+                    TextField(text: $appleId, prompt: Text(verbatim: "name@example.com")) {
+                        EmptyView()
+                    }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: QLControlWidth.standard)
+                    .focused($focusedField, equals: .appleId)
                 }
                 QLSettingsDivider()
                 QLSettingsRow("Password") {
                     SecureField("Required", text: $password)
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
+                        .frame(width: QLControlWidth.standard)
                 }
                 QLSettingsDivider()
                 QLSettingsRow("2FA delivery") {
@@ -60,7 +75,7 @@ public struct AccountAuthSheet: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 184)
+                    .frame(width: QLControlWidth.standard)
                 }
             }
             .qlCard(padding: 0, radius: QLRadius.card)
@@ -69,9 +84,9 @@ public struct AccountAuthSheet: View {
                 QLInlineNotice(
                     icon: .shield,
                     tone: .neutral,
-                    title: "Remote Anisette: \(vm.anisetteProviderDescription)",
-                    message: "The provider receives your IP address and provisioning metadata. "
-                        + "Apple ID authentication goes directly to Apple.",
+                    title: "Remote Anisette · \(vm.anisetteProviderTitle)",
+                    message: "Servers: \(vm.anisetteProviderHosts). The provider receives your IP address "
+                        + "and provisioning metadata. Apple ID authentication goes directly to Apple.",
                     trailing: {
                         Button("Allow") {
                             Task { await vm.allowRemoteAnisette() }
@@ -82,8 +97,8 @@ public struct AccountAuthSheet: View {
             }
 
             if let err = vm.authError {
-                Text(err)
-                    .font(.system(size: 11.5))
+                Text(displayError(err))
+                    .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -103,6 +118,7 @@ public struct AccountAuthSheet: View {
                 password = ""
                 onDismiss()
             }
+            .buttonStyle(.qlSecondary)
             .keyboardShortcut(.cancelAction)
             Button("Sign in") {
                 let email = appleId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,7 +137,7 @@ public struct AccountAuthSheet: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.qlPrimary)
             .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating || !vm.settings.remoteConsentAccepted)
         }
     }
@@ -130,53 +146,64 @@ public struct AccountAuthSheet: View {
         VStack(alignment: .leading, spacing: QLSpacing.md) {
             VStack(alignment: .leading, spacing: QLSpacing.xs) {
                 Text("Two-factor authentication")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(QLType.sheetTitle)
                 if vm.pending2FAMethod == "sms" {
                     let selectedPhone = vm.trustedPhones
                         .first(where: { $0.id == vm.selectedPhoneId })?
                         .display ?? "your trusted phone number"
                     Text("Enter the 6-digit code sent via SMS to \(vm.redact(selectedPhone))")
-                        .font(.system(size: 11.5))
+                        .font(QLType.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Enter the 6-digit code shown on your trusted Apple device")
-                        .font(.system(size: 11.5))
+                        .font(QLType.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             VStack(alignment: .leading, spacing: 0) {
                 if vm.pending2FAMethod == "sms" && vm.trustedPhones.count > 1 {
                     QLSettingsRow("Phone number") {
-                        Picker("", selection: $vm.selectedPhoneId) {
+                        Picker("Phone number", selection: $vm.selectedPhoneId) {
                             ForEach(vm.trustedPhones) { phone in
                                 Text(vm.redact(phone.display)).tag(Optional(phone.id))
                             }
                         }
+                        .pickerStyle(.menu)
                         .labelsHidden()
-                        .frame(width: 200)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: QLControlWidth.standard, alignment: .trailing)
                     }
                     QLSettingsDivider()
                 }
                 QLSettingsRow("Verification code") {
-                    TextField("000000", text: $twoFactorCode)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 16, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .multilineTextAlignment(.center)
-                        .frame(width: 160)
+                    TextField(text: $twoFactorCode, prompt: Text(verbatim: "000000")) {
+                        EmptyView()
+                    }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(QLType.codeInput)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .frame(width: QLControlWidth.standard)
+                    .focused($focusedField, equals: .twoFactorCode)
                 }
             }
             .qlCard(padding: 0, radius: QLRadius.card)
 
             if let info = vm.smsStatusMessage {
-                Text(info.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
-                    .font(.system(size: 11.5))
+                Text(info)
+                    .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.positive, for: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let err = vm.authError {
-                Text(err)
-                    .font(.system(size: 11.5))
+                Text(displayError(err))
+                    .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -192,16 +219,13 @@ public struct AccountAuthSheet: View {
                 Button("Resend SMS") {
                     Task { await vm.requestSMS2FA(phoneId: vm.selectedPhoneId) }
                 }
+                .buttonStyle(.qlSecondary)
                 .disabled(vm.isAuthenticating)
             } else {
-                Button {
+                Button("Send via SMS") {
                     Task { await vm.requestSMS2FA() }
-                } label: {
-                    HStack(spacing: 5) {
-                        QLIconView(.message, size: 13)
-                        Text("Send via SMS")
-                    }
                 }
+                .buttonStyle(.qlSecondary)
                 .disabled(vm.isAuthenticating)
             }
             if vm.isAuthenticating {
@@ -213,6 +237,7 @@ public struct AccountAuthSheet: View {
                 twoFactorCode = ""
                 onDismiss()
             }
+            .buttonStyle(.qlSecondary)
             .keyboardShortcut(.cancelAction)
             Button("Verify") {
                 let code = twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -225,8 +250,16 @@ public struct AccountAuthSheet: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.qlPrimary)
             .disabled(twoFactorCode.count < 6 || vm.isAuthenticating)
         }
+    }
+
+    private func displayError(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasSuffix("."), !trimmed.hasSuffix(".."), !trimmed.contains(". ") else {
+            return trimmed
+        }
+        return String(trimmed.dropLast())
     }
 }

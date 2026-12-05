@@ -4,17 +4,17 @@ extension SettingsView {
     var signingSection: some View {
         QLSettingsSection("Signing") {
             QLSettingsRow(
-                "Default signing mode",
-                subtitle: "Resets to Apple ID Sideload on relaunch"
+                "Signing mode",
+                subtitle: "Current session · resets to Apple ID sideload on relaunch"
             ) {
-                Picker("Default signing mode", selection: $vm.signingMode) {
+                Picker("Signing mode", selection: $vm.signingMode) {
                     ForEach(SigningModeUI.allCases) { mode in
                         Text(mode.label).tag(mode)
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 210)
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             if vm.signingMode == .adHocSign {
@@ -29,10 +29,10 @@ extension SettingsView {
             QLSettingsDivider()
 
             QLSettingsRow(
-                "Ignore pre-flight binary errors",
+                "Ignore preflight binary errors",
                 subtitle: "Allow installing archives with architecture or encryption warnings"
             ) {
-                Toggle("", isOn: settingsBinding(\.ignorePreflightErrors))
+                Toggle("Ignore preflight binary errors", isOn: settingsBinding(\.ignorePreflightErrors))
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -45,16 +45,16 @@ extension SettingsView {
 
     private var adHocWarningRow: some View {
         HStack(spacing: QLSpacing.sm) {
-            QLIconView(.alert, size: 13)
+            QLIconView(.alert, size: QLIconSize.micro)
                 .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
             Text("Local ad-hoc signing requires TrollStore, CoreTrust, or a jailbreak on iOS")
-                .font(.system(size: 11.5))
-                .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
+                .font(QLType.caption)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, QLSpacing.lg)
+        .padding(.vertical, QLSpacing.md)
     }
 
     @ViewBuilder
@@ -64,7 +64,7 @@ extension SettingsView {
             "Sign exported IPA",
             subtitle: "Attach signing identity to the exported archive"
         ) {
-            Toggle("", isOn: $vm.exportSigned)
+            Toggle("Sign exported IPA", isOn: $vm.exportSigned)
                 .toggleStyle(.switch)
                 .labelsHidden()
         }
@@ -78,38 +78,14 @@ extension SettingsView {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 162)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
 
     private var customCertDisclosureRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(QLMotion.quick) {
-                    showCustomCerts.toggle()
-                }
-            } label: {
-                HStack(spacing: QLSpacing.sm) {
-                    Text("Custom .p12 and .mobileprovision")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    QLIconView(.chevronRight, size: 11)
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showCustomCerts ? 90 : 0))
-                }
-                .contentShape(Rectangle())
-                .frame(minHeight: 38)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-            .buttonStyle(.plain)
-
-            if showCustomCerts {
-                QLSettingsDivider()
-                customCertFields
-            }
+        QLDisclosureRow("Custom .p12 and .mobileprovision", isExpanded: $showCustomCerts) {
+            customCertFields
         }
     }
 
@@ -125,14 +101,14 @@ extension SettingsView {
             QLSettingsRow("Password") {
                 SecureField("Certificate password", text: $vm.p12Password)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
+                    .frame(width: QLControlWidth.standard)
             }
             QLSettingsDivider()
             QLSettingsRow(
                 "Use with Apple ID",
                 subtitle: "Reuse this development certificate and let Apple generate provisioning profiles"
             ) {
-                Toggle("", isOn: $vm.reuseDevelopmentP12)
+                Toggle("Use with Apple ID", isOn: $vm.reuseDevelopmentP12)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -152,22 +128,29 @@ extension SettingsView {
         text: Binding<String>,
         extensions: [String]
     ) -> some View {
-        QLSettingsRow(title) {
+        let shape = RoundedRectangle(cornerRadius: QLRadius.tag, style: .continuous)
+        return QLSettingsRow(title) {
             HStack(spacing: QLSpacing.xs) {
-                TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(minWidth: 140, maxWidth: 240)
+                if vm.isPrivacyMode && !text.wrappedValue.isEmpty {
+                    Text(vm.redactPath(text.wrappedValue))
+                        .font(QLType.captionMono)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, QLSpacing.sm)
+                        .padding(.vertical, QLSpacing.xs)
+                        .frame(width: QLControlWidth.compact, alignment: .leading)
+                        .background(QLPalette.raisedSurface(for: colorScheme), in: shape)
+                        .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+                } else {
+                    TextField(placeholder, text: text)
+                        .textFieldStyle(.roundedBorder)
+                        .font(QLType.captionMono)
+                        .frame(width: QLControlWidth.compact)
+                }
                 if !text.wrappedValue.isEmpty {
-                    Button {
+                    QLIconButton(icon: .close, help: "Clear path") {
                         text.wrappedValue = ""
-                    } label: {
-                        QLIconView(.close, size: 11)
-                            .foregroundStyle(.secondary)
-                            .padding(4)
                     }
-                    .buttonStyle(.borderless)
-                    .help("Clear path")
                 }
                 Button("Choose…") {
                     pickFile(extensions: extensions) { path in
@@ -201,7 +184,7 @@ extension SettingsView {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 160)
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             QLSettingsDivider()
@@ -210,7 +193,7 @@ extension SettingsView {
                 "Allow Remote Anisette",
                 subtitle: "Required for Apple ID sign-in and team lookup"
             ) {
-                Toggle("", isOn: settingsBinding(\.remoteConsentAccepted))
+                Toggle("Allow Remote Anisette", isOn: settingsBinding(\.remoteConsentAccepted))
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -233,9 +216,9 @@ extension SettingsView {
         return HStack(alignment: .center, spacing: QLSpacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Server diagnostics")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(QLType.body)
                 Text(diagSubtitle)
-                    .font(.system(size: 11.5, design: anisetteCheckResult == nil ? .default : .monospaced))
+                    .font(anisetteCheckResult == nil ? QLType.caption : QLType.captionMono)
                     .foregroundStyle(diagColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -257,23 +240,23 @@ extension SettingsView {
                 Button("Reset") {
                     Task {
                         await vm.resetAnisette()
-                        anisetteCheckResult = "Anisette state cleared (will re-provision on next sign-in)"
+                        anisetteCheckResult = "State cleared — re-provisions on next sign-in"
                     }
                 }
             }
         }
-        .frame(minHeight: 38)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, QLSpacing.lg)
+        .padding(.vertical, QLSpacing.md)
+        .frame(minHeight: 44)
     }
 
     var autoRefreshSection: some View {
         QLSettingsSection("Auto-Refresh") {
             QLSettingsRow(
-                "Auto-Refresh",
-                subtitle: "Re-sign iPhone apps automatically before expiry"
+                "Enable Auto-Refresh",
+                subtitle: "Re-sign iPhone and iPad apps automatically before expiry"
             ) {
-                Toggle("", isOn: settingsBinding(\.autoRefreshEnabled))
+                Toggle("Enable Auto-Refresh", isOn: settingsBinding(\.autoRefreshEnabled))
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -281,7 +264,7 @@ extension SettingsView {
             if vm.settings.autoRefreshEnabled {
                 QLSettingsDivider()
                 QLSettingsRow("Schedule") {
-                    Picker("", selection: settingsBinding(\.refreshIntervalMinutes)) {
+                    Picker("Refresh schedule", selection: settingsBinding(\.refreshIntervalMinutes)) {
                         Text("Before expiry (Standard)").tag(Int?.none)
                         Text("Every 1 minute (Test)").tag(Optional(1))
                         Text("Every 5 minutes").tag(Optional(5))
@@ -289,7 +272,7 @@ extension SettingsView {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(width: 204)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
                 if vm.settings.refreshIntervalMinutes == nil {
@@ -300,10 +283,10 @@ extension SettingsView {
                     ) {
                         HStack(spacing: QLSpacing.sm) {
                             Text("< \(vm.settings.refreshWindowHours)h")
-                                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                                .font(QLType.captionMono)
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                            Stepper("", value: settingsBinding(\.refreshWindowHours), in: 6...120, step: 6)
+                            Stepper("Refresh threshold", value: settingsBinding(\.refreshWindowHours), in: 6...120, step: 6)
                                 .labelsHidden()
                         }
                     }
@@ -316,7 +299,7 @@ extension SettingsView {
                 "Show icon in menu bar",
                 subtitle: "Keep a status icon in the menu bar while Auto-Refresh runs in the background"
             ) {
-                Toggle("", isOn: settingsBinding(\.showMenuBarIcon))
+                Toggle("Show icon in menu bar", isOn: settingsBinding(\.showMenuBarIcon))
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -329,7 +312,7 @@ extension SettingsView {
                 "Dynamic upload",
                 subtitle: "Stream chunks to reduce total signing time"
             ) {
-                Toggle("", isOn: settingsBinding(\.dynamicUpload))
+                Toggle("Dynamic upload", isOn: settingsBinding(\.dynamicUpload))
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -339,10 +322,10 @@ extension SettingsView {
                 QLSettingsRow("Upload chunk size") {
                     HStack(spacing: QLSpacing.sm) {
                         Text("\(vm.settings.uploadChunkMb) MB")
-                            .font(.system(size: 12, weight: .regular, design: .monospaced))
+                            .font(QLType.captionMono)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                        Stepper("", value: settingsBinding(\.uploadChunkMb), in: 1...16)
+                        Stepper("Upload chunk size", value: settingsBinding(\.uploadChunkMb), in: 1...16)
                             .labelsHidden()
                     }
                 }

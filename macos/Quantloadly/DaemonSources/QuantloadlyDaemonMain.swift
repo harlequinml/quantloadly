@@ -283,7 +283,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         menu.addItem(headerItem)
 
         let apps = snapshot?.managedApps ?? []
-        let countItem = NSMenuItem(title: "Managed Apps: \(apps.count)", action: nil, keyEquivalent: "")
+        let countItem = NSMenuItem(title: "Managed apps: \(apps.count)", action: nil, keyEquivalent: "")
         countItem.isEnabled = false
         menu.addItem(countItem)
 
@@ -300,16 +300,12 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
 
         menu.addItem(.separator())
 
-        let openItem = NSMenuItem(
-            title: "Open Quantloadly",
-            action: #selector(handleOpenQuantloadly),
-            keyEquivalent: ""
-        )
+        let openItem = NSMenuItem(title: "Open Quantloadly", action: #selector(handleOpenQuantloadly), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
         let refreshItem = NSMenuItem(
-            title: isRefreshing ? "Refreshing…" : "Refresh All Now",
+            title: isRefreshing ? "Refreshing…" : "Refresh all now",
             action: #selector(handleRefreshNow),
             keyEquivalent: ""
         )
@@ -319,13 +315,18 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(
-            title: "Quit Auto-Refresh Daemon",
-            action: #selector(handleQuit),
-            keyEquivalent: ""
-        )
+        let quitItem = NSMenuItem(title: "Quit Auto-Refresh helper", action: #selector(handleQuit), keyEquivalent: "")
         quitItem.target = self
         menu.addItem(quitItem)
+    }
+
+    private func connectionLabel(_ raw: String) -> String {
+        switch raw {
+        case "usb": return "USB"
+        case "wifi": return "Wi-Fi"
+        case "local_mac": return "Local Mac"
+        default: return raw.uppercased()
+        }
     }
 
     private func statusHeaderTitle() -> String {
@@ -333,9 +334,9 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
             return "Refreshing apps…"
         }
         if let dev = snapshot?.devices.first {
-            return "iPhone: \(dev.name) (\(dev.connection.uppercased()))"
+            return "\(dev.name) · \(connectionLabel(dev.connection))"
         }
-        return "Waiting for iPhone…"
+        return "Waiting for iPhone or iPad…"
     }
 
     private func scheduleTitle() -> String {
@@ -367,7 +368,10 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         }
         let remaining = date.timeIntervalSinceNow
         if remaining <= 0 { return "Expired" }
-        if remaining < 86_400 { return "Expires in \(max(1, Int(ceil(remaining / 3600))))h" }
+        if remaining < 86_400 {
+            let hours = max(1, Int(ceil(remaining / 3600)))
+            return hours == 1 ? "Expires in 1 hour" : "Expires in \(hours) hours"
+        }
         let days = Int(ceil(remaining / 86_400))
         return days == 1 ? "Expires in 1 day" : "Expires in \(days) days"
     }

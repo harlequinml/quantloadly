@@ -1,94 +1,116 @@
+import AppKit
 import SwiftUI
 
 extension DevicesAndAppsView {
     var installedOnDeviceTab: some View {
         ScrollView {
             QLSettingsContainer {
-                HStack(spacing: QLSpacing.sm) {
-                    installedSearchField
-                    Button {
-                        Task { await vm.loadInstalledDeviceApps() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            QLIconView(.refresh, size: 13)
-                            Text("Reload")
-                        }
-                    }
-                    .disabled(vm.isLoadingDeviceApps)
-                }
-
                 QLSettingsSection("Installed on device") {
-                    installedAppsListContent
+                    reloadAppsButton
+                } content: {
+                    installedCardContent
                 }
             }
         }
-        .qlTopProgressiveBlur()
+        .qlTopProgressiveBlur(height: 120)
     }
 
-    private var installedSearchField: some View {
-        let shape = RoundedRectangle(cornerRadius: QLRadius.control, style: .continuous)
-        return HStack(spacing: QLSpacing.sm) {
-            QLIconView(.search, size: 13)
+    private var reloadAppsButton: some View {
+        Button {
+            Task { await vm.loadInstalledDeviceApps() }
+        } label: {
+            HStack(spacing: QLSpacing.xs) {
+                QLIconView(.refresh, size: QLIconSize.micro)
+                Text("Reload")
+            }
+        }
+        .controlSize(.small)
+        .disabled(vm.isLoadingDeviceApps)
+    }
+
+    @ViewBuilder
+    private var installedCardContent: some View {
+        if !vm.installedDeviceApps.isEmpty || !searchText.isEmpty {
+            embeddedSearchRow
+            QLSettingsDivider()
+        }
+        installedAppsListContent
+    }
+
+    private var embeddedSearchRow: some View {
+        HStack(spacing: QLSpacing.sm) {
+            QLIconView(.search, size: QLIconSize.micro)
                 .foregroundStyle(.secondary)
             TextField("Filter apps", text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(QLType.body)
             if !searchText.isEmpty {
-                Button {
+                QLIconButton(icon: .close, help: "Clear filter") {
                     searchText = ""
-                } label: {
-                    QLIconView(.close, size: 11)
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help("Clear filter")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(QLPalette.cardSurface(for: colorScheme), in: shape)
-        .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+        .padding(.horizontal, QLSpacing.lg)
+        .padding(.vertical, QLSpacing.md)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder
     private var installedAppsListContent: some View {
         if vm.isLoadingDeviceApps {
-            ProgressView("Loading apps from device…")
+            ProgressView("Loading apps…")
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 36)
+                .padding(.vertical, 40)
         } else if filteredDeviceApps.isEmpty {
             VStack(spacing: QLSpacing.sm) {
-                QLIconView(.devices, size: 28)
-                    .foregroundStyle(.secondary)
-                Text("No user apps found")
-                    .font(.system(size: 14, weight: .medium))
-                Text("Connect and unlock your iPhone or iPad, then click Reload")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                QLEmptyIconWell(.devices)
+                Text(searchText.isEmpty ? "No user apps found" : "No matching apps")
+                    .font(QLType.bodyMedium)
+                Text(
+                    searchText.isEmpty
+                        ? "Connect and unlock your iPhone or iPad, then click Reload"
+                        : "Try clearing the filter to view all installed apps"
+                )
+                .font(QLType.caption)
+                .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
+            .padding(.vertical, 40)
+            .padding(.horizontal, QLSpacing.lg)
         } else {
             ForEach(Array(filteredDeviceApps.enumerated()), id: \.element.id) { idx, app in
                 if idx > 0 { QLSettingsDivider() }
-                HStack(spacing: QLSpacing.md) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.name)
-                            .font(.system(size: 13, weight: .medium))
-                        Text(app.bundleId)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let ver = app.version {
-                        Text("v\(ver)")
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
+                installedAppRow(app)
+            }
+        }
+    }
+
+    private func installedAppRow(_ app: InstalledAppDTO) -> some View {
+        HoverRow {
+            HStack(spacing: QLSpacing.md) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.name)
+                        .font(QLType.bodyMedium)
+                    Text(app.bundleId)
+                        .font(QLType.mono)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                Spacer()
+                if let ver = app.version {
+                    Text("v\(ver)")
+                        .font(QLType.mono)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, QLSpacing.lg)
+            .padding(.vertical, QLSpacing.md)
+            .frame(minHeight: 44)
+        }
+        .contextMenu {
+            Button("Copy Bundle ID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(app.bundleId, forType: .string)
             }
         }
     }
@@ -102,22 +124,22 @@ extension DevicesAndAppsView {
             QLSettingsContainer {
                 QLSettingsSection("Pairing file (.mobiledevicepairing)") {
                     QLSettingsRow("Target device", subtitle: pairingDeviceSubtitle) {
-                        QLStatusDot(active: isSelectedIOS, size: 7)
+                        QLStatusDot(active: isSelectedIOS)
                     }
                     QLSettingsDivider()
                     QLSettingsRow(
                         "On-device JIT pairing",
-                        subtitle: "Export pairing record for StikDebug or SideStore on iOS 26 and 27"
+                        subtitle: "Export pairing record for StikDebug or SideStore on iOS 26 and later"
                     ) {
                         Button("Export pairing file…") {
                             Task { await vm.exportPairingForSelectedDevice() }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.qlPrimary)
                         .disabled(!isSelectedIOS)
                     }
                 }
             }
         }
-        .qlTopProgressiveBlur()
+        .qlTopProgressiveBlur(height: 120)
     }
 }

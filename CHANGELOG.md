@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-05
+
+### Changed
+
+- Refined the macOS interface and design tokens: introduced discrete 7-segment certificate lifespan gauges (`QLLifespanBar`) and 6-stage pipeline progress indicators (`QLPipelineStrip`) with a restrained cobalt accent, WCAG AA semantic tone contrast across Dark and Light modes, unified secondary/icon button styles, `QLHairline` dividers, and a redesigned geometric graphite-and-cobalt app icon plus simplified settings gear icon.
+- Surfaced Export IPA signing controls (`Sign exported IPA` and `Export identity`) directly on the Sideload pane when Export IPA mode is selected, and grouped Advanced options into `Metadata`, `Compatibility`, `Bundle`, and `Tweaks` subsections with aligned `Info.plist` editor columns.
+- Expanded Privacy Mode to also mask device names, personal Apple Developer team names, and local `.p12`, `.mobileprovision`, hooking runtime, and tweak file paths.
+- Added `⌘1`–`⌘4` pane shortcuts, `⌘↩` primary install shortcut, `⌘L` toggle back to the previous pane, automatic field focus in the Apple ID sign-in and 2FA sheet, context-menu Bundle ID copy, VoiceOver labels, and Reduce Motion support.
+
+### Fixed
+
+- Fixed vertical alignment of `QLSpecBadge` chips (`Exceeds N remaining`, `FairPlay encrypted`) inside `QLFlowLayout` rows, tightened badge vertical padding, and prevented `Change…` button truncation in the package inspector card.
+- Fixed right-edge alignment of menu pickers, `Cancel` button truncation in the pipeline strip, email placeholder auto-linking in Apple ID sign-in, `QLSettingsRow` height inflation, non-active window vibrancy state in `QLProgressiveBlur`, and status/pluralization copy across the app and menu-bar daemon helper.
+
 ## [0.1.3] - 2026-12-05
 
 ### Changed
@@ -93,6 +107,7 @@ First public developer preview for Apple Silicon Macs. The GitHub release ships 
 - Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
 [Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.4]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4
 [0.1.3]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.3
 [0.1.2]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.2
 [0.1.1]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.1

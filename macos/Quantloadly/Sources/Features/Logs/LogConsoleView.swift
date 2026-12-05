@@ -33,7 +33,8 @@ public struct LogConsoleView: View {
             if isFullPane {
                 consoleContent
                     .qlCard(padding: 0, radius: QLRadius.card)
-                    .padding(QLSpacing.xl)
+                    .padding(.horizontal, QLSpacing.xl)
+                    .padding(.vertical, QLSpacing.lg)
             } else {
                 consoleContent
             }
@@ -43,18 +44,20 @@ public struct LogConsoleView: View {
     private var consoleContent: some View {
         VStack(spacing: 0) {
             consoleHeader
-            Divider()
+            QLHairline()
             consoleBody
         }
     }
 
     private var consoleHeader: some View {
         HStack(spacing: QLSpacing.sm) {
-            QLStatusDot(active: vm.activeJobId != nil, size: 6)
-            Text("Console")
-                .font(.system(size: 12, weight: .semibold))
+            QLStatusDot(active: vm.activeJobId != nil)
+            if !isFullPane {
+                Text("Console")
+                    .font(QLType.captionMedium)
+            }
             Text(filteredLogs.count == 1 ? "1 line" : "\(filteredLogs.count) lines")
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(QLType.mono)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
             filterField
@@ -63,8 +66,8 @@ public struct LogConsoleView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(filteredLogs.joined(separator: "\n"), forType: .string)
             } label: {
-                HStack(spacing: 4) {
-                    QLIconView(.copy, size: 11)
+                HStack(spacing: QLSpacing.xs) {
+                    QLIconView(.copy, size: QLIconSize.micro)
                     Text("Copy")
                 }
             }
@@ -74,41 +77,36 @@ public struct LogConsoleView: View {
             Button {
                 vm.installLogs.removeAll()
             } label: {
-                HStack(spacing: 4) {
-                    QLIconView(.trash, size: 11)
+                HStack(spacing: QLSpacing.xs) {
+                    QLIconView(.trash, size: QLIconSize.micro)
                     Text("Clear")
                 }
             }
             .controlSize(.small)
             .disabled(vm.installLogs.isEmpty)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, QLSpacing.lg)
         .padding(.vertical, QLSpacing.sm)
         .background(isFullPane ? Color.clear : QLPalette.cardSurface(for: colorScheme))
     }
 
     private var filterField: some View {
         let shape = RoundedRectangle(cornerRadius: QLRadius.tag, style: .continuous)
-        return HStack(spacing: 5) {
-            QLIconView(.search, size: 11)
+        return HStack(spacing: QLSpacing.sm) {
+            QLIconView(.search, size: QLIconSize.micro)
                 .foregroundStyle(.secondary)
-            TextField("Filter", text: $filterText)
+            TextField("Filter logs", text: $filterText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(QLType.caption)
             if !filterText.isEmpty {
-                Button {
+                QLIconButton(icon: .close, dimension: 20, help: "Clear filter") {
                     filterText = ""
-                } label: {
-                    QLIconView(.close, size: 10)
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help("Clear filter")
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .frame(maxWidth: 196)
+        .padding(.horizontal, QLSpacing.sm)
+        .padding(.vertical, QLSpacing.xs)
+        .frame(maxWidth: isFullPane ? QLControlWidth.standard : QLControlWidth.compact)
         .background(QLPalette.raisedSurface(for: colorScheme), in: shape)
         .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
     }
@@ -117,11 +115,19 @@ public struct LogConsoleView: View {
     private var consoleBody: some View {
         if filteredLogs.isEmpty {
             VStack(spacing: QLSpacing.sm) {
-                QLIconView(.console, size: 22)
-                    .foregroundStyle(.secondary)
+                QLEmptyIconWell(.console)
                 Text(vm.installLogs.isEmpty ? "No log entries yet" : "No matching log entries")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(QLType.bodyMedium)
                     .foregroundStyle(.secondary)
+                if isFullPane && vm.installLogs.isEmpty {
+                    HStack(spacing: QLSpacing.xs) {
+                        QLKeycap("⌘L")
+                        Text("to toggle Console")
+                            .font(QLType.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, QLSpacing.xs)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(QLSpacing.xl)
@@ -131,7 +137,7 @@ public struct LogConsoleView: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(filteredLogs.enumerated()), id: \.offset) { _, line in
                             Text(line)
-                                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                                .font(QLType.captionMono)
                                 .monospacedDigit()
                                 .foregroundStyle(lineColor(for: line))
                                 .textSelection(.enabled)
@@ -141,7 +147,7 @@ public struct LogConsoleView: View {
                             .frame(height: 1)
                             .id("log-bottom")
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, QLSpacing.lg)
                     .padding(.vertical, QLSpacing.sm)
                 }
                 .onAppear {

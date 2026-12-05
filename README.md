@@ -8,7 +8,7 @@ Quantloadly is a native, open-source iOS sideloader for Apple Silicon Macs. A Sw
 
 ## Status
 
-**Developer preview.** Version `0.1.3` ships the source plus an arm64 DMG and PKG on the GitHub release. The app uses an ad-hoc signature, and the installers are not notarized. Building from source is the fully documented path.
+**Developer preview.** Version `0.1.4` ships the source plus an arm64 DMG and PKG on the GitHub release. The app uses an ad-hoc signature, and the installers are not notarized. Building from source is the fully documented path.
 
 See [implementation status](docs/STATUS.md) for verification details and [release process](docs/releasing.md) for publishing source releases with optional local installers.
 

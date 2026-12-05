@@ -11,10 +11,12 @@ public enum LaunchAgentTier: String, Sendable {
 public struct LaunchAgentStatus: Sendable, Equatable {
     public let tier: LaunchAgentTier
     public let detail: String
+    public let requiresApproval: Bool
 
-    public init(tier: LaunchAgentTier, detail: String) {
+    public init(tier: LaunchAgentTier, detail: String, requiresApproval: Bool = false) {
         self.tier = tier
         self.detail = detail
+        self.requiresApproval = requiresApproval
     }
 
     /// `requiresApproval` still counts as registered: the user only has to approve it.
@@ -99,7 +101,7 @@ public final class LaunchAgentManager {
         case .enabled:
             return LaunchAgentStatus(tier: .smAppService, detail: detail(for: kind, approved: true))
         case .requiresApproval:
-            return LaunchAgentStatus(tier: .smAppService, detail: detail(for: kind, approved: false))
+            return LaunchAgentStatus(tier: .smAppService, detail: detail(for: kind, approved: false), requiresApproval: true)
         case .notRegistered, .notFound:
             let userPlist = userLaunchAgentsDirectory.appendingPathComponent(kind.plistName)
             if FileManager.default.fileExists(atPath: userPlist.path) {
@@ -136,9 +138,9 @@ public final class LaunchAgentManager {
     private static func unregisteredDetail(for kind: LaunchAgentKind) -> String {
         switch kind {
         case .socketAgent:
-            return "Background agent not registered; GUI uses --stdio fallback"
+            return "Runs on demand while Quantloadly is open"
         case .helper:
-            return "Helper not registered; Auto-Refresh stops after logout"
+            return "Helper not registered; Auto-Refresh pauses after logout"
         }
     }
 

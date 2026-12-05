@@ -25,10 +25,8 @@ public struct SettingsView: View {
                 settingsScrollView
             } else {
                 settingsScrollView
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        headerBar
-                            .background(.bar)
-                    }
+                    .navigationTitle("Settings")
+                    .qlSeamlessTitlebar()
             }
         }
         .frame(
@@ -55,22 +53,7 @@ public struct SettingsView: View {
                 backgroundServicesSection
             }
         }
-        .qlTopProgressiveBlur()
-    }
-
-    private var headerBar: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Settings")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("Signing defaults, Anisette, uploads, and background services")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, QLSpacing.xl)
-        .padding(.vertical, QLSpacing.lg)
+        .qlTopProgressiveBlur(height: 92)
     }
 
     var selectedAnisetteTestURL: String {
@@ -142,8 +125,8 @@ public struct SettingsView: View {
 
     var backgroundServicesSection: some View {
         QLSettingsSection(
-            "Background Services",
-            footer: "Background services run as macOS Login Items so Auto-Refresh starts automatically after reboot or logout."
+            "Background services",
+            footer: "Background services run as macOS Login Items so Auto-Refresh starts automatically after reboot or logout"
         ) {
             QLSettingsRow("Socket agent", subtitle: agentStatus.detail) {
                 serviceStatusIndicator(status: agentStatus, inactiveLabel: "Fallback")
@@ -179,16 +162,12 @@ public struct SettingsView: View {
     }
 
     private func serviceStatusIndicator(status: LaunchAgentStatus, inactiveLabel: String) -> some View {
-        let label: String = {
-            if status.detail.localizedCaseInsensitiveContains("approval") {
-                return "Approval needed"
-            }
-            return status.isRegistered ? "Active" : inactiveLabel
-        }()
-        return HStack(spacing: 6) {
-            QLStatusDot(active: status.isRegistered, size: 7)
+        let label = status.requiresApproval ? "Approval needed" : (status.isRegistered ? "Active" : inactiveLabel)
+        let tone: QLTone = status.requiresApproval ? .warning : (status.isRegistered ? .positive : .neutral)
+        return HStack(spacing: QLSpacing.xs) {
+            QLStatusDot(tone: tone)
             Text(label)
-                .font(.system(size: 12, weight: .regular))
+                .font(QLType.caption)
                 .foregroundStyle(.secondary)
         }
     }

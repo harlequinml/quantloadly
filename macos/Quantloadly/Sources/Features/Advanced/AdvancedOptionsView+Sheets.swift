@@ -7,10 +7,11 @@ extension AdvancedOptionsView {
         return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("App extensions (PlugIns)")
-                        .font(.system(size: 15, weight: .semibold))
+                    Text("App extensions")
+                        .font(QLType.sheetTitle)
                     Text("Excluding extensions saves \(QLFormat.appIDs(vm.removedPluginPaths.count))")
-                        .font(.system(size: 11.5))
+                        .font(QLType.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -27,15 +28,15 @@ extension AdvancedOptionsView {
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.lg)
 
-            Divider()
+            QLHairline()
             pluginsListScroll(plugins)
-            Divider()
+            QLHairline()
 
             HStack {
                 Spacer()
                 Button("Done") { showPluginsSheet = false }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.qlPrimary)
             }
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.md)
@@ -53,10 +54,10 @@ extension AdvancedOptionsView {
                         HStack(spacing: QLSpacing.sm) {
                             if !isIncluded {
                                 Text("Excluded")
-                                    .font(.system(size: 11))
+                                    .font(QLType.meta)
                                     .foregroundStyle(.secondary)
                             }
-                            Toggle("", isOn: Binding(
+                            Toggle("Include \(plugin.name)", isOn: Binding(
                                 get: { !vm.removedPluginPaths.contains(plugin.relativePath) },
                                 set: { keep in
                                     if keep {
@@ -82,17 +83,17 @@ extension AdvancedOptionsView {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Info.plist overrides")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(QLType.sheetTitle)
                     Text("Add or replace keys before signing")
-                        .font(.system(size: 11.5))
+                        .font(QLType.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button {
                     vm.infoPlistEntries.append(InfoPlistEntry(key: "", valueType: "String", value: ""))
                 } label: {
-                    HStack(spacing: 4) {
-                        QLIconView(.plus, size: 12)
+                    HStack(spacing: QLSpacing.xs) {
+                        QLIconView(.plus, size: QLIconSize.micro)
                         Text("Add field")
                     }
                 }
@@ -100,15 +101,15 @@ extension AdvancedOptionsView {
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.lg)
 
-            Divider()
+            QLHairline()
             plistEntriesScroll
-            Divider()
+            QLHairline()
 
             HStack {
                 Spacer()
                 Button("Done") { showPlistEditor = false }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.qlPrimary)
             }
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.md)
@@ -120,12 +121,14 @@ extension AdvancedOptionsView {
         ScrollView {
             if vm.infoPlistEntries.isEmpty {
                 Text("No custom Info.plist fields added")
-                    .font(.system(size: 12))
+                    .font(QLType.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
+                    plistHeaderRow
+                    QLSettingsDivider()
                     ForEach(Array($vm.infoPlistEntries.enumerated()), id: \.element.id) { idx, $entry in
                         if idx > 0 { QLSettingsDivider() }
                         plistEntryRow($entry)
@@ -137,12 +140,30 @@ extension AdvancedOptionsView {
         }
     }
 
+    private var plistHeaderRow: some View {
+        HStack(spacing: QLSpacing.sm) {
+            Text("Key")
+                .frame(width: 180, alignment: .leading)
+            Text("Type")
+                .frame(width: 88, alignment: .leading)
+            Text("Value")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer()
+                .frame(width: 24)
+        }
+        .font(QLType.meta)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, QLSpacing.lg)
+        .padding(.vertical, QLSpacing.sm)
+    }
+
     private func plistEntryRow(_ entry: Binding<InfoPlistEntry>) -> some View {
         HStack(spacing: QLSpacing.sm) {
             TextField("Key", text: entry.key)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-            Picker("", selection: entry.valueType) {
+                .font(QLType.captionMono)
+                .frame(width: 180)
+            Picker("Value type", selection: entry.valueType) {
                 Text("String").tag("String")
                 Text("Bool").tag("Bool")
                 Text("Int").tag("Int")
@@ -154,32 +175,33 @@ extension AdvancedOptionsView {
                     entry.value.wrappedValue = "false"
                 }
             }
-            if entry.valueType.wrappedValue == "Bool" {
-                Picker("", selection: Binding(
-                    get: { entry.value.wrappedValue.lowercased() == "true" ? "true" : "false" },
-                    set: { entry.value.wrappedValue = $0 }
-                )) {
-                    Text("true").tag("true")
-                    Text("false").tag("false")
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TextField("Value", text: entry.value)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-            }
-            Button(role: .destructive) {
+            plistValueField(entry)
+            QLIconButton(icon: .trash, isDestructive: true, help: "Remove field") {
                 let targetId = entry.wrappedValue.id
                 vm.infoPlistEntries.removeAll { $0.id == targetId }
-            } label: {
-                QLIconView(.trash, size: 12)
-                    .foregroundStyle(.secondary)
-                    .padding(4)
             }
-            .buttonStyle(.borderless)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, QLSpacing.lg)
         .padding(.vertical, QLSpacing.sm)
+    }
+
+    @ViewBuilder
+    private func plistValueField(_ entry: Binding<InfoPlistEntry>) -> some View {
+        if entry.valueType.wrappedValue == "Bool" {
+            Picker("Boolean value", selection: Binding(
+                get: { entry.value.wrappedValue.lowercased() == "true" ? "true" : "false" },
+                set: { entry.value.wrappedValue = $0 }
+            )) {
+                Text("true").tag("true")
+                Text("false").tag("false")
+            }
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            TextField("Value", text: entry.value)
+                .textFieldStyle(.roundedBorder)
+                .font(QLType.captionMono)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

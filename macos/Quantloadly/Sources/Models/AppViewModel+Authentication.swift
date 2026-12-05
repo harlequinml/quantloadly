@@ -9,7 +9,7 @@ extension AppViewModel {
     ) async -> Bool {
         guard let client else { return false }
         guard settings.remoteConsentAccepted else {
-            authError = "Review and allow Remote Anisette to sign in."
+            authError = "Review and allow Remote Anisette to sign in"
             return false
         }
         isAuthenticating = true
@@ -28,7 +28,7 @@ extension AppViewModel {
                 pending2FAMethod = res.method ?? (preferSms ? "sms" : "trusted_device")
                 trustedPhones = res.trustedPhones ?? []
                 selectedPhoneId = res.selectedPhoneId ?? res.trustedPhones?.first?.id
-                smsStatusMessage = pending2FAMethod == "sms" ? "SMS verification code requested." : nil
+                smsStatusMessage = pending2FAMethod == "sms" ? "SMS verification code requested" : nil
                 appendLog("2FA code required (\(pending2FAMethod)) for \(redact(email))")
                 return false
             }
@@ -57,7 +57,7 @@ extension AppViewModel {
                 trustedPhones = phones
             }
             selectedPhoneId = res.selectedPhoneId ?? phoneId ?? trustedPhones.first?.id
-            smsStatusMessage = "Verification code sent via SMS."
+            smsStatusMessage = "Verification code sent via SMS"
             appendLog("Requested SMS 2FA code")
         } catch {
             resetExpired2FA(error)

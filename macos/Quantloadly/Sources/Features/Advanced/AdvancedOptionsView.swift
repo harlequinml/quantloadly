@@ -18,9 +18,9 @@ public struct AdvancedOptionsView: View {
             return "Load an .ipa with extensions to configure"
         }
         if removed > 0 {
-            return "\(removed) of \(total) extensions excluded"
+            return "\(removed) of \(total) \(total == 1 ? "extension" : "extensions") excluded"
         }
-        return "\(total) extensions included"
+        return total == 1 ? "1 extension included" : "\(total) extensions included"
     }
 
     private var plistSubtitle: String {
@@ -39,26 +39,40 @@ public struct AdvancedOptionsView: View {
         return count == 1 ? "1 tweak queued for injection" : "\(count) tweaks queued for injection"
     }
 
-    private var runtimeSubtitle: String {
+    private var customRuntimeSubtitle: String {
         if !vm.hookingRuntimePath.isEmpty {
-            let name = URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent
-            return "Using \(name)"
+            return vm.isPrivacyMode
+                ? "Using \(vm.redactPath(vm.hookingRuntimePath))"
+                : "Using \(URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent)"
         }
-        return "Hooking library bundled when a tweak depends on Substrate"
+        return "Optional local .dylib override"
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            sectionSubheader("Metadata")
             metadataRows
             QLSettingsDivider()
+            sectionSubheader("Compatibility")
             flagRows
             QLSettingsDivider()
+            sectionSubheader("Bundle")
             editorRows
             QLSettingsDivider()
+            sectionSubheader("Tweaks")
             tweakRows
         }
         .sheet(isPresented: $showPluginsSheet) { pluginsSheet }
         .sheet(isPresented: $showPlistEditor) { plistEditorSheet }
+    }
+
+    private func sectionSubheader(_ title: String) -> some View {
+        Text(title)
+            .font(QLType.meta)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, QLSpacing.lg)
+            .padding(.top, QLSpacing.md)
+            .padding(.bottom, QLSpacing.xs)
     }
 
     private var metadataRows: some View {
@@ -66,21 +80,21 @@ public struct AdvancedOptionsView: View {
             QLSettingsRow("App name") {
                 TextField("Keep original", text: $vm.customName)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 210)
+                    .frame(width: QLControlWidth.standard)
             }
             QLSettingsDivider()
             QLSettingsRow("Version") {
                 TextField("Keep original", text: $vm.customVersion)
                     .textFieldStyle(.roundedBorder)
                     .monospacedDigit()
-                    .frame(width: 210)
+                    .frame(width: QLControlWidth.standard)
             }
             QLSettingsDivider()
             QLSettingsRow("Bundle ID") {
                 TextField("Auto (team-scoped)", text: $vm.customBundleId)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.callout, design: .monospaced))
-                    .frame(width: 210)
+                    .font(QLType.captionMono)
+                    .frame(width: QLControlWidth.standard)
             }
         }
     }
@@ -91,7 +105,7 @@ public struct AdvancedOptionsView: View {
                 "Enable file sharing",
                 subtitle: "Expose app Documents folder in Finder"
             ) {
-                Toggle("", isOn: $vm.enableFileSharing)
+                Toggle("Enable file sharing", isOn: $vm.enableFileSharing)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -100,7 +114,7 @@ public struct AdvancedOptionsView: View {
                 "Remove device limitations",
                 subtitle: "Clear UISupportedDevices restrictions"
             ) {
-                Toggle("", isOn: $vm.removeDeviceLimitations)
+                Toggle("Remove device limitations", isOn: $vm.removeDeviceLimitations)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -109,7 +123,7 @@ public struct AdvancedOptionsView: View {
                 "Support older iOS (7+)",
                 subtitle: "Lower MinimumOSVersion compatibility"
             ) {
-                Toggle("", isOn: $vm.supportOlderIOS)
+                Toggle("Support older iOS (7+)", isOn: $vm.supportOlderIOS)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -118,7 +132,7 @@ public struct AdvancedOptionsView: View {
 
     private var editorRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            QLSettingsRow("App extensions (PlugIns)", subtitle: pluginsSubtitle) {
+            QLSettingsRow("App extensions", subtitle: pluginsSubtitle) {
                 Button("Configure…") {
                     showPluginsSheet = true
                 }
@@ -135,35 +149,31 @@ public struct AdvancedOptionsView: View {
 
     private var tweakRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            QLSettingsRow("Tweak runtime", subtitle: runtimeSubtitle) {
+            QLSettingsRow(
+                "Tweak runtime",
+                subtitle: "Hooking library bundled when a tweak depends on Substrate"
+            ) {
+                Picker("Tweak runtime", selection: $vm.hookingRuntime) {
+                    Text("ElleKit (Default)").tag("ElleKit")
+                    Text("Substitute").tag("Substitute")
+                    Text("Cydia Substrate").tag("CydiaSubstrate")
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow("Custom runtime", subtitle: customRuntimeSubtitle) {
                 HStack(spacing: QLSpacing.sm) {
-                    Picker("Runtime", selection: $vm.hookingRuntime) {
-                        Text("ElleKit (Default)").tag("ElleKit")
-                        Text("Substitute").tag("Substitute")
-                        Text("Cydia Substrate").tag("CydiaSubstrate")
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-
-                    Button {
-                        pickRuntimeDylib()
-                    } label: {
-                        HStack(spacing: 4) {
-                            QLIconView(.folder, size: 12)
-                            Text("Choose…")
-                        }
-                    }
-
                     if !vm.hookingRuntimePath.isEmpty {
-                        Button {
+                        QLIconButton(icon: .close, help: "Clear custom runtime .dylib") {
                             vm.setHookingRuntimePath("")
-                        } label: {
-                            QLIconView(.close, size: 11)
-                                .foregroundStyle(.secondary)
-                                .padding(4)
                         }
-                        .buttonStyle(.borderless)
-                        .help("Clear custom runtime .dylib")
+                    }
+                    Button("Choose…") {
+                        pickRuntimeDylib()
                     }
                 }
             }
@@ -174,8 +184,8 @@ public struct AdvancedOptionsView: View {
                 Button {
                     pickTweakFile()
                 } label: {
-                    HStack(spacing: 4) {
-                        QLIconView(.plus, size: 12)
+                    HStack(spacing: QLSpacing.xs) {
+                        QLIconView(.plus, size: QLIconSize.micro)
                         Text("Add tweak…")
                     }
                 }
@@ -190,24 +200,19 @@ public struct AdvancedOptionsView: View {
 
     private func tweakPathRow(_ path: String) -> some View {
         HStack(spacing: QLSpacing.sm) {
-            QLIconView(.file, size: 13)
+            QLIconView(.file, size: QLIconSize.regular)
                 .foregroundStyle(.secondary)
-            Text(URL(fileURLWithPath: path).lastPathComponent)
-                .font(.system(size: 12, weight: .regular, design: .monospaced))
+            Text(vm.isPrivacyMode ? vm.redactPath(path) : URL(fileURLWithPath: path).lastPathComponent)
+                .font(QLType.captionMono)
                 .lineLimit(1)
             Spacer()
-            Button(role: .destructive) {
+            QLIconButton(icon: .trash, isDestructive: true, help: "Remove tweak") {
                 vm.tweakPaths.removeAll { $0 == path }
-            } label: {
-                QLIconView(.trash, size: 12)
-                    .foregroundStyle(.secondary)
-                    .padding(4)
             }
-            .buttonStyle(.borderless)
-            .help("Remove tweak")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, QLSpacing.lg)
         .padding(.vertical, QLSpacing.sm)
+        .frame(minHeight: 44)
     }
 
     private func pickTweakFile() {

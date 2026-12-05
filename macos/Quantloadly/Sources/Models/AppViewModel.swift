@@ -14,10 +14,10 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .appleIdSideload: return "Apple ID Sideload"
-        case .normalInstall: return "Normal Install"
+        case .appleIdSideload: return "Apple ID sideload"
+        case .normalInstall: return "Normal install"
         case .adHocSign: return "Ad-hoc sign"
-        case .pkcs12: return "P12 + provisioning profile"
+        case .pkcs12: return ".p12 + provisioning profile"
         case .exportIpa: return "Export IPA"
         }
     }
@@ -26,7 +26,7 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
 public enum ExportSigning: String, CaseIterable, Identifiable {
     case adHoc = "Ad-hoc"
     case appleID = "Apple ID"
-    case pkcs12 = "P12 certificate"
+    case pkcs12 = ".p12 certificate"
     public var id: String { rawValue }
 }
 
@@ -276,6 +276,47 @@ public final class AppViewModel {
         }
     }
 
+    public var anisetteProviderTitle: String {
+        switch settings.anisetteMode {
+        case "sidestore": return "SideStore"
+        case "jkcoxson": return "jkcoxson"
+        case "iloader": return "iLoader"
+        default: return "Automatic"
+        }
+    }
+
+    public var anisetteProviderHosts: String {
+        switch settings.anisetteMode {
+        case "sidestore":
+            return "new.ani.sidestore.io"
+        case "jkcoxson":
+            return "mac-ani.jkcoxson.com"
+        case "iloader":
+            return "ani.iloader.app"
+        default:
+            let hosts = settings.remoteServers
+                .map { Self.stripAnisetteServer($0) }
+                .filter { !$0.isEmpty }
+            return hosts.isEmpty
+                ? "new.ani.sidestore.io, mac-ani.jkcoxson.com, ani.iloader.app"
+                : hosts.joined(separator: ", ")
+        }
+    }
+
+    private static func stripAnisetteServer(_ server: String) -> String {
+        var host = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = host.lowercased()
+        if lowered.hasPrefix("https://") {
+            host = String(host.dropFirst("https://".count))
+        } else if lowered.hasPrefix("http://") {
+            host = String(host.dropFirst("http://".count))
+        }
+        while host.hasSuffix("/") {
+            host.removeLast()
+        }
+        return host
+    }
+
     public func allowRemoteAnisette() async {
         settings.remoteConsentAccepted = true
         if !(await saveSettings()) {
@@ -287,7 +328,7 @@ public final class AppViewModel {
     public func loadDeveloperTeams() async {
         guard let client, let account = selectedAppleId else { return }
         guard settings.remoteConsentAccepted else {
-            errorBanner = "Allow Remote Anisette in Settings to check Apple Developer teams."
+            errorBanner = "Allow Remote Anisette in Settings to check Apple Developer teams"
             return
         }
         do {
@@ -297,7 +338,7 @@ public final class AppViewModel {
             if !teams.contains(where: { $0.id == selectedTeamID }) {
                 selectedTeamID = teams.count == 1 ? teams.first?.id : nil
             }
-            if teams.isEmpty { errorBanner = "No Apple Developer team is available for this account." }
+            if teams.isEmpty { errorBanner = "No Apple Developer team is available for this account" }
         } catch {
             guard account == selectedAppleId else { return }
             developerTeams = []
@@ -354,7 +395,8 @@ public final class AppViewModel {
                 self.currentAppIcon = img
                 self.cachedIcons[report.bundleId] = img
             }
-            appendLog("Inspected \(report.displayName) (\(report.bundleId)) — \(report.appIdsRequired) App IDs required")
+            let appIDsText = report.appIdsRequired == 1 ? "1 App ID" : "\(report.appIdsRequired) App IDs"
+            appendLog("Inspected \(report.displayName) (\(report.bundleId)) — \(appIDsText) required")
         } catch {
             guard inspectionID == requestID else { return }
             self.errorBanner = error.localizedDescription
@@ -498,9 +540,32 @@ public final class AppViewModel {
             return "\(prefix)***@\(domain)"
         }
         if text.count > 12 {
-            return "\(text.prefix(4))...\(text.suffix(4))"
+            return "\(text.prefix(4))…\(text.suffix(4))"
         }
         return "••••••"
+    }
+
+    public func redactDeviceName(
+        _ name: String,
+        productType: String? = nil,
+        connection: String? = nil
+    ) -> String {
+        guard isPrivacyMode else { return name }
+        if connection == "local_mac" { return "This Mac" }
+        let isIPad = productType?.localizedCaseInsensitiveContains("ipad") == true
+            || name.localizedCaseInsensitiveContains("ipad")
+        return isIPad ? "iPad" : "iPhone"
+    }
+
+    public func redactTeamName(_ name: String, isPaid: Bool) -> String {
+        guard isPrivacyMode else { return name }
+        return isPaid ? "Apple Developer team" : "Personal team"
+    }
+
+    public func redactPath(_ path: String) -> String {
+        guard isPrivacyMode, !path.isEmpty else { return path }
+        let ext = URL(fileURLWithPath: path).pathExtension
+        return ext.isEmpty ? "••••••" : "••••.\(ext)"
     }
 
     public func redactDiagnostic(_ text: String) -> String {
