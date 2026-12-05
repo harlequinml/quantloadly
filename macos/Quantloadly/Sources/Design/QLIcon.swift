@@ -16,11 +16,9 @@ public enum QLIcon: String, CaseIterable, Sendable {
     case close = "ql-icon-close"
     case trash = "ql-icon-trash"
     case file = "ql-icon-file"
-    case folder = "ql-icon-folder"
     case alert = "ql-icon-alert"
     case copy = "ql-icon-copy"
     case search = "ql-icon-search"
-    case message = "ql-icon-message"
     case shield = "ql-icon-shield"
 }
 

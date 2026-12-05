@@ -141,10 +141,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT
 - [Release process](docs/releasing.md)
 - [Manual verification matrix](docs/manual-tests.md)
 - [IPC protocol](docs/ipc.md)
-- [Performance and resource budget](docs/perf.md)
 - [Protocol profile](docs/protocol-profile.md)
 - [Architecture decisions](docs/adr/)
-- [Historical design spec](docs/internal/design-spec.md) (Russian, maintainers only)
 
 ## License
 

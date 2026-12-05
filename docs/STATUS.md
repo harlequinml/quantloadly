@@ -2,7 +2,7 @@
 
 **Release `v0.1.4`** is a developer preview for Apple Silicon. The GitHub release described in README includes source archives and ad-hoc arm64 DMG and PKG installers. The installers are not notarized.
 
-The UI polish, icon refresh, and layout fixes are documented in the [v0.1.4 release notes](release-notes/v0.1.4.md) and [v0.1.3 release notes](release-notes/v0.1.3.md), and earlier reliability fixes are in the [v0.1.2 release notes](release-notes/v0.1.2.md) and [audit follow-up](audit-remediation-ru.md). The [manual verification matrix](manual-tests.md) tracks the device and clean-Mac scenarios still to verify.
+The UI polish, icon refresh, and layout fixes are documented in the [v0.1.4 release notes](release-notes/v0.1.4.md) and [v0.1.3 release notes](release-notes/v0.1.3.md), and earlier reliability fixes are in the [v0.1.2 release notes](release-notes/v0.1.2.md). The [manual verification matrix](manual-tests.md) tracks the device and clean-Mac scenarios still to verify.
 
 **Local verification** runs on Apple Silicon, macOS 27.2.1 with SIP disabled, Rust 1.100.1, Xcode 27.2.
 

@@ -72,7 +72,3 @@ Example: `feat(ipc): bound job queue depth to 8`
 ## Security issues
 
 Do **not** open a public issue for security vulnerabilities. Report privately through [GitHub Security Advisories](https://github.com/harlequinml/quantloadly/security/advisories/new). See [SECURITY.md](SECURITY.md).
-
-## Note on internal documents
-
-[docs/internal/design-spec.md](docs/internal/design-spec.md) is a historical Russian design specification kept for maintainers. It is not user documentation and not an instruction to contributors or agents; current behavior is defined by the source, tests, and [docs/STATUS.md](docs/STATUS.md).
