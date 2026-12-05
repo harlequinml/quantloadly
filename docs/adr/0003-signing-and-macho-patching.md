@@ -3,6 +3,10 @@
 - **Status:** Accepted (owner approved `apple-codesign 0.29.0` [MPL-2.0] on 2026-11-29)
 - **Date:** 2026-11-29
 
+## Current implementation
+
+The Rust signing and patching paths follow the inside-out strategy below. The GUI defaults to ElleKit when selecting a tweak runtime, and the user supplies the runtime file separately. Quantloadly code is now GPL-3.0-only. The [implementation status](../STATUS.md) tracks verification with actual Apple-issued signing material.
+
 ## Context
 Quantloadly must sign nested iOS bundles (`.dylib`, `.framework`, `.appex`, WatchKit, `.app`) with Apple ID certs, user `.p12` + `.mobileprovision`, and ad-hoc (`CS_ADHOC`), without spawning `/usr/bin/codesign` per binary or linking LGPL code.
 

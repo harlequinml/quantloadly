@@ -1,22 +1,26 @@
 # Contributing to Quantloadly
 
-Thanks for your interest in contributing. This document covers how to build, test, and submit changes.
+[Documentation index](docs/README.md) · [Implementation status](docs/STATUS.md)
 
 ## Prerequisites
 
 - Apple Silicon Mac (arm64), macOS 14 or later.
-- Xcode 16.4+ with the macOS SDK, XcodeGen 2.49.0, SwiftLint 0.65.1.
+- Xcode 16.4+ with Swift 6 and the macOS SDK, XcodeGen 2.49.0, SwiftLint 0.65.1.
 - Rust 1.89+ (CI pins 1.100.1), `cargo-deny` 0.22.2.
-- `just` 1.59+.
+- `just` 1.59+, Python 3, and the Rust `aarch64-apple-darwin` target.
+
+See the [CI workflow](.github/workflows/ci.yml) for the tool versions, download sources, and checksums used by GitHub Actions.
 
 ## Build and test
 
 ```sh
-just ci               # full pipeline: fmt, clippy, Rust tests, deny, Swift tests, SwiftLint, Debug + Release app/DMG/PKG build, hygiene check
-just release-local    # Release app + DMG + PKG with bundle assertions
+git clone https://github.com/harlequinml/quantloadly.git
+cd quantloadly
+just build-app
+open macos/Quantloadly/build/Build/Products/Debug/Quantloadly.app
 ```
 
-Individual targets: `just fmt-check`, `just clippy`, `just test-rust`, `just test-swift`, `just lint-swift`, `just build-app`, `just deny`, `just check-hygiene`. See [docs/releasing.md](docs/releasing.md) for how release artifacts are produced.
+Run `just ci` for formatting, lints, tests, build and installer smoke checks, and repository hygiene. Run `just release-local` to build the arm64 Release app, DMG, and PKG. The artifacts are under `macos/Quantloadly/build/Build/Products/Release/` and `build/`. Use `just --list` to see individual recipes. See the [release process](docs/releasing.md) for packaging and artifact details.
 
 ## Code conventions
 
@@ -38,9 +42,10 @@ Individual targets: `just fmt-check`, `just clippy`, `just test-rust`, `just tes
 - Behavior changes require tests. Rust tests live alongside the crates; Swift IPC tests run through `just test-swift`.
 - Tests must be deterministic and must not require a physical device, a real Apple ID, or network access; device and Apple-service scenarios are covered by the manual verification matrix in [docs/manual-tests.md](docs/manual-tests.md).
 
-**Status accuracy**
+**Documentation**
 
-- When you implement or change something with a verification-pending state, update [docs/STATUS.md](docs/STATUS.md) so the implemented/pending split stays honest. Do not claim verification that has not happened.
+- Update [implementation status](docs/STATUS.md) when behavior or verification changes. Record the tested configuration when marking a manual scenario as verified.
+- Keep the [localized README files](docs/i18n/) aligned with the English [README](README.md) when changing the overview, quick start, release, or verification information. Keep interface labels in English so readers can find them in the app.
 
 ## What not to commit
 
@@ -65,7 +70,7 @@ Example: `feat(ipc): bound job queue depth to 8`
 
 1. Fork (or branch), keep the change focused.
 2. Run `just ci` locally and ensure it passes.
-3. If your change affects packaging, also run `just release-local` and confirm the DMG/PKG build.
+3. If your change affects packaging, review the Release app and the DMG/PKG smoke-test results from `just ci`.
 4. Open a PR using the pull request template; link the related issue.
 5. Update documentation ([docs/STATUS.md](docs/STATUS.md), README, changelog) when behavior or verification state changes.
 

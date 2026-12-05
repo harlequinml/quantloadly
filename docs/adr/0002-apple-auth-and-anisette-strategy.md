@@ -3,6 +3,10 @@
 - **Status:** Accepted
 - **Date:** 2026-11-29
 
+## Current implementation
+
+Apple ID sign-in uses Remote Anisette v3 with explicit consent. System and built-in providers are deferred. The daemon embeds a protocol profile and the library can verify signed profile updates. A trusted key, the update source, persistence, and runtime application remain pending. Production routing still makes some request-specific header decisions at the call site. See the [protocol profile reference](../protocol-profile.md) and [verification status](../STATUS.md).
+
 ## Context
 Apple changed GrandSlam validation rules multiple times in October 2026 (`-80045` platform/Anisette mismatch, `-80046` Xcode token rejection for Android claims, edge HTML `403` on `Content-Type`), and macOS 27 blocks unentitled processes from native AOSKit/AuthKit Anisette (confirmed empirically in Spike 2 on macOS 27.2.1).
 

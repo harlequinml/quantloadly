@@ -3,6 +3,10 @@
 - **Status:** Accepted (owner approved `apple-codesign 0.29.0` [MPL-2.0] and Remote Anisette v3 on 2026-11-29)
 - **Date:** 2026-11-29
 
+## Current implementation
+
+Quantloadly ships under [GPL-3.0-only](../../LICENSE). The MIT references below reflect the license at the time of the decision. `ql-device` uses `idevice` with the `ring` backend, and `ql-sign` uses the MPL-2.0 libraries listed in the [third-party notices](../../THIRD_PARTY_LICENSES.md). The [Apple protocol profile](../protocol-profile.md) is compiled into the daemon. Remote Anisette v3 is the implemented provider for Apple ID sign-in.
+
 ## Context
 The project used **MIT** when this decision was recorded. The first public release uses **GPL-3.0-only** and retains automated dependency license auditing via `cargo-deny`. Spike 1 audited candidate Rust crates for Apple authentication, device communication, code signing, and Anisette generation.
 

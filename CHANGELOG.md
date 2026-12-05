@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Tests
+
+- Cover Remote Anisette consent, SMS 2FA retries, and recovery after a challenge expires.
+- Verify that disabling Auto-Refresh skips device discovery and leaves due apps untouched.
+- Extend macOS smoke tests to cover socket permissions, clean daemon exit, IPA inspection through the bundled CLI, and LaunchAgent wiring.
+
+### Documentation
+
+- Rebuild the English README and add ten translations, a user guide, and a documentation index.
+- Update the implementation status, architecture notes, and publishing instructions to reflect the current code and published preview.
+
 ## [0.1.4] - 2026-12-05
 
 ### Changed

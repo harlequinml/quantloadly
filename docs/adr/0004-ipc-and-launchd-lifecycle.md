@@ -3,6 +3,10 @@
 - **Status:** Accepted
 - **Date:** 2026-11-29
 
+## Current implementation
+
+The socket-activated Rust daemon and the Swift Auto-Refresh helper are separate launch agents. The Rust daemon can exit when idle. The helper schedules background checks while enabled. The current [IPC reference](../ipc.md) describes path limits, permissions, and transport fallback. Signed login and restart behavior remains in the [manual verification matrix](../manual-tests.md).
+
 ## Context
 `Quantloadly.app` (Swift 6 + SwiftUI) and `quantloadlyd` (Rust) must communicate without UniFFI Swift 6 concurrency conflicts, avoid dual SQLite ownership, and consume **0 MB RAM / 0% CPU** when idle.
 
