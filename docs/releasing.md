@@ -1,6 +1,6 @@
 # Publishing Quantloadly
 
-Quantloadly publishes tagged source through GitHub Releases. Public releases include the ad-hoc-signed arm64 app in unsigned DMG and PKG containers. The published [v0.1.5 release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) includes both installers, with SHA-256 digests.
+Quantloadly publishes tagged source through GitHub Releases. Public releases include the ad-hoc-signed arm64 app in unsigned DMG and PKG containers. The published [v0.1.6 release](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) includes both installers, with SHA-256 digests.
 
 ## Prepare the release
 
@@ -24,7 +24,7 @@ Include the digests and verification scope in the release description. Use `just
 Push the audited release commit and annotated tag, then create a GitHub release for that existing tag. GitHub generates source archives automatically. The following example publishes a regular release with both installers and their checksums.
 
 ```sh
-tag=v0.1.5
+tag=v0.1.6
 gh release create "$tag" --verify-tag \
   --title "Quantloadly $tag" --notes-file "docs/release-notes/$tag.md" \
   build/Quantloadly-arm64.dmg build/Quantloadly-arm64.pkg build/SHA256SUMS

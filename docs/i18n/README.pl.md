@@ -17,7 +17,7 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 
 ## Pobieranie
 
-**Wydanie publiczne `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. Aplikacja jest podpisana ad hoc. Pliki DMG i PKG są niepodpisane i bez notaryzacji Apple.
+**Wydanie publiczne `0.1.6`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) · arm64 DMG · PKG · SHA-256. Aplikacja jest podpisana ad hoc. Pliki DMG i PKG są niepodpisane i bez notaryzacji Apple.
 
 ## Szybki start
 

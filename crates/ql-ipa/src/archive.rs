@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs::{DirBuilder, File, OpenOptions};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -84,7 +84,7 @@ fn unpack_archive(
             false,
         )
     })?;
-    let mut archive = ZipArchive::new(file).map_err(|e| {
+    let mut archive = ZipArchive::new(BufReader::new(file)).map_err(|e| {
         QlError::new(
             ErrorCode::IpaCorruptArchive,
             format!("invalid ZIP archive: {e}"),
@@ -121,6 +121,7 @@ fn unpack_archive(
     let mut total_written: u64 = 0;
     let mut links = Vec::new();
     let mut omitted_media = false;
+    let mut created_dirs = HashSet::new();
     let mut buf = [0u8; 64 * 1024];
 
     for i in 0..archive.len() {
@@ -146,13 +147,21 @@ fn unpack_archive(
         let rel = sanitize_relative_path(&raw_name)?;
         let out_path = dest_dir.join(&rel);
 
-        if entry.is_dir() {
-            std::fs::create_dir_all(&out_path).map_err(io_err)?;
-            continue;
+        let directory = if entry.is_dir() {
+            Some(out_path.as_path())
+        } else {
+            out_path.parent()
+        };
+        // Entries often share a parent. Cache directories created in this extraction;
+        // archive symlinks are still installed only after all real entries are written.
+        if let Some(directory) = directory
+            && !created_dirs.contains(directory)
+        {
+            std::fs::create_dir_all(directory).map_err(io_err)?;
+            created_dirs.insert(directory.to_owned());
         }
-
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent).map_err(io_err)?;
+        if entry.is_dir() {
+            continue;
         }
 
         if entry.is_symlink() {

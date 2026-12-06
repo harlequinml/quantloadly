@@ -2,9 +2,9 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v0.1.5**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v0.1.5.md) for the changes in that tag.
+[**v0.1.6**](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v0.1.6.md) for the changes in that tag.
 
-The main branch adds automated coverage for Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
+Automated tests cover log privacy, Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
 
 ## Compatibility and verification
 
@@ -28,7 +28,7 @@ The macOS UI is English. Localized README files cover the repository overview. S
 | `just test-rust` · `just test-swift` | Rust workspace and Swift IPC integration tests, including synthetic signing and job recovery |
 | `just fmt-check` · `just clippy` · `just lint-swift` · `just deny` | Formatting, lint, and dependency and license checks. Approved exceptions are recorded in [`deny.toml`](../deny.toml). |
 | `just build-app` | arm64 Debug app and nested macOS code signatures |
-| `just test-bundle` | Release app, DMG, PKG, bundled CLI, permissions, headless view-model behavior, LaunchAgent configuration, and version alignment |
+| `just test-bundle` | Release app, DMG, PKG, bundled CLI, permissions, headless view-model behavior including log privacy, LaunchAgent configuration, and version alignment |
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).

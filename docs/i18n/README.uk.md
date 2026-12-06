@@ -17,7 +17,7 @@ Quantloadly — інструмент із відкритим кодом для �
 
 ## Завантаження
 
-**Публічний випуск `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. Застосунок підписано ad-hoc. Контейнери DMG і PKG без підпису й нотаризації Apple.
+**Публічний випуск `0.1.6`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) · arm64 DMG · PKG · SHA-256. Застосунок підписано ad-hoc. Контейнери DMG і PKG без підпису й нотаризації Apple.
 
 ## Швидкий старт
 

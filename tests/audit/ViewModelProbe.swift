@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 
 private struct BehaviorMismatch: LocalizedError {
     let message: String
@@ -41,7 +43,61 @@ enum ViewModelProbe {
         case "inspection": try await checkInspection(model, in: directory)
         case "authentication": try await checkAuthentication(model, in: directory)
         case "job-recovery": try await checkJobRecovery(model, pendingJobFile: pendingJobFile)
+        case "log-privacy": try checkLogPrivacy(model)
         default: throw BehaviorMismatch("Unknown view-model probe scenario")
+        }
+    }
+
+    @MainActor
+    private static func checkLogPrivacy(_ model: AppViewModel) throws {
+        let sensitive = "📱 fixture@example.invalid 12345678-0123456789abcdef token: fixture-key /Users/fixture/Demo.ipa"
+        let masked = "📱 [redacted] [redacted] [redacted] [redacted]"
+        let history = (0..<1_000).map { "\($0) \(sensitive)" }
+        let maskedHistory = (0..<1_000).map { "\($0) \(masked)" }
+        model.isPrivacyMode = false
+        model.installLogs = history
+        guard model.visibleInstallLogs == history else {
+            throw BehaviorMismatch("The console did not return the original logs with privacy mode off")
+        }
+
+        model.isPrivacyMode = true
+        guard model.visibleInstallLogs == maskedHistory else {
+            throw BehaviorMismatch("Enabling privacy mode did not hide sensitive data in existing logs")
+        }
+        let logUpdate = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.visibleInstallLogs
+        } onChange: {
+            logUpdate.withLock { $0 = true }
+        }
+        model.appendLog(sensitive)
+        let trimmed = model.visibleInstallLogs
+        guard logUpdate.withLock({ $0 }), trimmed.count == 901,
+              trimmed.dropLast().elementsEqual(maskedHistory.dropFirst(100)),
+              trimmed.last?.hasSuffix(masked) == true else {
+            throw BehaviorMismatch("The private log history was out of sync after trimming and appending")
+        }
+
+        model.isPrivacyMode = false
+        guard model.visibleInstallLogs.first == history[100], model.visibleInstallLogs.last?.hasSuffix(masked) == true else {
+            throw BehaviorMismatch("Turning privacy mode off exposed a log captured in privacy mode")
+        }
+        model.appendLog(sensitive)
+        guard model.visibleInstallLogs.last?.hasSuffix(sensitive) == true else {
+            throw BehaviorMismatch("A log captured with privacy mode off was unexpectedly masked")
+        }
+        model.isPrivacyMode = true
+        guard model.visibleInstallLogs.count == 902, model.visibleInstallLogs.last?.hasSuffix(masked) == true else {
+            throw BehaviorMismatch("Re-enabling privacy mode showed a stale or unmasked log history")
+        }
+
+        model.installLogs = [sensitive]
+        guard model.visibleInstallLogs == [masked] else {
+            throw BehaviorMismatch("Replacing the log history did not invalidate the cached view")
+        }
+        model.installLogs.removeAll()
+        guard model.visibleInstallLogs.isEmpty else {
+            throw BehaviorMismatch("Clearing the console left cached lines visible")
         }
     }
 

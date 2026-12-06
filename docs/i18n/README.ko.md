@@ -17,7 +17,7 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 
 ## 다운로드
 
-**공개 릴리스 `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
+**공개 릴리스 `0.1.6`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
 
 ## 빠른 시작
 

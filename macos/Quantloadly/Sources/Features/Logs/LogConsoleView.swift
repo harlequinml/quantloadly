@@ -13,7 +13,7 @@ public struct LogConsoleView: View {
     }
 
     private var filteredLogs: [String] {
-        let lines = vm.installLogs.map { vm.redactDiagnostic($0) }
+        let lines = vm.visibleInstallLogs
         if filterText.isEmpty { return lines }
         return lines.filter { $0.localizedCaseInsensitiveContains(filterText) }
     }
@@ -42,21 +42,22 @@ public struct LogConsoleView: View {
     }
 
     private var consoleContent: some View {
-        VStack(spacing: 0) {
-            consoleHeader
+        let lines = filteredLogs
+        return VStack(spacing: 0) {
+            consoleHeader(lines: lines)
             QLHairline()
-            consoleBody
+            consoleBody(lines: lines)
         }
     }
 
-    private var consoleHeader: some View {
+    private func consoleHeader(lines: [String]) -> some View {
         HStack(spacing: QLSpacing.sm) {
             QLStatusDot(active: vm.activeJobId != nil)
             if !isFullPane {
                 Text("Console")
                     .font(QLType.captionMedium)
             }
-            Text(filteredLogs.count == 1 ? "1 line" : "\(filteredLogs.count) lines")
+            Text(lines.count == 1 ? "1 line" : "\(lines.count) lines")
                 .font(QLType.mono)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -72,7 +73,7 @@ public struct LogConsoleView: View {
                 }
             }
             .controlSize(.small)
-            .disabled(filteredLogs.isEmpty)
+            .disabled(lines.isEmpty)
 
             Button {
                 vm.installLogs.removeAll()
@@ -112,8 +113,8 @@ public struct LogConsoleView: View {
     }
 
     @ViewBuilder
-    private var consoleBody: some View {
-        if filteredLogs.isEmpty {
+    private func consoleBody(lines: [String]) -> some View {
+        if lines.isEmpty {
             VStack(spacing: QLSpacing.sm) {
                 QLEmptyIconWell(.console)
                 Text(vm.installLogs.isEmpty ? "No log entries yet" : "No matching log entries")
@@ -135,7 +136,8 @@ public struct LogConsoleView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(filteredLogs.enumerated()), id: \.offset) { _, line in
+                        ForEach(lines.indices, id: \.self) { index in
+                            let line = lines[index]
                             Text(line)
                                 .font(QLType.captionMono)
                                 .monospacedDigit()

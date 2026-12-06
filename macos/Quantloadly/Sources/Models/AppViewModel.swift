@@ -104,8 +104,11 @@ public final class AppViewModel {
     public var progressPercent: Int = 0
     public var progressMessage: String = ""
     public var errorBanner: String?
-    public var installLogs: [String] = []
+    public var installLogs: [String] = [] {
+        didSet { redactedInstallLogs = nil }
+    }
     public var showLogConsole: Bool = false
+    @ObservationIgnored private var redactedInstallLogs: [String]?
 
     // URL scheme confirmation (§7.5)
 
@@ -550,24 +553,45 @@ public final class AppViewModel {
 
     public func redactDiagnostic(_ text: String) -> String {
         guard isPrivacyMode else { return text }
-        var result = text
-        let patterns = [
-            #"(?i)[\w.+%'-]+@[a-z0-9.-]+\.[a-z]{2,}"#,
-            #"(?i)\b(?:[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})\b"#,
-            #"(?i)\b(?:password|token|scnt|x-apple-id-session-id)\s*[:=]\s*\S+"#,
-            #"(?i)/(?:Users|private/var/folders)/[^\s\"']+"#
-        ]
-        for pattern in patterns {
-            result = result.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
+        return Self.redactSensitiveDiagnostic(text)
+    }
+
+    private static let diagnosticRedactionPatterns = [
+        #"(?i)[\w.+%'-]+@[a-z0-9.-]+\.[a-z]{2,}"#,
+        #"(?i)\b(?:[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})\b"#,
+        #"(?i)\b(?:password|token|scnt|x-apple-id-session-id)\s*[:=]\s*\S+"#,
+        #"(?i)/(?:Users|private/var/folders)/[^\s\"']+"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    private static func redactSensitiveDiagnostic(_ text: String) -> String {
+        diagnosticRedactionPatterns.reduce(text) { result, pattern in
+            pattern.stringByReplacingMatches(
+                in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "[redacted]"
+            )
         }
-        return result
+    }
+
+    var visibleInstallLogs: [String] {
+        let logs = installLogs
+        guard isPrivacyMode else { return logs }
+        if let redactedInstallLogs { return redactedInstallLogs }
+        let redacted = logs.map(Self.redactSensitiveDiagnostic)
+        redactedInstallLogs = redacted
+        return redacted
     }
 
     public func appendLog(_ line: String) {
+        // Keep the rendered history in step with appends and trimming. Other edits
+        // to installLogs invalidate it through the property observer.
+        var redacted = isPrivacyMode ? redactedInstallLogs : nil
         if installLogs.count >= 1_000 {
             installLogs.removeFirst(100)
+            redacted?.removeFirst(100)
         }
         let message = redactDiagnostic(String(line.prefix(4_096)))
-        installLogs.append("[\(Date().formatted(date: .omitted, time: .standard))] \(message)")
+        let entry = "[\(Date().formatted(date: .omitted, time: .standard))] \(message)"
+        redacted?.append(Self.redactSensitiveDiagnostic(entry))
+        installLogs.append(entry)
+        redactedInstallLogs = redacted
     }
 }

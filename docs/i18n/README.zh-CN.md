@@ -17,7 +17,7 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 
 ## 下载
 
-**公开发行版 `0.1.5`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5) · arm64 DMG · PKG · SHA-256. 应用使用 ad-hoc 签名。DMG 和 PKG 容器没有签名，也未经过 Apple 公证。
+**公开发行版 `0.1.6`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6) · arm64 DMG · PKG · SHA-256. 应用使用 ad-hoc 签名。DMG 和 PKG 容器没有签名，也未经过 Apple 公证。
 
 ## 快速开始
 

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-06
+
+### Changed
+
+- Reuse masked log history in Privacy Mode and process new entries as they arrive.
+- Buffer IPA reads and reuse extraction directories while validating archive entries.
+
+### Tests
+
+- Cover privacy toggles, new log entries, history trimming, and clearing the console.
+
 ## [0.1.5] - 2026-12-06
 
 ### Changed
@@ -126,6 +137,8 @@ First public release for Apple Silicon Macs. The GitHub release ships the source
 - Out of scope for v0.1.0: Sparkle updates, Russian localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
 [Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[0.1.6]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.6
+[0.1.5]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.5
 [0.1.4]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.4
 [0.1.3]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.3
 [0.1.2]: https://github.com/harlequinml/quantloadly/releases/tag/v0.1.2

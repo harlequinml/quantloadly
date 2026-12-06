@@ -137,6 +137,9 @@ class BundleSmoke(unittest.TestCase):
     def test_view_model_drops_stale_inspection_and_recovers(self):
         self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4)
 
+    def test_view_model_log_privacy_follows_history_changes(self):
+        self.invoke_view_model_probe("log-privacy", [])
+
     def test_view_model_recovers_the_job_after_reopening(self):
         self.invoke_view_model_probe("job-recovery", [
             "refresh.now", "daemon.hello", "settings.get", "devices.list", "accounts.list",
