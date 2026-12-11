@@ -1,0 +1,268 @@
+//! Progress delivery and reconnectable job results.
+
+use super::*;
+use ql_core::{StageCallback, StageProgress};
+
+pub(super) fn request_id(params: &Value) -> Result<String, QlError> {
+    match params.get("client_job_id") {
+        None => Ok(Uuid::new_v4().to_string()),
+        Some(value) => value
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .map(|id| id.to_string())
+            .ok_or_else(|| {
+                QlError::new(
+                    ErrorCode::IpcProtocolError,
+                    "client_job_id must be a UUID",
+                    false,
+                )
+            }),
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct JobStatus {
+    progress: StageProgress,
+    installation_started: bool,
+    pid: u32,
+    #[serde(default)]
+    error_code: Option<ErrorCode>,
+}
+
+impl JobStatus {
+    pub(super) fn queued() -> Self {
+        Self {
+            progress: StageProgress {
+                stage: "queued".to_owned(),
+                percent: 0,
+                message: "Job accepted".to_owned(),
+                terminal: false,
+            },
+            installation_started: false,
+            pid: std::process::id(),
+            error_code: None,
+        }
+    }
+
+    fn wire_progress(&self, id: &str) -> Value {
+        json!({
+            "job_id": id,
+            "stage": self.progress.stage,
+            "percent": self.progress.percent,
+            "message": self.progress.message,
+            "terminal": self.progress.terminal,
+            "installation_started": self.installation_started,
+            "error_code": self.error_code,
+        })
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn response(mut self, id: &str, active_here: bool) -> Value {
+        let alive_elsewhere = self.pid != std::process::id()
+            && i32::try_from(self.pid)
+                .ok()
+                .filter(|pid| *pid > 0)
+                .is_some_and(|pid| {
+                    // Signal zero checks existence and does not stop or signal the process.
+                    unsafe { libc::kill(pid, 0) == 0 }
+                });
+        if !self.progress.terminal && !active_here && !alive_elsewhere {
+            self.progress.terminal = true;
+            if self.installation_started {
+                self.progress.stage = "outcome_unknown".to_owned();
+                self.progress.message =
+                    "The job reached the installation stage. Check the app on the device before retrying.".to_owned();
+            } else {
+                self.progress.stage = "interrupted".to_owned();
+                self.progress.message =
+                    "The daemon stopped before reporting an installation request.".to_owned();
+            }
+        }
+        self.wire_progress(id)
+    }
+}
+
+pub(super) struct JobProgress {
+    id: String,
+    tx: mpsc::Sender<String>,
+    store: Option<Arc<ql_store::StateStore>>,
+    status: std::sync::Mutex<JobStatus>,
+    terminal: std::sync::Mutex<Option<StageProgress>>,
+}
+
+impl JobProgress {
+    pub(super) fn new(
+        id: &str,
+        tx: &mpsc::Sender<String>,
+        store: Option<Arc<ql_store::StateStore>>,
+    ) -> (Arc<Self>, StageCallback) {
+        let progress = Arc::new(Self {
+            id: id.to_owned(),
+            tx: tx.clone(),
+            store,
+            status: std::sync::Mutex::new(JobStatus::queued()),
+            terminal: std::sync::Mutex::new(None),
+        });
+        let callback_progress = progress.clone();
+        let callback = Arc::new(move |stage: StageProgress| {
+            if stage.terminal {
+                *callback_progress
+                    .terminal
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stage);
+                return;
+            }
+            if let Some(encoded) = callback_progress.record(stage, None) {
+                let _ = callback_progress.tx.try_send(encoded);
+            }
+        });
+        (progress, callback)
+    }
+
+    fn record(&self, progress: StageProgress, error_code: Option<ErrorCode>) -> Option<String> {
+        let mut status = self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let persist = progress.terminal || status.progress.stage != progress.stage;
+        status.installation_started |= progress.stage == "installing";
+        status.progress = progress;
+        status.error_code = error_code;
+        if persist
+            && let Some(store) = &self.store
+            && let Err(error) = store.save_job_status(&self.id, &*status)
+        {
+            warn!(code = ?error.code, "Could not save job status");
+        }
+        serde_json::to_string(&RpcNotification {
+            jsonrpc: "2.0",
+            method: "job.progress".to_owned(),
+            params: status.wire_progress(&self.id),
+        })
+        .ok()
+    }
+
+    pub(super) async fn finish(&self, result: Result<(), QlError>) {
+        let started = self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .installation_started;
+        let error_code = result.as_ref().err().map(|error| error.code);
+        let progress = match result {
+            Ok(()) => self
+                .terminal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .unwrap_or_else(|| StageProgress {
+                    stage: "completed".to_owned(),
+                    percent: 100,
+                    message: "Job complete".to_owned(),
+                    terminal: true,
+                }),
+            Err(error) => {
+                let uncertain = started
+                    && matches!(
+                        error.code,
+                        ErrorCode::JobCancelled
+                            | ErrorCode::DeviceTransportError
+                            | ErrorCode::DeviceWifiAsleep
+                    );
+                let stage = if uncertain {
+                    "outcome_unknown"
+                } else if error.code == ErrorCode::JobCancelled {
+                    "cancelled"
+                } else {
+                    "failed"
+                };
+                let message = if uncertain {
+                    format!(
+                        "{}. The request reached the installation stage. Check the app on the device before retrying.",
+                        error.message
+                    )
+                } else {
+                    error.message
+                };
+                StageProgress {
+                    stage: stage.to_owned(),
+                    percent: 0,
+                    message,
+                    terminal: true,
+                }
+            }
+        };
+        if let Some(encoded) = self.record(progress, error_code) {
+            let _ = tokio::time::timeout(WRITE_TIMEOUT, self.tx.send(encoded)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn durable_job_status_survives_a_lost_connection() {
+        let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+        assert!(
+            store
+                .reserve_job_status("fixture", &JobStatus::queued())
+                .unwrap()
+        );
+        assert!(
+            !store
+                .reserve_job_status("fixture", &JobStatus::queued())
+                .unwrap()
+        );
+        let (sender, receiver) = mpsc::channel(1);
+        let (progress, callback) = JobProgress::new("fixture", &sender, Some(store.clone()));
+        drop(receiver);
+        let queued = store.job_status::<JobStatus>("fixture").unwrap().unwrap();
+        assert_eq!(queued.response("fixture", false)["stage"], "interrupted");
+        callback(StageProgress {
+            stage: "installing".into(),
+            percent: 90,
+            message: "Installing fixture".into(),
+            terminal: false,
+        });
+        let installing = store.job_status::<JobStatus>("fixture").unwrap().unwrap();
+        assert_eq!(
+            installing.response("fixture", false)["stage"],
+            "outcome_unknown"
+        );
+        progress.finish(Ok(())).await;
+        let completed = store.job_status::<JobStatus>("fixture").unwrap().unwrap();
+        let response = completed.response("fixture", false);
+        assert_eq!(response["stage"], "completed");
+        assert_eq!(response["terminal"], true);
+        assert_eq!(response["installation_started"], true);
+    }
+
+    #[tokio::test]
+    async fn certificate_failure_is_persisted_before_installation() {
+        let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+        let (sender, receiver) = mpsc::channel(1);
+        let (progress, _) = JobProgress::new("certificate", &sender, Some(store.clone()));
+        drop(receiver);
+        progress
+            .finish(Err(QlError::new(
+                ErrorCode::AppleDevelopmentCertificateUnavailable,
+                "Fixture certificate unavailable",
+                false,
+            )))
+            .await;
+        let status = store
+            .job_status::<JobStatus>("certificate")
+            .unwrap()
+            .unwrap();
+        let response = status.response("certificate", false);
+        assert_eq!(response["stage"], "failed");
+        assert_eq!(
+            response["error_code"],
+            "APPLE_DEVELOPMENT_CERTIFICATE_UNAVAILABLE"
+        );
+        assert_eq!(response["installation_started"], false);
+    }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "quantloadlyd"
+description = "Unified Quantloadly daemon, GUI IPC backend, and CLI binary (arm64 macOS)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-rpc = ["ql-ipc/test-rpc"]
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+libc.workspace = true
+ql-apple = { path = "../../crates/ql-apple" }
+ql-core = { path = "../../crates/ql-core" }
+ql-device = { path = "../../crates/ql-device" }
+ql-ipc = { path = "../../crates/ql-ipc" }
+ql-store = { path = "../../crates/ql-store" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

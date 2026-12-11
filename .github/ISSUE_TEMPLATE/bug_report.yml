@@ -1,0 +1,118 @@
+name: Bug report
+description: Report a reproducible defect in Quantloadly
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search existing issues first.
+
+        **Do not paste Apple ID credentials, pairing records, private keys, provisioning profiles, full UDIDs, or unredacted logs.** Redact device identifiers and account details.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: A clear, one-paragraph description of the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, in order.
+      placeholder: |
+        1. Launch Quantloadly ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error messages and, if relevant, redacted logs.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version / commit
+      description: Version from the About screen, or the commit SHA if built from source.
+      placeholder: "1.0.0 (commit abc1234)"
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Include the version and whether SIP is enabled.
+      placeholder: "macOS 27.2.1, SIP disabled"
+    validations:
+      required: true
+
+  - type: input
+    id: chip
+    attributes:
+      label: Apple Silicon chip
+      placeholder: "M3 Pro"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB
+        - Wi-Fi
+        - Local Mac
+        - None / not applicable
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: iPhone/iPad model and iOS version
+      description: Leave blank if the bug does not involve a device.
+      placeholder: "iPhone 15, iOS 19.2"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: signing
+    attributes:
+      label: Signing mode / account type
+      options:
+        - Free Apple ID
+        - Paid Apple Developer account
+        - P12 + .mobileprovision
+        - Ad-hoc / unsigned
+        - Not applicable
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed credentials, pairing records, private keys, provisioning profiles, and device identifiers from logs and attachments.
+          required: true
+        - label: I am using a legally obtained IPA and an app I am authorized to sign.
+          required: true

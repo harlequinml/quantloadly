@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-11
+
+First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases distributes tagged source alongside the arm64 DMG and PKG installers containing the ad-hoc-signed app (unsigned and unnotarized installer containers).
+
+### Added
+
+- SwiftUI macOS app (`Quantloadly`) backed by a local Rust daemon (`quantloadlyd`) over JSON-RPC IPC (launchd socket activation, private Unix-domain socket, or stdio fallback), with pending job and installation error recovery across restarts.
+- IPA inspection (architectures, FairPlay encryption, PlugIns, and App IDs), bundle-metadata patching, extension removal, tweak injection, inside-out nested signing, and provisioning-profile verification (CMS signature, Apple certificate chain, expiry, Team/App ID rules, and device UDID checks).
+- Apple ID sideloading for free and paid accounts with Remote Anisette v3 enabled by default, trusted-device and SMS 2FA (reusing Apple's initial challenge SMS without duplicate sends), Apple Development certificate reuse/import, key-preserving sign-out, and `.p12` + `.mobileprovision` signing.
+- USB and Wi-Fi device discovery and installation, Local Mac wrapper installation for compatible iOS apps, pairing-file export, and CLI commands (`devices`, `install-signed`, `inspect`, `status`, `profile-status`).
+- Background Auto-Refresh login-item helper (`SMAppService` with `~/Library/LaunchAgents` fallback) with a 120-hour default refresh threshold, per-device locking, record revision checks, retry backoff, and Privacy Mode log masking.
+- Local arm64 DMG and PKG packaging with `SHA256SUMS` generation and automated bundle smoke checks.
+
+### Security
+
+- Encrypted vault (`AES-256-GCM`, `HKDF-SHA256` key derived from `IOPlatformUUID` and a per-vault salt) for account material, same-UID `0600` local IPC sockets, Apple-domain allow-list with bounded responses, atomic file exports, and archive path/ratio/size validation.
+- Dependency and license audit enforced with `cargo deny` (`serde_json` updated to `1.0.157`), `clippy::unwrap_used` and `clippy::expect_used` denied in production code, and repository hygiene checks blocking installers and signing material from git tracking.
+
+### Known limitations
+
+- Automated checks cover signing and daemon behavior with synthetic fixtures; live Apple accounts, physical devices, and Auto-Refresh across restarts are tracked in the [manual verification matrix](docs/manual-tests.md).
+- Local Mac install has not been verified on a SIP-enabled Mac.
+- Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
+
+[Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[1.0.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0

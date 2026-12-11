@@ -1,0 +1,27 @@
+[package]
+name = "ql-device"
+description = "iOS/iPadOS device transport (idevice/usbmuxd) and local Apple Silicon Mac wrapper."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+idevice.workspace = true
+libc.workspace = true
+plist.workspace = true
+ql-types = { path = "../ql-types" }
+serde.workspace = true
+tempfile = "3"
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
