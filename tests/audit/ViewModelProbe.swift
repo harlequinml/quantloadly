@@ -84,6 +84,10 @@ enum ViewModelProbe {
     @MainActor
     private static func checkLogPrivacy(_ model: AppViewModel) throws {
         let sensitive = "📱 fixture@example.invalid 12345678-0123456789abcdef token: fixture-key /Users/fixture/Demo.ipa"
+        let path = "/Users/fixture/Library/Application Support/Папка с пробелом/Имя IPA.ipa"
+        guard AppViewModel.redactSensitiveDiagnostic("Error " + path) == "Error [redacted]" else {
+            throw BehaviorMismatch("Diagnostic leaked a path with spaces")
+        }
         let masked = "📱 [redacted] [redacted] [redacted] [redacted]"
         let history = (0..<1_000).map { "\($0) \(sensitive)" }
         let maskedHistory = (0..<1_000).map { "\($0) \(masked)" }
@@ -176,6 +180,37 @@ enum ViewModelProbe {
             throw BehaviorMismatch("A late failure displaced the newer IPA")
         }
 
+        model.selectedDeviceUDID = "fixture"
+        model.installations = [InstallationDTO(
+            deviceUdid: "fixture", originalBundleId: "com.example.newest",
+            signedBundleId: "com.custom.installed", teamId: "TEAM", extensions: [:], version: "1", pending: false
+        )]
+        guard model.estimatedNewIDs == 0, model.finalBundleID == "com.custom.installed" else {
+            throw BehaviorMismatch("An update would allocate another App ID")
+        }
+        model.selectedTeamID = "OTHER"
+        guard model.blockingIssue != nil else { throw BehaviorMismatch("Team conflict was ignored") }
+        model.selectedTeamID = nil
+        model.installations = []
+        model.customName = "Edited"
+        model.customBundleId = "com.example.custom"
+        model.tweakPaths = ["/fixture.dylib"]
+        model.infoPlistEntries = [InfoPlistEntry(key: "Number", valueType: "Int", value: "oops")]
+        guard model.blockingIssue != nil else { throw BehaviorMismatch("Invalid integer allowed") }
+        await model.inspectIPA(url: newest)
+        guard model.showReuseEdits, model.modificationCount == 0 else {
+            throw BehaviorMismatch("Same-app edits applied without confirmation")
+        }
+        model.reusePackageEdits()
+        guard model.modificationCount == 4 else { throw BehaviorMismatch("Edits lost") }
+        await model.inspectIPA(url: directory.appendingPathComponent("different.ipa"))
+        guard model.preflight?.bundleId == "com.other", !model.showReuseEdits, model.modificationCount == 0 else {
+            throw BehaviorMismatch("Package edits leaked into another app")
+        }
+        guard !(await model.resetAnisette()), model.errorBanner != nil,
+              !model.installLogs.contains(where: { $0.contains("Anisette state reset") }) else {
+            throw BehaviorMismatch("Failed reset announced as success")
+        }
         await model.inspectIPA(url: directory.appendingPathComponent("invalid.ipa"))
         guard model.preflight == nil, model.errorBanner?.contains("fixture inspection failed") == true else {
             throw BehaviorMismatch("An invalid selection left a usable preflight report")
@@ -193,7 +228,7 @@ enum ViewModelProbe {
     @MainActor
     private static func checkAuthentication(_ model: AppViewModel, in directory: URL) async throws {
         let email = "fixture@example.invalid"
-        let blocked = await model.signInAppleID(email: email, password: "fixture", savePassword: false)
+        let blocked = await model.signInAppleID(email: email, password: "fixture")
         guard !blocked, model.pending2FASessionId == nil, model.authError?.contains("Remote Anisette") == true else {
             throw BehaviorMismatch("Sign-in should require consent")
         }
@@ -203,7 +238,7 @@ enum ViewModelProbe {
             throw BehaviorMismatch("Could not save Remote Anisette consent")
         }
         let signedIn = await model.signInAppleID(
-            email: email, password: "fixture", savePassword: false, preferSms: true
+            email: email, password: "fixture", preferSms: true
         )
         guard !signedIn, model.pending2FASessionId == "fixture-session", model.pending2FAMethod == "sms",
               model.selectedPhoneId == 7, model.smsStatusMessage != nil else {
@@ -239,7 +274,7 @@ enum ViewModelProbe {
         }
 
         let secondLogin = await model.signInAppleID(
-            email: email, password: "fixture", savePassword: false, preferSms: true
+            email: email, password: "fixture", preferSms: true
         )
         guard !secondLogin, model.pending2FASessionId == "fixture-session-2" else {
             throw BehaviorMismatch("Sign-in did not recover after the expired challenge")

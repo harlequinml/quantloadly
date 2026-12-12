@@ -12,7 +12,7 @@ The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded 
 | Area | Methods |
 |---|---|
 | Daemon | `daemon.hello`, `daemon.ping` |
-| Devices | `devices.list`, `devices.apps.list`, `devices.pairing.export`, `devices.pairing.inject`, `device.syslog.start`, `device.syslog.stop` |
+| Devices | `devices.list`, `devices.watch`, `devices.apps.list`, `devices.pairing.export`, `devices.pairing.inject`, `device.syslog.start`, `device.syslog.stop` |
 | Accounts | `accounts.list`, `accounts.teams`, `accounts.add`, `accounts.signOut`, `accounts.remove`, `accounts.login`, `accounts.requestSms2fa`, `accounts.submit2fa`, `accounts.cancel2fa` |
 | IPA and jobs | `ipa.inspect`, `job.start`, `job.status`, `job.cancel` |
 | Managed apps | `apps.list`, `apps.setAutoRefresh`, `apps.remove`, `refresh.now` |
@@ -27,3 +27,13 @@ Job notifications include `job_id`, `stage`, `percent`, `message`, and `terminal
 `accounts.signOut` takes `apple_id` and removes its local login session while keeping the signing keys in the vault. `accounts.remove` also erases the local signing keys for that Apple ID.
 
 For device installation, use `pkcs12` with both `p12_path` and `mobileprovision_path`, or `apple_id_sideload` with an Apple ID. With Apple ID signing, `reuse_development_p12` selects an imported development key for the chosen team. The `ad_hoc_sign` mode does not use a configured P12. Signed export can use Ad Hoc, Apple ID, or a direct P12.
+
+## Installation and refresh extensions
+
+`daemon.hello` advertises `supports_install_identity`. The app falls back to its bundled daemon if an older socket service lacks this capability. Legacy `save_password` parameters are ignored.
+
+- `devices.watch` with boolean `enabled` controls a per-connection subscription. On `devices.changed`, refresh the snapshot with `devices.list`. Disconnect cancels the listener.
+- `job.start` accepts `expected_source_id` and `plugin_profiles` keyed by relative bundle path. `ipa.inspect` returns `has_embedded_profile` for each plugin. Presence alone does not establish validity.
+- `apps.list` returns `apps`, `installations` and the last 100 `history` entries. Managed rows include `effective_expiry`, `next_refresh`, and `cache_bytes`. Input paths and recipes remain in the daemon. Removing managed inputs preserves the signing identity.
+- `refresh.now` accepts a managed `app_id` and `force`. A no-op returns `started=false` and `waiting_for_device`. The terminal message counts refreshed, failed and skipped apps. A concurrent run returns `DEVICE_BUSY`. A pending or replaced source cannot be forced. The CLI returns a nonzero exit status for a partial run.
+- The helper reads `privacy_mode`, `notifications_enabled` and each row's `effective_expiry` from CLI status. Notifications default to off.

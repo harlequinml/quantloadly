@@ -2,20 +2,17 @@ import AppKit
 import Foundation
 
 extension AppViewModel {
-    private func buildJobParams(ipaPath: String, exportPath: String?, jobID: String) -> [String: Any] {
-        let selectedDevice = devices.first { $0.udid == selectedDeviceUDID }
-        let isLocalMac = selectedDevice?.connection == "local_mac"
-
+    private func packageRecipe() -> [String: Any] {
         var overrides: [String: Any] = [:]
         for entry in infoPlistEntries where !entry.key.isEmpty {
             switch entry.valueType {
             case "Bool": overrides[entry.key] = (entry.value.lowercased() == "true")
-            case "Int": overrides[entry.key] = Int(entry.value) ?? 0
+            case "Int": overrides[entry.key] = Int(entry.value)
             default: overrides[entry.key] = entry.value
             }
         }
 
-        let recipe: [String: Any] = [
+        return [
             "custom_name": customName.isEmpty ? NSNull() : customName,
             "custom_version": customVersion.isEmpty ? NSNull() : customVersion,
             "custom_bundle_id": customBundleId.isEmpty ? NSNull() : customBundleId,
@@ -29,6 +26,11 @@ extension AppViewModel {
             "hooking_runtime": hookingRuntime,
             "hooking_runtime_path": hookingRuntimePath.isEmpty ? NSNull() : hookingRuntimePath
         ]
+    }
+
+    private func buildJobParams(ipaPath: String, exportPath: String?, jobID: String) -> [String: Any] {
+        let selectedDevice = devices.first { $0.udid == selectedDeviceUDID }
+        let isLocalMac = selectedDevice?.connection == "local_mac"
 
         let export = signingMode == .exportIpa
         let useDevelopmentP12 = usesAppleID && reuseDevelopmentP12
@@ -37,6 +39,8 @@ extension AppViewModel {
         return [
             "client_job_id": jobID,
             "ipa_path": ipaPath,
+            "expected_source_id": preflight?.bundleId ?? "",
+            "plugin_profiles": directP12 ? pluginProfiles : [:],
             "target_udid": (export ? nil : selectedDeviceUDID) ?? NSNull(),
             "install_on_local_mac": !export && isLocalMac,
             "signing_mode": signingMode.rawValue,
@@ -49,7 +53,7 @@ extension AppViewModel {
             "reuse_development_p12": useDevelopmentP12,
             "mobileprovision_path": directP12 && !mobileprovisionPath.isEmpty ? mobileprovisionPath : NSNull(),
             "custom_entitlements_path": NSNull(),
-            "recipe": recipe,
+            "recipe": packageRecipe(),
             "auto_refresh": autoRefresh,
             "ignore_preflight_errors": settings.ignorePreflightErrors,
             "dynamic_upload": settings.dynamicUpload,
@@ -65,7 +69,9 @@ extension AppViewModel {
         let target = selectedDeviceUDID
         let mode = signingMode
         errorBanner = nil
+        if let issue = blockingIssue { errorBanner = issue; return }
         guard await validateSigningPrerequisites(for: ipaPath) else { return }
+        if let issue = blockingIssue { errorBanner = issue; return }
         var exportPath: String?
         if signingMode == .exportIpa {
             let panel = NSSavePanel()
@@ -110,7 +116,7 @@ extension AppViewModel {
         let startingExport = exportSigning
         if usesAppleID {
             guard selectedAppleId != nil else {
-                errorBanner = "Sign in with an Apple ID before starting"
+                errorBanner = String(localized: "Sign in with an Apple ID before starting")
                 return false
             }
             if developerTeams.isEmpty { await loadDeveloperTeams() }
@@ -120,18 +126,18 @@ extension AppViewModel {
                 return false
             }
             guard selectedTeamID != nil else {
-                if errorBanner == nil { errorBanner = "Choose an Apple Developer team for this job" }
+                if errorBanner == nil { errorBanner = String(localized: "Choose an Apple Developer team for this job") }
                 return false
             }
         }
         let needsP12 = signingMode == .pkcs12 || (usesAppleID && reuseDevelopmentP12)
             || (signingMode == .exportIpa && exportSigned && exportSigning == .pkcs12)
         if needsP12 && p12Path.isEmpty {
-            errorBanner = "Choose a .p12 file in Settings"
+            errorBanner = String(localized: "Choose a .p12 file in Settings")
             return false
         }
         if signingMode == .pkcs12 && mobileprovisionPath.isEmpty {
-            errorBanner = "Choose a provisioning profile in Settings"
+            errorBanner = String(localized: "Choose a provisioning profile in Settings")
             return false
         }
         return true
@@ -139,18 +145,23 @@ extension AppViewModel {
 
     public func cancelActiveJob() async {
         guard let client, let jobId = activeJobId else { return }
-        _ = try? await client.cancelJob(id: jobId)
+        do {
+            guard try await client.cancelJob(id: jobId) else {
+                errorBanner = String(localized: "The job is no longer running.")
+                return
+            }
+        } catch { errorBanner = error.localizedDescription; return }
         appendLog("Requested cancellation for job \(jobId)")
     }
 
-    public func triggerRefreshNow(force: Bool = false, automatic: Bool = false) async {
+    public func triggerRefreshNow(force: Bool = false, automatic: Bool = false, appId: String? = nil) async {
         guard let client, !isJobBusy else { return }
         let requestID = beginJob()
         defer { finishJobStart(requestID) }
         await startListening(client: client)
         do {
             try recordJobSubmission(requestID.uuidString.lowercased())
-            let res = try await client.triggerRefreshNow(force: force, jobId: submittedJobId)
+            let res = try await client.triggerRefreshNow(force: force, jobId: submittedJobId, appId: appId)
             guard jobStartID == requestID else { return }
             let appsText = res.dueCount == 1 ? "1 app" : "\(res.dueCount) apps"
             if res.started == true, let jid = res.jobId {
@@ -159,6 +170,9 @@ extension AppViewModel {
             } else {
                 clearSavedJob()
                 if !automatic {
+                    errorBanner = res.waitingForDevice == true
+                        ? String(localized: "Connect the target iPhone or iPad.")
+                        : String(localized: "No eligible apps to refresh.")
                     appendLog("Background refresh check: \(appsText) due")
                 }
             }
@@ -267,7 +281,7 @@ extension AppViewModel {
         progressMessage = ""
         recoveryJobId = id
         activeJobId = nil
-        errorBanner = "The daemon connection was lost. Reconnect to recover the job status."
+        errorBanner = String(localized: "The daemon connection was lost. Reconnect to recover the job status.")
     }
 
     public func reconnectToJob() {
@@ -293,7 +307,7 @@ extension AppViewModel {
                 clearSavedJob()
                 recoveryJobId = nil
                 canCheckInstallation = true
-                errorBanner = "No status is available for this job. Check the device before retrying."
+                errorBanner = String(localized: "No status is available for this job. Check the device before retrying.")
             } catch {
                 if !Task.isCancelled { errorBanner = error.localizedDescription }
             }
@@ -322,7 +336,7 @@ extension AppViewModel {
             errorBanner = note.message
         } else {
             errorBanner = nil
-            if recoveryJobId != nil {
+            if recoveryJobId != nil || note.message.hasPrefix("Refreshed ") {
                 recoveredJobResult = note.message
             }
         }

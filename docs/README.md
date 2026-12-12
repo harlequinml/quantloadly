@@ -37,4 +37,4 @@ These records describe the original design choices. Each record notes how its de
 
 [English](../README.md) · [中文](i18n/README.zh-CN.md) · [繁體](i18n/README.zh-TW.md) · [日本語](i18n/README.ja.md) · [한국어](i18n/README.ko.md) · [Deutsch](i18n/README.de.md) · [Français](i18n/README.fr.md) · [Polski](i18n/README.pl.md) · [Português](i18n/README.pt-BR.md) · [Українська](i18n/README.uk.md) · [Русский](i18n/README.ru.md)
 
-The root README is the English source for the translated project overviews. Keep release details, the quick start, and verification statements in sync when editing it. The linked guides and the macOS interface are in English.
+The root README is the English source for the translated project overviews. Keep release details, the quick start, and verification statements in sync when editing it. A [Russian user guide](usage.ru.md) covers installation and recovery. The macOS interface includes a first set of Russian translations.

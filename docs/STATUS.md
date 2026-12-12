@@ -4,6 +4,10 @@
 
 [**v1.0.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v1.0.0.md) for the changes in that tag.
 
+## Changes after 1.0.0
+
+The local build remembers Apple signing identities across manual updates, including installations with Auto-Refresh off. The scheduler excludes replaced and unconfirmed installations. The GUI offers per-app refresh, IPA replacement, an estimate of new identifiers, storage usage, recent installation history, optional alerts and nested P12 profile selection. The published 1.0.0 artifacts predate these changes. See [manual checks for the new build](manual-tests.md#update-acceptance).
+
 Automated tests cover log privacy, Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
 
 ## Compatibility and verification
@@ -19,7 +23,7 @@ The app targets Apple Silicon and macOS 14 or later. The documented local build 
 | Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Background notification delivery across configurations |
 | Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Runtime coverage across the supported OS range |
 
-The macOS UI is English. Localized README files cover the repository overview. Sparkle, app UI localization, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
+The working tree includes a Russian string catalog for the main flows, settings, common errors and helper. Some diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
 
 ## Automated checks
 
@@ -32,3 +36,21 @@ The macOS UI is English. Localized README files cover the repository overview. S
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of the update
+
+On 2026-12-13 the working tree based on `d8c9758` passed 145 Rust tests, 14 Swift IPC tests and 15 bundle checks on macOS 27.2.1 arm64. Debug and Release signatures, installer checksums, Clippy, formatting and repository hygiene passed. SwiftLint reported nine file-length warnings. Cargo Deny passed under the existing policy with 31 duplicate-version and nine wildcard warnings. The optional Keychain feature compiled separately.
+
+The release binary in an isolated profile detected a paired device over Wi-Fi. The IPC service acknowledged device subscription and cancellation and exited cleanly. No physical installation, account login, live App ID change, notification delivery, login registration or reboot was performed. The registration and replacement tests use fixtures. The existing manual record predates this build.
+
+### Archive measurement
+
+The release-mode [measurement example](../crates/ql-ipa/examples/measure_archive.rs) unpacked a synthetic stored ZIP containing one 512 MiB random asset, then either repacked and read the output or streamed the original asset into a discard callback. Three alternating runs used 1 MiB chunks. The median elapsed time from `/usr/bin/time -l` was 0.27 s for standard and 0.18 s for streaming. Peak resident memory was 3,457,024 and 4,587,520 bytes respectively. Temporary payloads occupied about 1,024 and 512 MiB respectively, excluding the original archive, small metadata files and filesystem overhead. These results exclude signing, networking and device installation.
+
+To reproduce, create a synthetic IPA with `Payload/Demo.app/Info.plist` and an uncompressed 512 MiB `Payload/Demo.app/Assets.car`. Run the following in the checkout.
+
+```sh
+cargo build --locked --release -p ql-ipa --example measure_archive
+/usr/bin/time -l target/release/examples/measure_archive standard sample.ipa
+/usr/bin/time -l target/release/examples/measure_archive streaming sample.ipa
+```

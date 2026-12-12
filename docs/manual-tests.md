@@ -22,3 +22,17 @@ The maintainer reports a passing run on a clean Mac with SIP and Gatekeeper enab
 | Imported profiles and signing | Use authorized P12 material and Apple-issued profiles for a test app with extensions. Exercise missing and expired profiles, a tampered CMS envelope, wrong certificate, wrong device, and App ID/entitlement mismatch. Verify nested signatures and install on the intended test device. | Signing rejects missing or incompatible material. The OS accepts the correct build with its nested bundles. CMS signature and Apple-root chain verification are implemented and covered by synthetic vectors; the maintainer also verified a positive case with real Apple-issued material. |
 | Vault migration and device binding | Start from a build with the legacy vault, sign in, then run the new build. Inspect `.vault_key` (`QLVK2` prefix, mode `0600`) and confirm the session still works. Copy the Quantloadly application-support directory to another Mac and try to read the session there. | The legacy vault migrates in place without losing sessions and the key file contains only the public salt; the copied vault cannot be decrypted on another Mac; a damaged or oversized vault is rejected without replacing the previous one. |
 | Ad-hoc release artifacts | Build with `just release-local`, inspect the app and PKG payload, run `hdiutil verify`, and calculate SHA-256 checksums. | Verify the ad-hoc signature of the app inside both unsigned, unnotarized installers and compare digests with the published checksums. |
+
+## Update acceptance
+
+Use a new row per attempt. Keep the test model generic and omit identifiers. Previous maintainer observations above apply to an earlier build. These physical-device scenarios remain open for this build.
+
+| Commit and build | macOS / SIP | iOS and model | Connection | Case | Expiry before and after | App ID count delta | Data marker and result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Pending | | | | | | | |
+
+1. Sign a test app and extension with a custom ID on USB. Record a marker in its container. Install the next version without entering the custom ID. Check the marker, one app icon, unchanged registered IDs and the displayed deadline. Repeat after restart with Auto-Refresh off and on. Add a new extension and verify the estimate changes by one.
+2. Attempt the update with another team. Verify refusal before registration. Try two devices and verify their refresh schedules independently.
+3. Switch USB to Wi-Fi, reboot, leave the GUI closed, verify renewal and check the marker. Expire a test session, sign in again, and verify only one alert per event. Test a cold launch with scheduling off and login registration off, then enable each control separately.
+4. Disconnect during upload, then separately after the install command. Check the first keeps the earlier schedule. For the second, inspect the device before manually reconciling. Verify neither the scheduler nor Refresh all can select the previous IPA.
+5. Check macOS 14, a previous database and vault, nested P12 profiles, and the experimental Local Mac wrapper on a SIP-enabled test Mac. Verify the Russian layout at the minimum window size.

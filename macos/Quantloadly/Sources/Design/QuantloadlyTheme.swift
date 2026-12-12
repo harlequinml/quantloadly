@@ -246,11 +246,12 @@ public enum QLFormat {
         return ("Expires in \(days) days", .neutral)
     }
 
-    public static func expiryFraction(for isoString: String) -> Double {
+    public static func expiryFraction(for isoString: String, from start: String? = nil) -> Double {
         guard let expiryDate = parseISO8601(isoString) else { return 0 }
         let remaining = expiryDate.timeIntervalSinceNow
         guard remaining > 0 else { return 0 }
-        return min(1.0, max(0.0, remaining / (7.0 * 86_400.0)))
+        guard let start = start.flatMap(parseISO8601) else { return 1 }
+        return min(1, remaining / max(1, expiryDate.timeIntervalSince(start)))
     }
 
     public static func formattedLocalRefresh(_ isoString: String) -> String? {
@@ -302,10 +303,10 @@ public struct QLSettingsRow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .center, spacing: QLSpacing.md) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(NSLocalizedString(title, comment: ""))
                     .font(QLType.body)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(NSLocalizedString(subtitle, comment: ""))
                         .font(QLType.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -344,7 +345,7 @@ public struct QLSettingsSection<HeaderTrailing: View, Content: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: QLSpacing.sm) {
             HStack(alignment: .center, spacing: QLSpacing.sm) {
-                Text(title)
+                Text(NSLocalizedString(title, comment: ""))
                     .font(QLType.sectionTitle)
                     .padding(.leading, QLSpacing.xs)
                 Spacer()
@@ -355,7 +356,7 @@ public struct QLSettingsSection<HeaderTrailing: View, Content: View>: View {
             }
             .qlCard(padding: 0, radius: QLRadius.card)
             if let footer, !footer.isEmpty {
-                Text(footer)
+                Text(NSLocalizedString(footer, comment: ""))
                     .font(QLType.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

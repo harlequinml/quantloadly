@@ -7,6 +7,7 @@ public struct DevicesAndAppsView: View {
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
     @State private var selectedTab: Int = 0
+    @State private var removal: ManagedAppDTO?
     @State var searchText: String = ""
 
     public init(vm: AppViewModel, isEmbedded: Bool = true) {
@@ -49,6 +50,8 @@ public struct DevicesAndAppsView: View {
                 managedAppsTab
             } else if selectedTab == 1 {
                 installedOnDeviceTab
+            } else if selectedTab == 3 {
+                historyTab
             } else {
                 pairingTab
             }
@@ -73,6 +76,18 @@ public struct DevicesAndAppsView: View {
         .task {
             await vm.refreshAll()
             await vm.loadInstalledDeviceApps()
+        }
+        .onChange(of: vm.selectedDeviceUDID) { _, _ in
+            vm.installedDeviceApps = []
+            if selectedTab == 1 { Task { await vm.loadInstalledDeviceApps() } }
+        }
+        .alert("Remove saved IPA and modifications?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { app in
+            Button("Remove", role: .destructive) { Task { await vm.removeManagedApp(id: app.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This may be the only saved copy. The installed app and its Bundle ID will be kept.")
         }
         .onChange(of: selectedTab) { _, tab in
             if tab == 1 {
@@ -105,6 +120,7 @@ public struct DevicesAndAppsView: View {
                         .tag(0)
                     Text("Installed").tag(1)
                     Text("Pairing").tag(2)
+                    Text("History").tag(3)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -148,6 +164,21 @@ public struct DevicesAndAppsView: View {
         .padding(.vertical, QLSpacing.md)
     }
 
+    private var historyTab: some View {
+        ScrollView {
+            QLSettingsContainer {
+                QLSettingsSection("Installation history") {
+                    if vm.history.isEmpty { Text("No installations recorded").padding() }
+                    ForEach(vm.history) { item in
+                        QLSettingsRow(vm.redactDiagnostic(item.message), subtitle: QLFormat.formattedLocalRefresh(item.ts)) {
+                            Text(LocalizedStringKey(item.outcome)).font(QLType.caption)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var managedAppsTab: some View {
         ScrollView {
             QLSettingsContainer {
@@ -164,6 +195,11 @@ public struct DevicesAndAppsView: View {
                     QLRecoveryNoticeBar(vm: vm)
                 }
 
+                if !vm.managedApps.isEmpty {
+                    let bytes = vm.managedApps.reduce(Int64.zero) { $0 + ($1.cacheBytes ?? 0) }
+                    Text("Saved files: \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+                        .font(QLType.caption).foregroundStyle(.secondary)
+                }
                 QLSettingsSection("Managed apps") {
                     managedAppsHeaderTrailing
                 } content: {
@@ -213,7 +249,7 @@ public struct DevicesAndAppsView: View {
                 QLEmptyIconWell(.refresh)
                 Text("No managed apps")
                     .font(QLType.bodyMedium)
-                Text("Apps installed with Auto-Refresh appear here with 7-day signing countdowns")
+                Text("Apps installed with Auto-Refresh appear here with their signing deadlines")
                     .font(QLType.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -273,19 +309,41 @@ public struct DevicesAndAppsView: View {
                 .font(QLType.mono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            if let date = app.nextRefresh.flatMap(QLFormat.parseISO8601) {
+                Text("Next check: \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(QLType.caption).foregroundStyle(.secondary)
+            }
+            appActions(app, connected: connected)
             if let err = app.lastError, !err.isEmpty {
-                Text(err)
+                Text(vm.redactDiagnostic(err))
                     .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .help(err)
+                    .help(vm.redactDiagnostic(err))
             }
         }
     }
 
+    private func appActions(_ app: ManagedAppDTO, connected: Bool) -> some View {
+        HStack {
+            if app.status == "needs_reauth" {
+                Button("Sign in again") { vm.reauthenticate = app.appleId }
+            } else if app.status == "active" && app.autoRefresh {
+                Button("Refresh") { Task { await vm.triggerRefreshNow(force: true, appId: app.id) } }
+                    .disabled(!connected || vm.isJobBusy)
+            }
+            Button("Replace IPA…") { vm.replaceSource(app) }.disabled(vm.isJobBusy || !connected)
+            if let bytes = app.cacheBytes {
+                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    .font(QLType.caption).foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.small)
+    }
+
     private func managedAppTrailing(_ app: ManagedAppDTO) -> some View {
-        let expiry = QLFormat.expiryInfo(for: app.profileExpiresAt)
+        let expiry = QLFormat.expiryInfo(for: app.expiry)
         let expiryColor: Color = expiry.tone == .neutral
             ? .primary
             : QLPalette.toneColor(expiry.tone, for: colorScheme)
@@ -297,7 +355,7 @@ public struct DevicesAndAppsView: View {
                     .monospacedDigit()
                     .foregroundStyle(expiryColor)
                 QLLifespanBar(
-                    fraction: QLFormat.expiryFraction(for: app.profileExpiresAt),
+                    fraction: QLFormat.expiryFraction(for: app.expiry, from: app.lastRefreshedAt),
                     tone: expiry.tone
                 )
                 if let refreshed = app.lastRefreshedAt, let local = QLFormat.formattedLocalRefresh(refreshed) {
@@ -320,10 +378,11 @@ public struct DevicesAndAppsView: View {
             ))
             .toggleStyle(.switch)
             .labelsHidden()
+            .disabled(["replaced", "pending"].contains(app.status) || vm.isJobBusy)
             .help("Enable Auto-Refresh for \(app.appName)")
 
             QLIconButton(icon: .trash, isDestructive: true, help: "Remove from Auto-Refresh") {
-                Task { await vm.removeManagedApp(id: app.id) }
+                removal = app
             }
         }
     }

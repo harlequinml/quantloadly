@@ -1,4 +1,4 @@
-//! SQLite (WAL) state store and macOS Keychain secret storage (`zeroize`-backed).
+//! SQLite (WAL) state store and device-bound vault (`zeroize`-backed).
 
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -12,10 +12,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2_v10::{Digest, Sha256};
 
+mod installs;
+pub use installs::{HistoryEntry, Installation, from_managed};
 mod vault;
 pub use vault::LocalVaultSecretStore;
 
-/// Secret storage abstraction (Keychain in production, in-memory in tests).
+/// Secret storage abstraction (local vault in production, in-memory in tests).
 pub trait SecretStore: Send + Sync {
     fn get_secret(&self, service: &str, account: &str) -> Result<Option<SecretString>, QlError>;
     fn set_secret(&self, service: &str, account: &str, value: &SecretString)
@@ -23,71 +25,85 @@ pub trait SecretStore: Send + Sync {
     fn delete_secret(&self, service: &str, account: &str) -> Result<(), QlError>;
 }
 
-/// Native macOS Security.framework Keychain implementation.
-#[derive(Debug, Default, Clone)]
-pub struct KeychainSecretStore;
+/// Optional compatibility adapter. Production uses LocalVaultSecretStore.
+#[cfg(feature = "keychain")]
+mod keychain {
+    use super::*;
+    /// Native macOS Security.framework Keychain implementation.
+    #[derive(Debug, Default, Clone)]
+    pub struct KeychainSecretStore;
 
-impl SecretStore for KeychainSecretStore {
-    fn get_secret(&self, service: &str, account: &str) -> Result<Option<SecretString>, QlError> {
-        match security_framework::passwords::get_generic_password(service, account) {
-            Ok(bytes) => {
-                let s = String::from_utf8(bytes).map_err(|e| {
+    impl SecretStore for KeychainSecretStore {
+        fn get_secret(
+            &self,
+            service: &str,
+            account: &str,
+        ) -> Result<Option<SecretString>, QlError> {
+            match security_framework::passwords::get_generic_password(service, account) {
+                Ok(bytes) => {
+                    let s = String::from_utf8(bytes).map_err(|e| {
+                        QlError::new(
+                            ErrorCode::EnvKeychainLocked,
+                            format!("keychain secret is not valid UTF-8: {e}"),
+                            false,
+                        )
+                    })?;
+                    Ok(Some(SecretString::new(s)))
+                }
+                Err(e) => {
+                    let code = e.code();
+                    // errSecItemNotFound = -25300
+                    if code == -25300 {
+                        return Ok(None);
+                    }
+                    Err(QlError::new(
+                        ErrorCode::EnvKeychainLocked,
+                        format!("keychain read failed (OSStatus {code}): {e}"),
+                        true,
+                    ))
+                }
+            }
+        }
+
+        fn set_secret(
+            &self,
+            service: &str,
+            account: &str,
+            value: &SecretString,
+        ) -> Result<(), QlError> {
+            let bytes = value.expose().as_bytes();
+            if security_framework::passwords::set_generic_password(service, account, bytes).is_ok()
+            {
+                return Ok(());
+            }
+            // Retry once after deleting any stale entry (e.g. ad-hoc signature CDHash changed across builds).
+            let _ = security_framework::passwords::delete_generic_password(service, account);
+            security_framework::passwords::set_generic_password(service, account, bytes).map_err(
+                |e| {
                     QlError::new(
                         ErrorCode::EnvKeychainLocked,
-                        format!("keychain secret is not valid UTF-8: {e}"),
-                        false,
+                        format!("keychain write failed (OSStatus {}): {e}", e.code()),
+                        true,
                     )
-                })?;
-                Ok(Some(SecretString::new(s)))
-            }
-            Err(e) => {
-                let code = e.code();
-                // errSecItemNotFound = -25300
-                if code == -25300 {
-                    return Ok(None);
-                }
-                Err(QlError::new(
-                    ErrorCode::EnvKeychainLocked,
-                    format!("keychain read failed (OSStatus {code}): {e}"),
-                    true,
-                ))
-            }
-        }
-    }
-
-    fn set_secret(
-        &self,
-        service: &str,
-        account: &str,
-        value: &SecretString,
-    ) -> Result<(), QlError> {
-        let bytes = value.expose().as_bytes();
-        if security_framework::passwords::set_generic_password(service, account, bytes).is_ok() {
-            return Ok(());
-        }
-        // Retry once after deleting any stale entry (e.g. ad-hoc signature CDHash changed across builds).
-        let _ = security_framework::passwords::delete_generic_password(service, account);
-        security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| {
-            QlError::new(
-                ErrorCode::EnvKeychainLocked,
-                format!("keychain write failed (OSStatus {}): {e}", e.code()),
-                true,
+                },
             )
-        })
-    }
+        }
 
-    fn delete_secret(&self, service: &str, account: &str) -> Result<(), QlError> {
-        match security_framework::passwords::delete_generic_password(service, account) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(e) => Err(QlError::new(
-                ErrorCode::EnvKeychainLocked,
-                format!("keychain delete failed: {e}"),
-                true,
-            )),
+        fn delete_secret(&self, service: &str, account: &str) -> Result<(), QlError> {
+            match security_framework::passwords::delete_generic_password(service, account) {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == -25300 => Ok(()),
+                Err(e) => Err(QlError::new(
+                    ErrorCode::EnvKeychainLocked,
+                    format!("keychain delete failed: {e}"),
+                    true,
+                )),
+            }
         }
     }
 }
+#[cfg(feature = "keychain")]
+pub use keychain::KeychainSecretStore;
 
 /// In-memory secret store for deterministic CI tests.
 #[derive(Debug, Default)]
@@ -504,12 +520,24 @@ impl StateStore {
 
     pub fn set_managed_app_auto_refresh(&self, id: &str, enabled: bool) -> Result<(), QlError> {
         let conn = self.lock()?;
-        conn.execute(
-            "UPDATE managed_apps SET auto_refresh = ?1, revision = LOWER(HEX(RANDOMBLOB(16)))
-             WHERE id = ?2 AND auto_refresh != ?1",
-            params![i64::from(enabled), id],
-        )
-        .map_err(map_sql_err)?;
+        let changed = conn
+            .execute(
+                "UPDATE managed_apps SET auto_refresh = ?1, revision = LOWER(HEX(RANDOMBLOB(16)))
+             WHERE id = ?2 AND auto_refresh != ?1 AND status != 'replaced'",
+                params![i64::from(enabled), id],
+            )
+            .map_err(map_sql_err)?;
+        if changed == 0
+            && !conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM managed_apps WHERE id=?1 AND auto_refresh=?2)",
+                    params![id, i64::from(enabled)],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(map_sql_err)?
+        {
+            return Err(managed_app_changed());
+        }
         Ok(())
     }
 
@@ -533,6 +561,18 @@ impl StateStore {
             )
             .optional()
             .map_err(map_sql_err)?;
+        // A legacy database may have only the managed record. Removing its
+        // cached inputs must not forget a custom signing identity.
+        if let Some(app) = &record {
+            tx.execute(
+                "INSERT OR IGNORE INTO settings(key,value_json) VALUES (?1,?2)",
+                params![
+                    installs::key(&app.device_udid, &app.signed_bundle_id),
+                    serde_json::to_string(&from_managed(app)).map_err(state_io_error)?
+                ],
+            )
+            .map_err(map_sql_err)?;
+        }
         tx.execute(
             "DELETE FROM settings WHERE key = ?1",
             params![format!("refresh_retry:{id}")],
@@ -1145,6 +1185,30 @@ mod tests {
             .unwrap();
         assert!(store.list_managed_apps().is_err());
     }
+    #[test]
+    fn failed_publication_keeps_pending_and_prevents_use_of_stale_source() {
+        let store = StateStore::open_in_memory().unwrap();
+        let app = managed_app_fixture(Utc::now());
+        store.upsert_managed_app(&app).unwrap();
+        let identity = from_managed(&app);
+        store.begin_install(&identity).unwrap();
+        store.lock().unwrap().execute_batch(
+            "CREATE TRIGGER interrupt_update BEFORE UPDATE ON managed_apps BEGIN SELECT RAISE(ABORT,'fixture'); END;"
+        ).unwrap();
+        assert!(store.commit_install(&identity, false).is_err());
+        assert!(store.install_pending(&app).unwrap());
+        assert_eq!(store.managed_app(&app.id).unwrap(), Some(app));
+    }
+
+    #[test]
+    fn deleting_legacy_inputs_preserves_the_original_signing_identity() {
+        let store = StateStore::open_in_memory().unwrap();
+        let app = managed_app_fixture(Utc::now());
+        store.upsert_managed_app(&app).unwrap();
+        store.take_managed_app(&app.id).unwrap();
+        assert_eq!(store.installations().unwrap(), vec![from_managed(&app)]);
+    }
+
     #[test]
     fn refresh_reservation_is_shared_across_state_connections() {
         let directory = tempfile::tempdir().unwrap();

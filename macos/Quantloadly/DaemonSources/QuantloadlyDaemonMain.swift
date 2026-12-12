@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import os
+import UserNotifications
 
 private struct DaemonDeviceDTO: Decodable, Sendable {
     let udid: String; let name: String; let connection: String
@@ -9,10 +10,12 @@ private struct DaemonDeviceDTO: Decodable, Sendable {
 private struct DaemonManagedAppDTO: Decodable, Sendable {
     let id: String; let deviceUdid: String; let appName: String
     let profileExpiresAt: String; let autoRefresh: Bool; let status: String
+    let effectiveExpiry: String?
     let inputUnavailable: Bool?; let lastError: String?
     enum CodingKeys: String, CodingKey {
         case id, status; case deviceUdid = "device_udid"; case appName = "app_name"
         case profileExpiresAt = "profile_expires_at"; case autoRefresh = "auto_refresh"
+        case effectiveExpiry = "effective_expiry"
         case inputUnavailable = "input_unavailable"; case lastError = "last_error"
     }
 }
@@ -20,6 +23,8 @@ private struct DaemonManagedAppDTO: Decodable, Sendable {
 private struct DaemonStatusSnapshot: Decodable, Sendable {
     let autoRefreshEnabled: Bool; let refreshIntervalMinutes: Int?; let refreshWindowHours: Int
     let dueConnectedCount: Int; let showMenuBarIcon: Bool?
+    let privacyMode: Bool?
+    let notificationsEnabled: Bool?
     let deviceDiscoveryFailed: Bool?
     let devices: [DaemonDeviceDTO]; let managedApps: [DaemonManagedAppDTO]
     enum CodingKeys: String, CodingKey {
@@ -27,6 +32,8 @@ private struct DaemonStatusSnapshot: Decodable, Sendable {
         case refreshIntervalMinutes = "refresh_interval_minutes"; case refreshWindowHours = "refresh_window_hours"
         case dueConnectedCount = "due_connected_count"; case showMenuBarIcon = "show_menu_bar_icon"
         case managedApps = "managed_apps"
+        case privacyMode = "privacy_mode"
+        case notificationsEnabled = "notifications_enabled"
         case deviceDiscoveryFailed = "device_discovery_failed"
     }
 }
@@ -41,6 +48,8 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     private var isRefreshing = false
     private var statusFailure: String?
     private var refreshFailure: String?
+    private var lastSummary: String?
+    private var checkingNotifications = false
     private var statusRequest = 0
     private var pollTask: Task<Void, Never>?
     private var settingsUpdate: Task<Void, Never>?
@@ -217,6 +226,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         if output.status == 0, !output.timedOut,
            let decoded = try? JSONDecoder().decode(DaemonStatusSnapshot.self, from: output.stdout) {
             snapshot = decoded
+            Task { await self.notifyIfNeeded(decoded) }
             statusFailure = nil
             return true
         }
@@ -224,6 +234,39 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         reportFailure(message, output)
         statusFailure = message
         return false
+    }
+
+    private func notifyIfNeeded(_ status: DaemonStatusSnapshot) async {
+        guard status.notificationsEnabled == true, status.autoRefreshEnabled, !checkingNotifications else { return }
+        checkingNotifications = true
+        defer { checkingNotifications = false }
+        let center = UNUserNotificationCenter.current()
+        let defaults = UserDefaults.standard
+        for app in status.managedApps where app.autoRefresh {
+            let key = "refreshAlert." + app.id
+            let expiry = app.effectiveExpiry ?? app.profileExpiresAt
+            let needsAction = app.status != "active" || app.inputUnavailable == true || app.lastError != nil
+            let deadline = parseDate(expiry)?.timeIntervalSinceNow ?? .infinity
+            guard needsAction || deadline < 86_400 else {
+                defaults.removeObject(forKey: key)
+                continue
+            }
+            let event = expiry + (needsAction ? ".action." + app.status : ".expiry")
+            guard defaults.string(forKey: key) != event else { continue }
+            do {
+                guard try await center.requestAuthorization(options: [.alert]),
+                      snapshot?.notificationsEnabled == true, snapshot?.autoRefreshEnabled == true else { return }
+                let content = UNMutableNotificationContent()
+                content.title = "Quantloadly"
+                content.body = needsAction
+                    ? String(localized: "Auto-Refresh needs attention. Open Quantloadly for details.")
+                    : String(localized: "An app needs renewal within 24 hours. Connect your device.")
+                try await center.add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+                defaults.set(event, forKey: key)
+            } catch {
+                logger.error("Refresh notification unavailable")
+            }
+        }
     }
 
     private func runRefresh(force: Bool) async {
@@ -239,10 +282,13 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         let output = await runner.run(
             binaryPath: quantloadlydPath, arguments: args, timeout: 30 * 60, trackAsRefresh: true
         )
+        lastSummary = String(data: output.stdout, encoding: .utf8)?
+            .split(separator: "\n").last(where: { $0.hasPrefix("Refreshed ") }).map(String.init)
         if output.timedOut || output.status != 0 {
-            let message = output.timedOut ? "Refresh timed out. Check the app on your device." : "Auto-Refresh failed"
+            let message = output.timedOut ? "Refresh timed out. Check the app on your device." : String(localized: "Auto-Refresh failed")
             reportFailure(message, output)
-            refreshFailure = message
+            let busy = String(data: output.stderr, encoding: .utf8)?.contains("already running") == true
+            refreshFailure = busy ? String(localized: "Auto-Refresh is already running.") : message
         }
         await fetchStatus()
     }
@@ -273,18 +319,23 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
             }
         }
 
+        if let lastSummary {
+            let item = NSMenuItem(title: lastSummary, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
         let scheduleItem = NSMenuItem(title: scheduleTitle(), action: nil, keyEquivalent: "")
         scheduleItem.isEnabled = false
         menu.addItem(scheduleItem)
 
         menu.addItem(.separator())
 
-        let openItem = NSMenuItem(title: "Open Quantloadly", action: #selector(handleOpenQuantloadly), keyEquivalent: "")
+        let openItem = NSMenuItem(title: String(localized: "Open Quantloadly"), action: #selector(handleOpenQuantloadly), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
         let refreshItem = NSMenuItem(
-            title: isRefreshing ? "Refreshing…" : "Refresh all now",
+            title: isRefreshing ? String(localized: "Refreshing…") : String(localized: "Refresh all now"),
             action: #selector(handleRefreshNow),
             keyEquivalent: ""
         )
@@ -294,7 +345,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit Auto-Refresh helper", action: #selector(handleQuit), keyEquivalent: "")
+        let quitItem = NSMenuItem(title: String(localized: "Quit Auto-Refresh helper"), action: #selector(handleQuit), keyEquivalent: "")
         quitItem.target = self
         menu.addItem(quitItem)
     }
@@ -310,23 +361,24 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
 
     private func statusHeaderTitle() -> String {
         if isRefreshing {
-            return "Refreshing apps…"
+            return String(localized: "Refreshing apps…")
         }
         if let failure = statusFailure ?? refreshFailure { return failure }
-        if snapshot?.deviceDiscoveryFailed == true { return "Device discovery unavailable" }
+        if snapshot?.deviceDiscoveryFailed == true { return String(localized: "Device discovery unavailable") }
         if let dev = snapshot?.devices.first {
-            return "\(dev.name) · \(connectionLabel(dev.connection))"
+            let name = snapshot?.privacyMode == true ? "iPhone / iPad" : dev.name
+            return "\(name) · \(connectionLabel(dev.connection))"
         }
-        return "Waiting for iPhone or iPad…"
+        return String(localized: "Waiting for iPhone or iPad…")
     }
 
     private func scheduleTitle() -> String {
-        if statusFailure != nil { return "Open Quantloadly for details" }
+        if statusFailure != nil { return String(localized: "Open Quantloadly for details") }
         guard let snap = snapshot else {
-            return "Auto-Refresh: Checking…"
+            return String(localized: "Auto-Refresh: Checking…")
         }
         guard snap.autoRefreshEnabled else {
-            return "Auto-Refresh: Disabled"
+            return String(localized: "Auto-Refresh: Disabled")
         }
         if let mins = snap.refreshIntervalMinutes {
             return "Auto-Refresh: Every \(mins) min"
@@ -339,31 +391,39 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
             return false
         }
         let connectedUDIDs = Set(snap.devices.map(\.udid))
-        return snap.managedApps.contains { $0.autoRefresh && $0.status != "needs_reauth" && $0.status != "fatal_error"
+        return snap.managedApps.contains { $0.autoRefresh && $0.status == "active"
                 && $0.inputUnavailable != true && connectedUDIDs.contains($0.deviceUdid) }
     }
 
     private func refreshStatus(for app: DaemonManagedAppDTO) -> String {
-        if !app.autoRefresh || snapshot?.autoRefreshEnabled == false { return expiryLabel(for: app.profileExpiresAt) }
-        if app.status == "needs_reauth" { return "Sign in again in Quantloadly" }
+        if app.status == "pending" { return String(localized: "Check the installed version on your device.") }
+        if app.status == "replaced" { return String(localized: "Saved IPA replaced. Refresh paused.") }
+        if !app.autoRefresh || snapshot?.autoRefreshEnabled == false {
+            return expiryLabel(for: app.effectiveExpiry ?? app.profileExpiresAt)
+        }
+        if app.status == "needs_reauth" { return String(localized: "Sign in again in Quantloadly") }
         if app.inputUnavailable == true { return "Source IPA unavailable. Install it again in Quantloadly." }
-        if app.status == "fatal_error" { return "Refresh paused. See details in Quantloadly." }
+        if app.status == "fatal_error" { return String(localized: "Refresh paused. See details in Quantloadly.") }
         if snapshot?.deviceDiscoveryFailed == true { return "Device status unavailable" }
         if snapshot?.devices.contains(where: { $0.udid == app.deviceUdid }) != true {
-            return "Connect the iPhone or iPad"
+            return String(localized: "Connect the iPhone or iPad")
         }
         if app.lastError != nil { return "Refresh failed. See details in Quantloadly." }
-        return expiryLabel(for: app.profileExpiresAt)
+        return expiryLabel(for: app.effectiveExpiry ?? app.profileExpiresAt)
+    }
+
+    private func parseDate(_ isoString: String) -> Date? {
+        let withFrac = ISO8601DateFormatter(); withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter(); standard.formatOptions = [.withInternetDateTime]
+        return withFrac.date(from: isoString) ?? standard.date(from: isoString)
     }
 
     private func expiryLabel(for isoString: String) -> String {
-        let withFrac = ISO8601DateFormatter(); withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standard = ISO8601DateFormatter(); standard.formatOptions = [.withInternetDateTime]
-        guard let date = withFrac.date(from: isoString) ?? standard.date(from: isoString) else {
+        guard let date = parseDate(isoString) else {
             return "Expires \(isoString.prefix(10))"
         }
         let remaining = date.timeIntervalSinceNow
-        if remaining <= 0 { return "Expired" }
+        if remaining <= 0 { return String(localized: "Expired") }
         if remaining < 86_400 {
             let hours = max(1, Int(ceil(remaining / 3600)))
             return hours == 1 ? "Expires in 1 hour" : "Expires in \(hours) hours"

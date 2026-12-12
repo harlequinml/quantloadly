@@ -14,11 +14,19 @@ For an iPhone or iPad, connect by USB first, unlock the device, and accept its t
 | **Ad-hoc sign** | Apply an ad-hoc signature for local use. Use Apple ID or P12 provisioning to sign for iPhone or iPad. |
 | **Export IPA** | Save the processed IPA instead of installing it. Enable **Sign exported IPA** and choose **Export identity** when you need a new signature. |
 
-Use **Local Mac** as the target for a compatible Apple Silicon iOS app. This creates a wrapper on the Mac. Check [implementation status](STATUS.md) for the remaining SIP-enabled verification.
+Use the experimental **Local Mac** target for a compatible Apple Silicon iOS app. This creates a wrapper on the Mac. Check [implementation status](STATUS.md) for the remaining SIP-enabled verification.
+
+## Update an existing installation
+
+Choose the same device, original IPA bundle identifier and Apple Developer team. The review shows the signed identifier and an estimate of new App IDs. Clear a conflicting manual ID. Quantloadly reuses the stored identifier, including a custom one, and restores extension IDs by relative bundle path. New extensions and identifiers absent from Apple's current list can require registration. Only Apple can confirm available slots.
+
+**Replace IPA…** checks the original ID, opens Sideload and enables refresh for the new source. Review the settings and complete the installation. A failed transfer leaves the old source available. If the outcome is uncertain, check the installed version first. A manual reinstall of the correct version reconciles the local record. **Normal install** preserves the original bytes. For P12 signing choose missing extension profiles in Review. Profiles must cover the installed IDs.
 
 ## Set up Auto-Refresh
 
 Enable **Settings → Auto-Refresh → Enable Auto-Refresh** and keep refresh enabled for the managed app. Use **Register** in Settings if the background services are inactive. Approve them under **System Settings → General → Login Items** if macOS requests approval. The helper can check eligible apps after you close the GUI. The target device must be reachable when a refresh runs.
+
+Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks periodically and requires a connected device. The one-minute interval is under Diagnostics. Alerts are off by default. Login registration, helper process, icon visibility and scheduling have separate controls.
 
 ## CLI
 

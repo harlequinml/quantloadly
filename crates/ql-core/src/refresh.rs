@@ -77,7 +77,7 @@ impl AutoRefreshScheduler {
             if local_udid.as_deref() == Some(app.device_udid.as_str()) {
                 return false;
             }
-            if app.status == "needs_reauth" || app.status == "fatal_error" {
+            if app.status != "active" {
                 return false;
             }
             if let Some(cutoff) = interval_cutoff {
@@ -90,14 +90,13 @@ impl AutoRefreshScheduler {
             {
                 return false;
             }
-            let earliest_expiry = match app.cert_expires_at {
-                Some(cert_exp) if cert_exp < app.profile_expires_at => cert_exp,
-                _ => app.profile_expires_at,
-            };
-            earliest_expiry <= threshold
+            app.expires_at() <= threshold
         });
         let mut due = Vec::new();
         for app in eligible {
+            if store.install_pending(&app)? {
+                continue;
+            }
             if store
                 .get_setting::<RefreshRetry>(&retry_key(&app.id))?
                 .is_none_or(|retry| retry.retry_at <= now)
@@ -109,23 +108,42 @@ impl AutoRefreshScheduler {
     }
 }
 
-/// Re-signs and reinstalls all due (or all auto-refresh when `force_all == true`) managed iOS apps
-/// onto their currently connected iPhone/iPad. Local Mac is excluded, and if no target iPhone/iPad
-/// is detected, returns `Ok(0)` without starting refresh.
-pub async fn refresh_due_apps(
+/// One snapshot for admission, progress and execution. Recheck revisions before writing.
+pub struct RefreshPlan {
+    pub candidates: Vec<ManagedAppRecord>,
+    pub disconnected: usize,
+    force_all: bool,
+}
+#[derive(Default, Debug, Serialize)]
+pub struct RefreshSummary {
+    pub refreshed: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+impl RefreshSummary {
+    pub fn message(&self) -> String {
+        format!(
+            "Refreshed {} · Failed {} · Skipped {}",
+            self.refreshed, self.failed, self.skipped
+        )
+    }
+}
+
+pub async fn plan_refresh(
     store: &StateStore,
     settings: &AppSettings,
     device_svc: &dyn DeviceService,
-    on_progress: StageCallback,
-    cancel: CancellationToken,
     force_all: bool,
-) -> Result<usize, QlError> {
-    if !force_all && !settings.auto_refresh_enabled {
-        return Ok(0);
-    }
-    let Some(_refresh_guard) = store.try_refresh_guard()? else {
-        return Ok(0);
+    app_id: Option<&str>,
+) -> Result<RefreshPlan, QlError> {
+    let mut plan = RefreshPlan {
+        candidates: vec![],
+        disconnected: 0,
+        force_all,
     };
+    if !force_all && !settings.auto_refresh_enabled {
+        return Ok(plan);
+    }
     let local_udid = local_mac::local_mac_udid();
     let raw_candidates: Vec<ManagedAppRecord> = if force_all {
         store
@@ -133,8 +151,7 @@ pub async fn refresh_due_apps(
             .into_iter()
             .filter(|a| {
                 a.auto_refresh
-                    && a.status != "needs_reauth"
-                    && a.status != "fatal_error"
+                    && a.status == "active"
                     && local_udid.as_deref() != Some(a.device_udid.as_str())
             })
             .collect()
@@ -147,29 +164,73 @@ pub async fn refresh_due_apps(
         )?
     };
 
-    if raw_candidates.is_empty() {
-        return Ok(0);
+    for app in raw_candidates {
+        if app_id.is_none_or(|id| app.id == id) && !store.install_pending(&app)? {
+            plan.candidates.push(app);
+        }
     }
+    if !plan.candidates.is_empty() {
+        let connected = device_svc.list_devices().await?;
+        let count = plan.candidates.len();
+        plan.candidates
+            .retain(|app| connected.iter().any(|d| d.udid == app.device_udid));
+        plan.disconnected = count - plan.candidates.len();
+    }
+    Ok(plan)
+}
 
-    let connected = device_svc.list_devices().await?;
-    let candidates: Vec<ManagedAppRecord> = raw_candidates
-        .into_iter()
-        .filter(|app| connected.iter().any(|d| d.udid == app.device_udid))
-        .collect();
+pub async fn refresh_due_apps(
+    store: &StateStore,
+    settings: &AppSettings,
+    device_svc: &dyn DeviceService,
+    on_progress: StageCallback,
+    cancel: CancellationToken,
+    force_all: bool,
+) -> Result<usize, QlError> {
+    let plan = plan_refresh(store, settings, device_svc, force_all, None).await?;
+    Ok(
+        execute_refresh(store, settings, device_svc, on_progress, cancel, plan)
+            .await?
+            .refreshed,
+    )
+}
 
+pub async fn execute_refresh(
+    store: &StateStore,
+    settings: &AppSettings,
+    device_svc: &dyn DeviceService,
+    on_progress: StageCallback,
+    cancel: CancellationToken,
+    plan: RefreshPlan,
+) -> Result<RefreshSummary, QlError> {
+    let RefreshPlan {
+        candidates,
+        disconnected,
+        force_all,
+    } = plan;
     let total = candidates.len();
+    let mut summary = RefreshSummary {
+        skipped: disconnected,
+        ..Default::default()
+    };
     if total == 0 {
-        return Ok(0);
+        return Ok(summary);
     }
-
+    let _guard = store.try_refresh_guard()?.ok_or_else(|| {
+        QlError::new(
+            ErrorCode::DeviceBusy,
+            "Auto-Refresh is already running.",
+            true,
+        )
+    })?;
     let mut refreshed = 0usize;
-
+    let mut failed = 0usize;
     let mut paused_accounts = std::collections::HashSet::new();
     for (idx, candidate) in candidates.into_iter().enumerate() {
         let Some((app, revision)) = store.managed_app_version(&candidate.id)? else {
             continue;
         };
-        if app != candidate || !app.auto_refresh {
+        if app != candidate || !app.auto_refresh || store.install_pending(&app)? {
             continue;
         }
         if !force_all
@@ -197,7 +258,8 @@ pub async fn refresh_due_apps(
         }
 
         let ipa_path = PathBuf::from(&app.ipa_storage_path);
-        if !ipa_path.exists() {
+        if !ipa_path.is_file() {
+            failed += 1;
             let msg = format!("IPA file missing for Auto-Refresh: {}", ipa_path.display());
             store.set_refresh_failure(&app.id, &revision, "fatal_error", &msg)?;
             on_progress(StageProgress {
@@ -212,6 +274,7 @@ pub async fn refresh_due_apps(
         let saved: SavedRecipe = match serde_json::from_str(&app.recipe_json) {
             Ok(recipe) => recipe,
             Err(_) => {
+                failed += 1;
                 store.set_refresh_failure(
                     &app.id,
                     &revision,
@@ -241,6 +304,8 @@ pub async fn refresh_due_apps(
             p12_password: None,
             reuse_development_p12: false,
             mobileprovision_path: None,
+            plugin_profiles: Default::default(),
+            expected_source_id: None,
             custom_entitlements_path: saved.custom_entitlements_path,
             recipe: saved.recipe,
             auto_refresh: true,
@@ -279,6 +344,7 @@ pub async fn refresh_due_apps(
             return Err(error);
         }
 
+        failed += 1;
         let status = match error.code {
             ErrorCode::AppleSessionExpired
             | ErrorCode::AppleInvalidCredentials
@@ -295,6 +361,7 @@ pub async fn refresh_due_apps(
             | ErrorCode::IpaEncryptedBinary
             | ErrorCode::IpaPathTraversalBlocked
             | ErrorCode::AppleSigningIdentityChanged => "fatal_error",
+            _ if !error.retryable => "fatal_error",
             _ => "active",
         };
         if store.set_refresh_failure(&app.id, &revision, status, &error.message)?
@@ -314,16 +381,51 @@ pub async fn refresh_due_apps(
         });
     }
 
+    summary.refreshed = refreshed;
+    summary.failed = failed;
+    summary.skipped += total - refreshed - failed;
     on_progress(StageProgress {
-        stage: if refreshed == total {
+        stage: if refreshed == total && disconnected == 0 {
             "completed"
         } else {
             "refresh_incomplete"
         }
         .to_owned(),
         percent: 100,
-        message: format!("Auto-Refresh finished ({refreshed}/{total} app(s) refreshed)"),
+        message: summary.message(),
         terminal: true,
     });
-    Ok(refreshed)
+    Ok(summary)
+}
+
+/// Human-visible schedule uses the same thresholds and retry state as the scheduler.
+pub fn next_refresh(
+    store: &StateStore,
+    app: &ManagedAppRecord,
+    settings: &AppSettings,
+) -> Result<Option<DateTime<Utc>>, QlError> {
+    if !app.auto_refresh
+        || app.status != "active"
+        || !settings.auto_refresh_enabled
+        || store.install_pending(app)?
+    {
+        return Ok(None);
+    }
+    let now = Utc::now();
+    let last = app.last_refreshed_at;
+    let planned = if let Some(minutes) = settings.refresh_interval_minutes {
+        last.and_then(|t| t.checked_add_signed(Duration::try_minutes(minutes.max(1))?))
+            .unwrap_or(now)
+    } else {
+        let threshold = Duration::try_hours(settings.refresh_window_hours.max(1))
+            .and_then(|h| app.expires_at().checked_sub_signed(h))
+            .unwrap_or(now);
+        last.and_then(|t| t.checked_add_signed(Duration::hours(12)))
+            .map_or(threshold, |cooldown| threshold.max(cooldown))
+    };
+    Ok(Some(
+        store
+            .get_setting::<RefreshRetry>(&retry_key(&app.id))?
+            .map_or(planned, |r| planned.max(r.retry_at)),
+    ))
 }

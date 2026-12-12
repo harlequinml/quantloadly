@@ -27,11 +27,18 @@ use sha2_v10::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod identity;
+use identity::InstallJournal;
+use ql_store::Installation;
+pub use ql_store::from_managed;
 mod managed;
 mod refresh;
 use managed::{SavedRecipe, StagedInputs, cleanup_managed_files, pin_cached_inputs};
-pub use managed::{remove_managed_app, sweep_managed_inputs};
-pub use refresh::{AutoRefreshScheduler, refresh_due_apps};
+pub use managed::{cached_bytes, remove_managed_app, sweep_managed_inputs};
+pub use refresh::{
+    AutoRefreshScheduler, RefreshPlan, RefreshSummary, execute_refresh, next_refresh, plan_refresh,
+    refresh_due_apps,
+};
 
 const KEYCHAIN_SERVICE: &str = "com.quantloadly.app";
 
@@ -247,48 +254,12 @@ pub async fn finalize_authenticated_session(
     finalize_authenticated_session_with_ctx(store, &mut ctx, session).await
 }
 
-fn team_scoped_bundle_id(bundle_id: &str, team_id: &str) -> String {
-    let suffix = format!(".{team_id}");
-    if bundle_id.ends_with(&suffix) {
-        bundle_id.to_owned()
-    } else {
-        format!("{bundle_id}{suffix}")
-    }
-}
-
-fn prepare_apple_id_bundle(
-    app_dir: &Path,
-    team_id: &str,
-    has_custom_bundle_id: bool,
-) -> Result<PreflightReport, QlError> {
-    let report = analyze_app_bundle(app_dir, true)?;
-    if has_custom_bundle_id {
-        return Ok(report);
-    }
-
-    let scoped = team_scoped_bundle_id(&report.bundle_id, team_id);
-    if scoped == report.bundle_id {
-        return Ok(report);
-    }
-
-    apply_patch_recipe(
-        app_dir,
-        &PatchRecipe {
-            custom_bundle_id: Some(scoped),
-            ..PatchRecipe::default()
-        },
-    )?;
-    // The bundle ID patch also changes the extension IDs used to look up profiles.
-    analyze_app_bundle(app_dir, true)
-}
-
 /// Starts Apple ID login via GrandSlam SRP-6a.
 pub async fn start_apple_login(
     store: &StateStore,
     settings: &AppSettings,
     apple_id: &str,
     password: &SecretString,
-    _save_password: bool,
     prefer_sms: bool,
 ) -> Result<LoginOutcome, QlError> {
     let mut context = AnisetteContext::connect(store, settings).await?;
@@ -423,6 +394,8 @@ pub struct AppSettings {
     pub ignore_preflight_errors: bool,
     #[serde(default = "default_true")]
     pub show_menu_bar_icon: bool,
+    #[serde(default)]
+    pub notifications_enabled: bool,
 }
 
 impl AppSettings {
@@ -470,6 +443,7 @@ impl Default for AppSettings {
             privacy_mode: false,
             ignore_preflight_errors: false,
             show_menu_bar_icon: true,
+            notifications_enabled: false,
         }
     }
 }
@@ -505,6 +479,10 @@ pub struct JobRequest {
     #[serde(default)]
     pub reuse_development_p12: bool,
     pub mobileprovision_path: Option<PathBuf>,
+    #[serde(default)]
+    pub plugin_profiles: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    pub expected_source_id: Option<String>,
     pub custom_entitlements_path: Option<PathBuf>,
     pub recipe: PatchRecipe,
     pub auto_refresh: bool,
@@ -567,6 +545,32 @@ enum SigningPlan {
 }
 
 impl JobRequest {
+    pub fn signed_install(ipa_path: PathBuf, target: String, upload_chunk_mb: usize) -> Self {
+        Self {
+            ipa_path,
+            target_udid: Some(target),
+            install_on_local_mac: false,
+            signing_mode: SigningMode::NormalInstall,
+            export_path: None,
+            export_signed: false,
+            apple_id: None,
+            team_id: None,
+            refresh: None,
+            p12_path: None,
+            p12_password: None,
+            reuse_development_p12: false,
+            mobileprovision_path: None,
+            plugin_profiles: Default::default(),
+            expected_source_id: None,
+            custom_entitlements_path: None,
+            recipe: Default::default(),
+            auto_refresh: false,
+            ignore_preflight_errors: false,
+            dynamic_upload: false,
+            upload_chunk_mb,
+        }
+    }
+
     fn signing_plan(&self) -> Result<SigningPlan, QlError> {
         use SigningMode::{AdHocSign, AppleIdSideload, ExportIpa, NormalInstall, Pkcs12};
         let plan = match self.signing_mode {
@@ -801,999 +805,12 @@ pub async fn list_developer_teams(
     client.list_teams(&headers).await
 }
 
-fn select_team<'a>(
-    teams: &'a [DeveloperTeam],
-    preferred: Option<&str>,
-) -> Result<&'a DeveloperTeam, QlError> {
-    match (preferred, teams) {
-        (Some(team_id), _) => teams.iter().find(|team| team.team_id == team_id)
-            .ok_or_else(|| QlError::new(ErrorCode::AppleSigningIdentityChanged,
-                "The Apple Developer team used for this app is unavailable. Check account access before retrying.", false)),
-        (None, [team]) => Ok(team),
-        (None, []) => Err(QlError::new(ErrorCode::AppleTeamSelectionRequired,
-            "No Apple Developer team is available for this account.", false)),
-        (None, _) => Err(QlError::new(ErrorCode::AppleTeamSelectionRequired,
-            "Choose the Apple Developer team for this installation.", false)),
-    }
-}
-
-fn extension_ids(report: &PreflightReport) -> BTreeMap<String, String> {
-    report
-        .plugins
-        .iter()
-        .map(|plugin| (plugin.relative_path.clone(), plugin.bundle_id.clone()))
-        .collect()
-}
-
-fn imported_key_account(apple_id: &str, team_id: &str, fingerprint: &str) -> String {
-    format!("imported-devkey:{apple_id}:{team_id}:{fingerprint}")
-}
-
-async fn signing_key_for_job(
-    req: &JobRequest,
-    secrets: &LocalVaultSecretStore,
-    apple_id: &str,
-    team_id: &str,
-) -> Result<(SecretString, Option<String>), QlError> {
-    if let Some(fingerprint) = req
-        .refresh
-        .as_ref()
-        .and_then(|refresh| refresh.imported_key.as_ref())
-    {
-        let key = secrets.get_secret(KEYCHAIN_SERVICE, &imported_key_account(apple_id, team_id, fingerprint))?
-            .ok_or_else(|| QlError::new(ErrorCode::AppleSigningIdentityChanged,
-                "The original imported development key is unavailable. Reinstall with the same P12 key to resume Auto-Refresh.", false))?;
-        return Ok((key, Some(fingerprint.clone())));
-    }
-    if req.reuse_development_p12
-        && let Some(path) = req.p12_path.clone()
-    {
-        let password = SecretString::new(req.p12_password.clone().unwrap_or_default());
-        let key = tokio::task::spawn_blocking(move || {
-            let bytes = std::fs::read(path).map_err(|error| {
-                QlError::new(
-                    ErrorCode::ConfigInvalid,
-                    format!("Failed reading .p12 certificate: {error}"),
-                    false,
-                )
-            })?;
-            ql_sign::development_key_from_p12(&bytes, &password)
-        })
-        .await
-        .map_err(join_err)??;
-        let fingerprint = format!("{:x}", Sha256::digest(key.expose().as_bytes()));
-        return Ok((key, Some(fingerprint)));
-    }
-    let account = format!("devkey:{apple_id}:{team_id}");
-    let key = if let Some(key) = secrets.get_secret(KEYCHAIN_SERVICE, &account)? {
-        key
-    } else {
-        let candidate = tokio::task::spawn_blocking(generate_development_key)
-            .await
-            .map_err(join_err)??;
-        secrets.get_or_insert_secret(KEYCHAIN_SERVICE, &account, candidate)?
-    };
-    Ok((key, None))
-}
-
-async fn authenticate_and_sign_apple_id(
-    req: &JobRequest,
-    app_dir: &Path,
-    report: &ql_ipa::PreflightReport,
-    custom_ent: Option<String>,
-    store: &StateStore,
-    on_progress: &StageCallback,
-    cancel: &CancellationToken,
-) -> Result<Option<ManagedAppRecord>, QlError> {
-    let apple_id = req.apple_id.as_deref().ok_or_else(|| {
-        QlError::new(
-            ErrorCode::AppleSessionExpired,
-            "Please sign in with an Apple ID first (click + next to Apple ID).",
-            false,
-        )
-    })?;
-    let secrets = LocalVaultSecretStore::default_location()?;
-    let session = load_apple_session(&secrets, apple_id)?;
-
-    on_progress(StageProgress {
-        stage: "authenticating".to_owned(),
-        percent: 40,
-        message: "Connecting to Apple Developer Services".to_owned(),
-        terminal: false,
-    });
-
-    let settings: AppSettings = store.get_setting("app_settings")?.unwrap_or_default();
-    let (hdrs, dev) = developer_context(store, &settings, session).await?;
-    let teams = dev.list_teams(&hdrs).await?;
-    let team = select_team(&teams, req.team_id.as_deref())?;
-    let post_patch = prepare_apple_id_bundle(
-        app_dir,
-        &team.team_id,
-        req.recipe.custom_bundle_id.is_some(),
-    )?;
-    let signed_bundle_id = post_patch.bundle_id.clone();
-    let extensions = extension_ids(&post_patch);
-    if let Some(refresh) = &req.refresh {
-        refresh.validate_bundle(&signed_bundle_id, &extensions)?;
-        refresh.check_current(store)?;
-    }
-
-    let install_target = if req.signing_mode == SigningMode::ExportIpa {
-        None
-    } else {
-        req.target_udid.as_deref()
-    };
-    on_progress(StageProgress {
-        stage: "authenticating".to_owned(),
-        percent: 45,
-        message: "Checking the Apple Development certificate".to_owned(),
-        terminal: false,
-    });
-    let (signing_key, imported_key) =
-        signing_key_for_job(req, &secrets, apple_id, &team.team_id).await?;
-    let issued = dev
-        .issue_development_certificate(&team.team_id, &signing_key, imported_key.is_none(), &hdrs)
-        .await?;
-    if req.reuse_development_p12
-        && let Some(fingerprint) = &imported_key
-    {
-        secrets.set_secret(
-            KEYCHAIN_SERVICE,
-            &imported_key_account(apple_id, &team.team_id, fingerprint),
-            &issued.private_key_pem,
-        )?;
-    }
-
-    if cancel.is_cancelled() {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-    on_progress(StageProgress {
-        stage: "provisioning".to_owned(),
-        percent: 50,
-        message: "Preparing App IDs and provisioning profiles".to_owned(),
-        terminal: false,
-    });
-    if let Some(udid) = install_target {
-        dev.ensure_device_registered(&team.team_id, "Quantloadly iOS Device", udid, &hdrs)
-            .await?;
-    }
-
-    let main_prof = dev
-        .ensure_app_id_and_profile(
-            &team.team_id,
-            &post_patch.display_name,
-            &signed_bundle_id,
-            &hdrs,
-        )
-        .await?;
-
-    let mut remaining_app_ids = main_prof.remaining_app_ids;
-    let mut plugin_profiles: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for plugin in &post_patch.plugins {
-        if !plugin.bundle_id.is_empty() {
-            let p_prof = dev
-                .ensure_app_id_and_profile(&team.team_id, &plugin.name, &plugin.bundle_id, &hdrs)
-                .await?;
-            remaining_app_ids = p_prof.remaining_app_ids.or(remaining_app_ids);
-            plugin_profiles.insert(plugin.relative_path.clone(), p_prof.encoded_profile);
-        }
-    }
-
-    if cancel.is_cancelled() {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    on_progress(StageProgress {
-        stage: "signing".to_owned(),
-        percent: 55,
-        message: "Signing bundle inside-out".to_owned(),
-        terminal: false,
-    });
-
-    let app_dir_sign = app_dir.to_path_buf();
-    let cert_der = issued.cert_der;
-    let private_key_pem = issued.private_key_pem;
-    let main_prof_bytes = main_prof.encoded_profile;
-    let target_udid = req.target_udid.clone();
-    tokio::task::spawn_blocking(move || {
-        let id = SigningIdentity::CertificateAndKey {
-            cert_der: &cert_der,
-            private_key_pem: &private_key_pem,
-            mobileprovision: &main_prof_bytes,
-            plugin_profiles: &plugin_profiles,
-        };
-        sign_app_bundle_inside_out(
-            &app_dir_sign,
-            &id,
-            custom_ent.as_deref(),
-            target_udid.as_deref(),
-        )
-    })
-    .await
-    .map_err(join_err)??;
-
-    let _ = store.upsert_account(&AccountRecord {
-        apple_id: apple_id.to_owned(),
-        team_id: Some(team.team_id.clone()),
-        team_name: Some(team.name.clone()),
-        is_paid: team.is_paid,
-        anisette_origin: "mac".to_owned(),
-        cached_app_ids_remaining: remaining_app_ids,
-        cached_at: Some(Utc::now()),
-    });
-
-    let local_udid = local_mac::local_mac_udid();
-    if req.auto_refresh
-        && !req.install_on_local_mac
-        && let Some(udid) = install_target
-        && local_udid.as_deref() != Some(udid)
-    {
-        let id = req.refresh.as_ref().map_or_else(
-            || format!("{udid}:{signed_bundle_id}"),
-            |refresh| refresh.app.id.clone(),
-        );
-        let saved = SavedRecipe {
-            recipe: req.recipe.clone(),
-            custom_entitlements_path: req.custom_entitlements_path.clone(),
-            extension_ids: Some(extensions),
-            cached_inputs: true,
-            imported_key,
-        };
-        let recipe_json = serde_json::to_string(&saved).map_err(|error| {
-            QlError::new(
-                ErrorCode::Internal,
-                format!("Save refresh recipe: {error}"),
-                false,
-            )
-        })?;
-        return Ok(Some(ManagedAppRecord {
-            id,
-            device_udid: udid.to_owned(),
-            apple_id: apple_id.to_owned(),
-            team_id: team.team_id.clone(),
-            original_bundle_id: report.bundle_id.clone(),
-            signed_bundle_id,
-            app_name: post_patch.display_name,
-            ipa_storage_path: req.ipa_path.display().to_string(),
-            recipe_json,
-            signing_mode: "apple_id_sideload".to_owned(),
-            cert_expires_at: Some(issued.expires_at),
-            profile_expires_at: main_prof.expiration_date,
-            auto_refresh: true,
-            last_refreshed_at: Some(Utc::now()),
-            last_error: None,
-            status: "active".to_owned(),
-        }));
-    }
-
-    Ok(None)
-}
-
-/// Runs Apple ID auth & inside-out code signing concurrently with a single-file streaming `.ipa`
-/// upload over AFC (`StreamingIpaWriter` -> `DeviceService::install_streaming_ipa`).
-///
-/// Returns `(pending_managed_app, installed_dynamically)`. When `installed_dynamically` is `false`,
-/// the caller should fall back to standard `pack_ipa` + `install_signed_ipa`.
-#[allow(clippy::too_many_arguments)]
-async fn run_dynamic_apple_id_install(
-    req: &JobRequest,
-    udid: &str,
-    app_dir: &Path,
-    report: &ql_ipa::PreflightReport,
-    custom_ent: Option<String>,
-    store: &StateStore,
-    device_svc: &dyn DeviceService,
-    on_progress: &StageCallback,
-    cancel: &CancellationToken,
-) -> Result<(Option<ManagedAppRecord>, bool), QlError> {
-    let app_folder_name = app_dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("App.app")
-        .to_owned();
-    let chunk_size = req.upload_chunk_mb.clamp(1, 16) * 1024 * 1024;
-    let (static_files, _) = partition_bundle_files(app_dir)?;
-    let est_total_bytes = std::fs::metadata(&req.ipa_path)
-        .map(|m| m.len())
-        .unwrap_or(1)
-        .max(1);
-    let remote_ipa_name = format!("ql-dyn-{}.ipa", Uuid::new_v4());
-    let stream_cancel = cancel.child_token();
-    let (tx, rx) = tokio::sync::mpsc::channel::<UploadChunk>(4);
-
-    let signing_done = Arc::new(AtomicBool::new(false));
-    let last_pct = Arc::new(AtomicU8::new(0));
-    let signing_done_cb = Arc::clone(&signing_done);
-    let last_pct_cb = Arc::clone(&last_pct);
-    let on_progress_cb = Arc::clone(on_progress);
-    let installation_started = Arc::new(AtomicBool::new(false));
-    let installation_started_cb = Arc::clone(&installation_started);
-    let dev_cb: ql_device::ProgressCallback = Arc::new(move |p: InstallProgress| {
-        if p.stage == "installing" {
-            installation_started_cb.store(true, Ordering::Release);
-        }
-        if p.stage == "uploading" {
-            last_pct_cb.store(p.percent, Ordering::Relaxed);
-        }
-        if !signing_done_cb.load(Ordering::Acquire) {
-            return;
-        }
-        let mapped_pct = match p.stage.as_str() {
-            "uploading" => 72 + ((u16::from(p.percent) * 16) / 100) as u8,
-            "installing" => 89 + ((u16::from(p.percent) * 10) / 100) as u8,
-            _ => p.percent,
-        };
-        on_progress_cb(StageProgress {
-            stage: p.stage,
-            percent: mapped_pct.min(99),
-            message: p.message,
-            terminal: false,
-        });
-    });
-
-    let tx_zip = tx.clone();
-    let stream_cancel_zip = stream_cancel.clone();
-    let orig_ipa = req.ipa_path.clone();
-    let app_dir_static = app_dir.to_path_buf();
-    let mut static_task = tokio::task::spawn_blocking(move || {
-        let mut writer = StreamingIpaWriter::new(app_folder_name, chunk_size, move |chunk| {
-            if stream_cancel_zip.is_cancelled() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "dynamic upload cancelled",
-                ));
-            }
-            tx_zip.blocking_send(UploadChunk::Data(chunk)).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "device upload channel closed",
-                )
-            })
-        })?;
-        writer.write_static_files(&orig_ipa, &app_dir_static, &static_files)?;
-        Ok::<StreamingIpaWriter, QlError>(writer)
-    });
-
-    let upload_fut = device_svc.install_streaming_ipa(
-        udid,
-        &remote_ipa_name,
-        est_total_bytes,
-        rx,
-        dev_cb,
-        stream_cancel.clone(),
-    );
-    tokio::pin!(upload_fut);
-
-    let sign_fut = authenticate_and_sign_apple_id(
-        req,
-        app_dir,
-        report,
-        custom_ent,
-        store,
-        on_progress,
-        cancel,
-    );
-    tokio::pin!(sign_fut);
-
-    let mut sign_res: Option<Option<ManagedAppRecord>> = None;
-    let mut static_writer: Option<Result<StreamingIpaWriter, QlError>> = None;
-    let mut upload_early_res: Option<Result<(), QlError>> = None;
-
-    while sign_res.is_none() || (static_writer.is_none() && upload_early_res.is_none()) {
-        tokio::select! {
-            res = &mut sign_fut, if sign_res.is_none() => {
-                match res {
-                    Ok(managed) => {
-                        signing_done.store(true, Ordering::Release);
-                        let pct = last_pct.load(Ordering::Relaxed);
-                        if upload_early_res.is_none() {
-                            let mapped = 72 + ((u16::from(pct) * 16) / 100) as u8;
-                            on_progress(StageProgress {
-                                stage: "uploading".to_owned(),
-                                percent: mapped.min(88),
-                                message: format!("Streaming bundle to device ({pct}%)"),
-                                terminal: false,
-                            });
-                        }
-                        sign_res = Some(managed);
-                    }
-                    Err(err) => {
-                        stream_cancel.cancel();
-                        drop(tx);
-                        if upload_early_res.is_none() {
-                            let _ = upload_fut.await;
-                        }
-                        if static_writer.is_none() {
-                            let _ = static_task.await;
-                        }
-                        return Err(err);
-                    }
-                }
-            }
-            res = &mut static_task, if static_writer.is_none() && upload_early_res.is_none() => {
-                match res {
-                    Ok(Ok(w)) => static_writer = Some(Ok(w)),
-                    Ok(Err(e)) => {
-                        stream_cancel.cancel();
-                        static_writer = Some(Err(e));
-                    }
-                    Err(e) => {
-                        stream_cancel.cancel();
-                        static_writer = Some(Err(join_err(e)));
-                    }
-                }
-            }
-            res = &mut upload_fut, if upload_early_res.is_none() => {
-                stream_cancel.cancel();
-                upload_early_res = Some(res);
-            }
-        }
-    }
-
-    let managed = sign_res.flatten();
-    if cancel.is_cancelled() {
-        stream_cancel.cancel();
-        drop(tx);
-        if upload_early_res.is_none() {
-            let _ = upload_fut.await;
-        }
-        if static_writer.is_none() {
-            let _ = static_task.await;
-        }
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    let writer = match (upload_early_res, static_writer) {
-        (None, Some(Ok(w))) => w,
-        (early, completed_static) => {
-            stream_cancel.cancel();
-            drop(tx);
-            if early.is_none() {
-                let _ = upload_fut.await;
-            }
-            if completed_static.is_none() {
-                let _ = static_task.await;
-            }
-            return Ok((managed, false));
-        }
-    };
-
-    if let Some(refresh) = &req.refresh
-        && let Err(error) = refresh.check_current(store)
-    {
-        stream_cancel.cancel();
-        drop(tx);
-        let _ = upload_fut.await;
-        return Err(error);
-    }
-
-    let app_dir_delta = app_dir.to_path_buf();
-    let mut phase2_task = tokio::task::spawn_blocking(move || {
-        let mut w = writer;
-        w.write_remaining_bundle_files(&app_dir_delta)?;
-        w.finish()?;
-        tx.blocking_send(UploadChunk::Finish).map_err(|_| {
-            QlError::new(
-                ErrorCode::DeviceTransportError,
-                "device upload stream closed before finish",
-                true,
-            )
-        })?;
-        Ok::<(), QlError>(())
-    });
-
-    let mut phase2_done = false;
-    let mut upload_result: Option<Result<(), QlError>> = None;
-    while upload_result.is_none() {
-        tokio::select! {
-            res = &mut phase2_task, if !phase2_done => {
-                phase2_done = true;
-                match res {
-                    Ok(Ok(())) => {}
-                    Ok(Err(_)) => {
-                        stream_cancel.cancel();
-                        let _ = upload_fut.await;
-                        if cancel.is_cancelled() {
-                            return Err(QlError::new(
-                                ErrorCode::JobCancelled,
-                                "job cancelled",
-                                false,
-                            ));
-                        }
-                        return Ok((managed, false));
-                    }
-                    Err(e) => {
-                        stream_cancel.cancel();
-                        let _ = upload_fut.await;
-                        return Err(join_err(e));
-                    }
-                }
-            }
-            res = &mut upload_fut => {
-                if res.is_err() {
-                    stream_cancel.cancel();
-                }
-                upload_result = Some(res);
-            }
-        }
-    }
-
-    if !phase2_done {
-        let _ = phase2_task.await;
-    }
-
-    match upload_result {
-        Some(Ok(())) => Ok((managed, true)),
-        Some(Err(err))
-            if !cancel.is_cancelled()
-                && !installation_started.load(Ordering::Acquire)
-                && matches!(
-                    err.code,
-                    ErrorCode::DeviceTransportError | ErrorCode::DeviceWifiAsleep
-                ) =>
-        {
-            Ok((managed, false))
-        }
-        Some(Err(err)) => Err(err),
-        None => Ok((managed, false)),
-    }
-}
-
-/// Executes the 6-stage sideload / export / install pipeline with cancellation support.
-pub async fn run_sideload_job(
-    mut req: JobRequest,
-    store: &StateStore,
-    device_svc: &dyn DeviceService,
-    on_progress: StageCallback,
-    cancel: CancellationToken,
-) -> Result<SideloadOutcome, QlError> {
-    if cancel.is_cancelled() {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    let signing = req.signing_plan()?;
-    let _install_guard = match (
-        req.signing_mode,
-        req.install_on_local_mac,
-        req.target_udid.as_deref(),
-    ) {
-        (SigningMode::ExportIpa, _, _) => None,
-        (_, true, _) => Some(store.reserve_install("local-mac")?),
-        (_, false, Some(target)) => Some(store.reserve_install(target)?),
-        _ => None,
-    };
-    if let Some(refresh) = &req.refresh {
-        refresh.check_current(store)?;
-    }
-
-    // Fast path: Normal Install preserves original IPA bytes untouched
-    if signing == SigningPlan::Original {
-        let udid = req.target_udid.as_deref().ok_or_else(|| {
-            QlError::new(
-                ErrorCode::DeviceTransportError,
-                "target device UDID is required for Normal Install",
-                false,
-            )
-        })?;
-        let cb_clone = Arc::clone(&on_progress);
-        let dev_cb: ql_device::ProgressCallback = Arc::new(move |p: InstallProgress| {
-            cb_clone(StageProgress {
-                stage: p.stage,
-                percent: p.percent,
-                message: p.message,
-                terminal: false,
-            });
-        });
-        device_svc
-            .install_signed_ipa(udid, &req.ipa_path, req.upload_chunk_mb, dev_cb, cancel)
-            .await?;
-        on_progress(StageProgress {
-            stage: "completed".to_owned(),
-            percent: 100,
-            message: "Installed signed IPA".to_owned(),
-            terminal: true,
-        });
-        return Ok(SideloadOutcome::Installed);
-    }
-
-    let mut staged = None;
-    let mut refresh_error = None;
-    let mut pinned = None;
-    if req.auto_refresh
-        && signing == SigningPlan::AppleId
-        && req.signing_mode != SigningMode::ExportIpa
-        && !req.install_on_local_mac
-    {
-        if req
-            .refresh
-            .as_ref()
-            .is_some_and(|refresh| refresh.cached_inputs)
-        {
-            pinned = Some(pin_cached_inputs(&req.ipa_path)?);
-            if let Some(refresh) = &req.refresh {
-                refresh.check_current(store)?;
-            }
-        } else {
-            let request = req.clone();
-            match tokio::task::spawn_blocking(move || StagedInputs::stage(request))
-                .await
-                .map_err(join_err)?
-            {
-                Ok((request, inputs)) => {
-                    req = request;
-                    staged = Some(inputs);
-                }
-                Err(error) => {
-                    if req.refresh.is_some() {
-                        return Err(error);
-                    }
-                    req.auto_refresh = false;
-                    refresh_error = Some(error);
-                }
-            }
-        }
-    }
-    let _pinned = pinned;
-
-    // Stage 1: Unpacking
-    on_progress(StageProgress {
-        stage: "unpacking".to_owned(),
-        percent: 10,
-        message: "Unpacking IPA safely".to_owned(),
-        terminal: false,
-    });
-    let work_dir = std::env::temp_dir().join(format!("ql-job-{}", Uuid::new_v4()));
-    let mut temp_guard = TempGuard(vec![work_dir.clone()]);
-
-    let ipa_path_for_unpack = req.ipa_path.clone();
-    let work_dir_for_unpack = work_dir.clone();
-    let ignore_preflight = req.ignore_preflight_errors;
-    let (app_dir, report) = tokio::task::spawn_blocking(move || {
-        let app_dir = unpack_ipa_safe(&ipa_path_for_unpack, &work_dir_for_unpack)?;
-        let report = analyze_app_bundle(&app_dir, ignore_preflight)?;
-        Ok::<_, QlError>((app_dir, report))
-    })
-    .await
-    .map_err(join_err)??;
-
-    if !report.errors.is_empty() {
-        let code = if report.is_encrypted {
-            ErrorCode::IpaEncryptedBinary
-        } else {
-            ErrorCode::IpaUnsupportedBundle
-        };
-        return Err(QlError::new(code, report.errors.join("; "), false));
-    }
-
-    if cancel.is_cancelled() {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    // Stage 2: Patching
-    on_progress(StageProgress {
-        stage: "patching".to_owned(),
-        percent: 25,
-        message: "Applying IPA modifications and tweaks".to_owned(),
-        terminal: false,
-    });
-    let app_dir_patch = app_dir.clone();
-    let recipe_clone = req.recipe.clone();
-    let _notes =
-        tokio::task::spawn_blocking(move || apply_patch_recipe(&app_dir_patch, &recipe_clone))
-            .await
-            .map_err(join_err)??;
-
-    if cancel.is_cancelled() {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    // Stage 3 & 4: Authenticating & Signing (unless exporting unsigned)
-    // When Dynamic Upload is enabled for Apple ID Sideload on a real iOS device,
-    // stream immutable static assets into a single remote `.ipa` over AFC concurrently
-    // with Apple Auth & inside-out signing.
-    let mut pending_managed_app: Option<ManagedAppRecord> = None;
-    let mut installed_dynamically = false;
-    let should_sign = signing != SigningPlan::Unsigned;
-    if should_sign {
-        let custom_ent = match &req.custom_entitlements_path {
-            Some(p) => Some(std::fs::read_to_string(p).map_err(|e| {
-                QlError::new(
-                    ErrorCode::IpaInvalidPlist,
-                    format!("failed reading custom entitlements: {e}"),
-                    false,
-                )
-            })?),
-            None => None,
-        };
-
-        if signing == SigningPlan::Pkcs12
-            && let Some(p12_path) = &req.p12_path
-        {
-            on_progress(StageProgress {
-                stage: "signing".to_owned(),
-                percent: 55,
-                message: "Signing bundle inside-out (.p12)".to_owned(),
-                terminal: false,
-            });
-            let p12_bytes = std::fs::read(p12_path).map_err(|e| {
-                QlError::new(
-                    ErrorCode::Internal,
-                    format!("failed reading .p12 certificate: {e}"),
-                    false,
-                )
-            })?;
-            let mp_bytes = match &req.mobileprovision_path {
-                Some(mp) => Some(std::fs::read(mp).map_err(|e| {
-                    QlError::new(
-                        ErrorCode::IpaInvalidPlist,
-                        format!("failed reading .mobileprovision: {e}"),
-                        false,
-                    )
-                })?),
-                None => None,
-            };
-            let pass = SecretString::new(req.p12_password.clone().unwrap_or_default());
-            let app_dir_sign = app_dir.clone();
-            let target_udid = req.target_udid.clone();
-            tokio::task::spawn_blocking(move || {
-                let id = SigningIdentity::Pkcs12 {
-                    p12_bytes: &p12_bytes,
-                    password: &pass,
-                    mobileprovision: mp_bytes.as_deref(),
-                };
-                sign_app_bundle_inside_out(
-                    &app_dir_sign,
-                    &id,
-                    custom_ent.as_deref(),
-                    target_udid.as_deref(),
-                )
-            })
-            .await
-            .map_err(join_err)??;
-        } else if signing == SigningPlan::AdHoc {
-            on_progress(StageProgress {
-                stage: "signing".to_owned(),
-                percent: 55,
-                message: "Signing bundle inside-out (Ad-hoc)".to_owned(),
-                terminal: false,
-            });
-            let app_dir_sign = app_dir.clone();
-            let target_udid = req.target_udid.clone();
-            tokio::task::spawn_blocking(move || {
-                sign_app_bundle_inside_out(
-                    &app_dir_sign,
-                    &SigningIdentity::AdHoc,
-                    custom_ent.as_deref(),
-                    target_udid.as_deref(),
-                )
-            })
-            .await
-            .map_err(join_err)??;
-        } else if req.dynamic_upload
-            && req.signing_mode == SigningMode::AppleIdSideload
-            && !req.install_on_local_mac
-            && device_svc.supports_streaming_ipa()
-            && let Some(udid) = req.target_udid.as_deref()
-        {
-            let (managed, installed) = run_dynamic_apple_id_install(
-                &req,
-                udid,
-                &app_dir,
-                &report,
-                custom_ent,
-                store,
-                device_svc,
-                &on_progress,
-                &cancel,
-            )
-            .await?;
-            pending_managed_app = managed;
-            installed_dynamically = installed;
-        } else {
-            pending_managed_app = authenticate_and_sign_apple_id(
-                &req,
-                &app_dir,
-                &report,
-                custom_ent,
-                store,
-                &on_progress,
-                &cancel,
-            )
-            .await?;
-        }
-    }
-
-    if cancel.is_cancelled() && !installed_dynamically {
-        return Err(QlError::new(
-            ErrorCode::JobCancelled,
-            "job cancelled",
-            false,
-        ));
-    }
-
-    // Export IPA mode
-    if req.signing_mode == SigningMode::ExportIpa {
-        let out_ipa = req.export_path.clone().ok_or_else(|| {
-            QlError::new(
-                ErrorCode::Internal,
-                "export_path is required for Export IPA mode",
-                false,
-            )
-        })?;
-        on_progress(StageProgress {
-            stage: "exporting".to_owned(),
-            percent: 85,
-            message: format!("Packing {}", out_ipa.display()),
-            terminal: false,
-        });
-        let work_dir_pack = work_dir.clone();
-        let out_ipa_pack = out_ipa.clone();
-        tokio::task::spawn_blocking(move || pack_ipa(&work_dir_pack, &out_ipa_pack))
-            .await
-            .map_err(join_err)??;
-        let status_label = match signing {
-            SigningPlan::Original | SigningPlan::Unsigned => "unsigned",
-            SigningPlan::AdHoc => "ad-hoc-signed",
-            SigningPlan::Pkcs12 => "certificate-signed",
-            SigningPlan::AppleId => "Apple ID-signed",
-        };
-        on_progress(StageProgress {
-            stage: "completed".to_owned(),
-            percent: 100,
-            message: format!("Exported {status_label} IPA to {}", out_ipa.display()),
-            terminal: true,
-        });
-        return Ok(SideloadOutcome::Exported(out_ipa));
-    }
-
-    // Local Apple Silicon Mac Wrapper install
-    if req.install_on_local_mac {
-        on_progress(StageProgress {
-            stage: "installing".to_owned(),
-            percent: 85,
-            message: "Wrapping iOS app for Apple Silicon Mac".to_owned(),
-            terminal: false,
-        });
-        let installed = local_mac::install_wrapped_ios_app(&app_dir, Path::new("/Applications"))?;
-        on_progress(StageProgress {
-            stage: "completed".to_owned(),
-            percent: 100,
-            message: format!("Installed to {}", installed.display()),
-            terminal: true,
-        });
-        return Ok(SideloadOutcome::Wrapped(installed));
-    }
-
-    if !installed_dynamically {
-        let udid = req.target_udid.as_deref().ok_or_else(|| {
-            QlError::new(
-                ErrorCode::DeviceTransportError,
-                "target device UDID is required",
-                false,
-            )
-        })?;
-        let cb_clone = Arc::clone(&on_progress);
-        let dev_cb: ql_device::ProgressCallback = Arc::new(move |p: InstallProgress| {
-            let mapped_pct = match p.stage.as_str() {
-                "uploading" => 72 + ((u16::from(p.percent) * 16) / 100) as u8,
-                "installing" => 89 + ((u16::from(p.percent) * 10) / 100) as u8,
-                _ => p.percent,
-            };
-            cb_clone(StageProgress {
-                stage: p.stage,
-                percent: mapped_pct.min(99),
-                message: p.message,
-                terminal: false,
-            });
-        });
-
-        // Standard path (or automatic fallback): pack signed .ipa and install via AFC
-        on_progress(StageProgress {
-            stage: "packing".to_owned(),
-            percent: 70,
-            message: "Packing signed IPA".to_owned(),
-            terminal: false,
-        });
-        let staged_ipa = std::env::temp_dir().join(format!("ql-signed-{}.ipa", Uuid::new_v4()));
-        temp_guard.0.push(staged_ipa.clone());
-
-        let work_dir_pack = work_dir.clone();
-        let staged_ipa_pack = staged_ipa.clone();
-        tokio::task::spawn_blocking(move || pack_ipa(&work_dir_pack, &staged_ipa_pack))
-            .await
-            .map_err(join_err)??;
-
-        if let Some(refresh) = &req.refresh {
-            refresh.check_current(store)?;
-        }
-        device_svc
-            .install_signed_ipa(udid, &staged_ipa, req.upload_chunk_mb, dev_cb, cancel)
-            .await?;
-    }
-
-    let outcome = finish_install(
-        store,
-        pending_managed_app,
-        staged,
-        req.refresh.as_ref(),
-        refresh_error,
-    );
-    let (stage, message) = match &outcome {
-        SideloadOutcome::InstalledWithoutRefresh(error) => (
-            "installed_with_warning",
-            format!(
-                "Installed on device. Auto-Refresh state was not saved: {}",
-                error.message
-            ),
-        ),
-        _ => ("completed", "Installation complete".to_owned()),
-    };
-    if matches!(outcome, SideloadOutcome::Installed)
-        && req.auto_refresh
-        && signing == SigningPlan::AppleId
-    {
-        persist_app_icon(&report.bundle_id, report.icon_base64.as_deref());
-    }
-    on_progress(StageProgress {
-        stage: stage.to_owned(),
-        percent: 100,
-        message,
-        terminal: true,
-    });
-    Ok(outcome)
-}
-
-fn finish_install(
-    store: &StateStore,
-    record: Option<ManagedAppRecord>,
-    staged: Option<StagedInputs>,
-    refresh: Option<&RefreshIdentity>,
-    refresh_error: Option<QlError>,
-) -> SideloadOutcome {
-    if let Some(error) = refresh_error {
-        return SideloadOutcome::InstalledWithoutRefresh(error);
-    }
-    let Some(record) = record else {
-        return SideloadOutcome::Installed;
-    };
-    let revision = refresh.map(|refresh| refresh.revision.as_str());
-    match store.publish_managed_app(&record, revision) {
-        Ok(previous) => {
-            if let Some(inputs) = staged {
-                inputs.publish();
-            }
-            for old in &previous {
-                cleanup_managed_files(store, old);
-            }
-            SideloadOutcome::Installed
-        }
-        Err(error) => SideloadOutcome::InstalledWithoutRefresh(error),
-    }
-}
+mod signing;
+use signing::*;
+mod install;
+pub use install::run_sideload_job;
+#[cfg(test)]
+use install::{finish_install, run_dynamic_apple_id_install};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -1994,7 +1011,6 @@ mod tests {
             "fixture@example.invalid",
             &SecretString::new("fixture".to_owned()),
             false,
-            false,
         )
         .await;
         assert!(
@@ -2176,7 +1192,12 @@ mod tests {
         );
     }
 
-    fn sample_app(id: &str, expires_in_hours: i64, status: &str, auto: bool) -> ManagedAppRecord {
+    pub(super) fn sample_app(
+        id: &str,
+        expires_in_hours: i64,
+        status: &str,
+        auto: bool,
+    ) -> ManagedAppRecord {
         let now = Utc::now();
         ManagedAppRecord {
             id: id.to_owned(),
@@ -2438,6 +1459,8 @@ mod tests {
             apple_id: None, // triggers immediate AppleSessionExpired
             team_id: None,
             refresh: None,
+            plugin_profiles: Default::default(),
+            expected_source_id: None,
             p12_path: None,
             p12_password: None,
             reuse_development_p12: false,
@@ -2462,6 +1485,7 @@ mod tests {
                 &svc,
                 &cb,
                 &CancellationToken::new(),
+                &mut InstallJournal::default(),
             ),
         )
         .await

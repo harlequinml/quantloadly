@@ -7,6 +7,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
     public let version: String
     public let pid: Int
     public let transport: String
+    public let supportsInstallIdentity: Bool?
     public let supportsJobStatus: Bool?
     public let supportsAnisetteServerLists: Bool?
 
@@ -15,6 +16,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
         case version
         case pid
         case transport
+        case supportsInstallIdentity = "supports_install_identity"
         case supportsJobStatus = "supports_job_status"
         case supportsAnisetteServerLists = "supports_anisette_server_lists"
     }
@@ -163,6 +165,7 @@ public actor IPCClient {
     private let childProcess = OSAllocatedUnfairLock<Process?>(initialState: nil)
     private var pending: [Int: PendingRequest] = [:]
     private var appleChallengeDeadline: ContinuousClock.Instant?
+    private var deviceContinuation: AsyncStream<Void>.Continuation?
     private var notificationContinuations: [UUID: AsyncStream<JobProgressNotification>.Continuation] = [:]
 
     public init(
@@ -239,6 +242,8 @@ public actor IPCClient {
         writerQueue = nil
         terminateChildSynchronously()
 
+        deviceContinuation?.finish()
+        deviceContinuation = nil
         let subscribers = notificationContinuations
         notificationContinuations.removeAll()
         for subscriber in subscribers.values {
@@ -250,6 +255,20 @@ public actor IPCClient {
             request.timeout.cancel()
             request.continuation.resume(throwing: IPCClientError.disconnected)
         }
+    }
+
+    public func deviceChanges() async throws -> AsyncStream<Void> {
+        deviceContinuation?.finish()
+        let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { deviceContinuation = $0 }
+        _ = try await sendRawRequest(method: "devices.watch", params: ["enabled": true])
+        return stream
+    }
+
+    public func stopWatchingDevices() async {
+        guard deviceContinuation != nil else { return }
+        deviceContinuation?.finish()
+        deviceContinuation = nil
+        _ = try? await sendRawRequest(method: "devices.watch", params: ["enabled": false])
     }
 
     public func notifications() -> AsyncStream<JobProgressNotification> {
@@ -422,6 +441,8 @@ public actor IPCClient {
             } else {
                 cont.resume(returning: lineData)
             }
+        } else if envelope.method == "devices.changed" {
+            deviceContinuation?.yield(())
         } else if envelope.method == "job.progress",
                   let progress = try? JSONDecoder().decode(JobProgressEnvelope.self, from: lineData) {
             for cont in notificationContinuations.values {

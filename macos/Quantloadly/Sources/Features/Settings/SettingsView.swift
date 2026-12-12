@@ -6,6 +6,8 @@ public struct SettingsView: View {
     @Environment(\.colorScheme) var colorScheme
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
+    @State var helperRunning = false
+    @State var showDiagnostics = false
     @State var agentStatus = LaunchAgentManager.currentStatus()
     @State var helperStatus = LaunchAgentManager.helperStatus()
     @State var agentFeedback: String?
@@ -50,6 +52,9 @@ public struct SettingsView: View {
                 autoRefreshSection
                 uploadsSection
                 backgroundServicesSection
+                if let url = URL(string: "https://github.com/harlequinml/quantloadly/releases") {
+                    Link("View releases on GitHub", destination: url)
+                }
             }
         }
         .qlTopProgressiveBlur(height: 92)
@@ -60,12 +65,20 @@ public struct SettingsView: View {
             get: { vm.settings[keyPath: keyPath] },
             set: { newValue in
                 vm.settings[keyPath: keyPath] = newValue
-                Task { await vm.saveSettings() }
+                Task {
+                    let saved = await vm.saveSettings()
+                    if saved && keyPath == \AppSettingsDTO.autoRefreshEnabled && vm.settings.autoRefreshEnabled {
+                        DaemonLauncher.startForAutoRefresh()
+                        try? await Task.sleep(for: .seconds(1))
+                        refreshAgentStatus()
+                    }
+                }
             }
         )
     }
 
     func refreshAgentStatus() {
+        helperRunning = !DaemonLauncher.running.isEmpty
         agentStatus = LaunchAgentManager.currentStatus()
         helperStatus = LaunchAgentManager.helperStatus()
     }
@@ -93,6 +106,7 @@ public struct SettingsView: View {
             agentFeedback = outcome.0
             agentStatus = outcome.1
             helperStatus = outcome.2
+            helperRunning = !DaemonLauncher.running.isEmpty
             isUpdatingAgent = false
         }
     }
@@ -116,6 +130,22 @@ public struct SettingsView: View {
         ) {
             QLSettingsRow("Socket agent", subtitle: agentStatus.detail) {
                 serviceStatusIndicator(status: agentStatus, inactiveLabel: "Fallback")
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow("Helper process", subtitle: helperRunning ? "Running" : String(localized: "Stopped")) {
+                Button(helperRunning ? String(localized: "Stop helper") : String(localized: "Start helper")) {
+                    if helperRunning {
+                        for app in DaemonLauncher.running { app.terminate() }
+                    } else {
+                        DaemonLauncher.ensureDaemonRunning()
+                    }
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        refreshAgentStatus()
+                    }
+                }
             }
 
             QLSettingsDivider()

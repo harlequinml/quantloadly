@@ -30,17 +30,17 @@ public struct SideloadPaneView: View {
     private var selectedAccount: AccountRecordDTO? { vm.accounts.first { $0.appleId == vm.selectedAppleId } }
 
     private var deviceSubtitle: String {
-        if vm.signingMode == .exportIpa { return "Not required for IPA export" }
-        guard let dev = selectedDevice else { return "Connect and unlock iPhone or iPad over USB or Wi-Fi" }
-        if dev.connection == "local_mac" { return "Installs to /Applications on this Mac (no Auto-Refresh)" }
+        if vm.signingMode == .exportIpa { return String(localized: "Not required for IPA export") }
+        guard let dev = selectedDevice else { return String(localized: "Connect and unlock iPhone or iPad over USB or Wi-Fi") }
+        if dev.connection == "local_mac" { return String(localized: "Experimental · Installs on this Mac without Auto-Refresh") }
         return "iOS \(dev.iosVersion ?? "?") · \(vm.redact(dev.udid))"
     }
 
     private var accountSubtitle: String {
-        guard let acct = selectedAccount else { return "Sign in with an Apple ID to sign for iPhone or iPad" }
-        if acct.isPaid { return "Apple Developer team" }
+        guard let acct = selectedAccount else { return String(localized: "Sign in with an Apple ID to sign for iPhone or iPad") }
+        if acct.isPaid { return String(localized: "Apple Developer team") }
         if let rem = acct.cachedAppIdsRemaining { return "Free personal team · \(QLFormat.appIDsRemaining(rem))" }
-        return "Free personal team · 7-day certificate"
+        return String(localized: "Free personal team · 7-day certificate")
     }
 
     public var body: some View {
@@ -48,10 +48,15 @@ public struct SideloadPaneView: View {
             QLSettingsContainer {
                 packageSection
                 destinationSection
-                advancedSection
+                if vm.signingMode != .normalInstall { advancedSection }
+                if vm.preflight != nil { installationSummary }
             }
         }
         .qlTopProgressiveBlur(height: 92)
+        .confirmationDialog("Reuse modifications for this app?", isPresented: $vm.showReuseEdits) {
+            Button("Reuse modifications") { vm.reusePackageEdits() }
+            Button("Start fresh", role: .cancel) {}
+        }
     }
 
     private var packageSection: some View {
@@ -121,7 +126,7 @@ public struct SideloadPaneView: View {
                     QLSpecBadge("FairPlay encrypted", tone: .danger)
                 }
                 if vm.usesAppleID, let acct = selectedAccount, !acct.isPaid,
-                   let rem = acct.cachedAppIdsRemaining, report.appIdsRequired > rem {
+                   let rem = acct.cachedAppIdsRemaining, vm.estimatedNewIDs > rem {
                     QLSpecBadge("Exceeds \(rem) remaining", tone: .warning)
                 }
             }
@@ -132,7 +137,7 @@ public struct SideloadPaneView: View {
         var parts: [String] = []
         if !report.architectures.isEmpty { parts.append(report.architectures.joined(separator: ", ")) }
         if let minOS = report.minimumOsVersion { parts.append("iOS \(minOS)+") }
-        parts.append(QLFormat.appIDs(report.appIdsRequired))
+        if vm.usesAppleID { parts.append(QLFormat.appIDs(1 + vm.includedPlugins.count)) }
         return parts.joined(separator: " · ")
     }
 
@@ -150,7 +155,7 @@ public struct SideloadPaneView: View {
             QLIconView(.alert, size: QLIconSize.micro)
                 .foregroundStyle(QLPalette.toneColor(tone, for: colorScheme))
                 .padding(.top, 1)
-            Text(text).font(QLType.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            Text(vm.redactDiagnostic(text)).font(QLType.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -214,7 +219,7 @@ public struct SideloadPaneView: View {
                 QLSettingsDivider()
                 QLSettingsRow(
                     "Auto-Refresh",
-                    subtitle: "Re-sign automatically before the 7-day certificate expires"
+                    subtitle: "Renew before the earliest signing deadline"
                 ) {
                     Toggle("Auto-Refresh", isOn: $vm.autoRefresh).toggleStyle(.switch).labelsHidden()
                 }
@@ -321,10 +326,7 @@ public struct SideloadPaneView: View {
     }
 
     private func clearSelectedIPA() {
-        vm.selectedIPAPath = nil
-        vm.preflight = nil
-        vm.currentAppIcon = nil
-        vm.removedPluginPaths = []
+        vm.clearIPASelection()
     }
 
     private func pickIPAFile() {

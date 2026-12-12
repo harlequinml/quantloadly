@@ -195,6 +195,8 @@ fn request(ipa_path: PathBuf, signing_mode: SigningMode) -> JobRequest {
         p12_password: None,
         reuse_development_p12: false,
         mobileprovision_path: None,
+        plugin_profiles: Default::default(),
+        expected_source_id: None,
         custom_entitlements_path: None,
         recipe: PatchRecipe::default(),
         auto_refresh: false,
@@ -653,4 +655,113 @@ async fn refresh_missing_source_preserves_identity_and_dates_and_stops_retrying(
         device.state.lock().unwrap().events,
         ["discover", "discover"]
     );
+}
+
+#[tokio::test]
+async fn replacement_pauses_only_the_matching_device_and_never_reverts_to_old_bytes() {
+    let dir = Fixture::new();
+    let first = dir.ipa("1");
+    let second = dir.ipa("2");
+    let db = dir.0.join("state.db");
+    let store = StateStore::open(&db).unwrap();
+    let app = managed(&first, Utc::now());
+    let other = ManagedAppRecord {
+        id: "other".into(),
+        device_udid: "second".into(),
+        ..app.clone()
+    };
+    store.upsert_managed_app(&app).unwrap();
+    store.upsert_managed_app(&other).unwrap();
+    let device = Device::default();
+    device.state.lock().unwrap().transport = Some(ConnectionKind::Usb);
+    device.state.lock().unwrap().fail_after_upload = true;
+    let run = || {
+        run_sideload_job(
+            request(second.clone(), SigningMode::NormalInstall),
+            &store,
+            &device,
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+    };
+    assert!(run().await.is_err());
+    assert_eq!(store.managed_app(&app.id).unwrap(), Some(app.clone()));
+    assert!(!store.install_pending(&app).unwrap());
+    device.state.lock().unwrap().fail_after_upload = false;
+    run().await.unwrap();
+    assert_eq!(
+        device.state.lock().unwrap().installed_ipa,
+        std::fs::read(second).unwrap()
+    );
+    drop(store);
+    let store = StateStore::open(&db).unwrap();
+    let replaced = store.managed_app(&app.id).unwrap().unwrap();
+    assert_eq!(replaced.status, "replaced");
+    assert!(!replaced.auto_refresh && first.is_file());
+    assert!(store.set_managed_app_auto_refresh(&app.id, true).is_err());
+    assert_eq!(store.managed_app(&other.id).unwrap(), Some(other));
+    for force in [false, true] {
+        let plan = ql_core::plan_refresh(&store, &AppSettings::default(), &device, force, None)
+            .await
+            .unwrap();
+        assert!(plan.candidates.is_empty());
+        assert_eq!(plan.disconnected, 1);
+    }
+}
+
+#[tokio::test]
+async fn busy_refresh_is_an_error_and_pending_apps_are_not_forced() {
+    let dir = Fixture::new();
+    let db = dir.0.join("state.db");
+    let store = StateStore::open(&db).unwrap();
+    let other = StateStore::open(&db).unwrap();
+    let app = managed(&dir.0.join("missing"), Utc::now());
+    store.upsert_managed_app(&app).unwrap();
+    let device = Device::default();
+    device.state.lock().unwrap().transport = Some(ConnectionKind::Usb);
+    let settings = AppSettings::default();
+    let guard = other.try_refresh_guard().unwrap().unwrap();
+    let result = refresh_due_apps(
+        &store,
+        &settings,
+        &device,
+        Arc::new(|_| {}),
+        CancellationToken::new(),
+        true,
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code, ErrorCode::DeviceBusy);
+    drop(guard);
+    store.begin_install(&ql_core::from_managed(&app)).unwrap();
+    for force in [false, true] {
+        let plan = ql_core::plan_refresh(&other, &settings, &device, force, Some(&app.id))
+            .await
+            .unwrap();
+        assert!(plan.candidates.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn normal_install_refuses_a_second_id_for_a_previously_signed_app() {
+    let dir = Fixture::new();
+    let ipa = dir.ipa("2");
+    let store = StateStore::open_in_memory().unwrap();
+    let app = ManagedAppRecord {
+        signed_bundle_id: format!("{BUNDLE_ID}.TEAM"),
+        ..managed(&ipa, Utc::now())
+    };
+    store.upsert_managed_app(&app).unwrap();
+    let device = Device::default();
+    let error = run_sideload_job(
+        request(ipa, SigningMode::NormalInstall),
+        &store,
+        &device,
+        Arc::new(|_| {}),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::AppleSigningIdentityChanged);
+    assert!(device.state.lock().unwrap().events.is_empty());
+    assert_eq!(store.managed_app(&app.id).unwrap(), Some(app));
 }

@@ -14,11 +14,11 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .appleIdSideload: return "Apple ID sideload"
-        case .normalInstall: return "Normal install"
-        case .adHocSign: return "Ad-hoc sign"
-        case .pkcs12: return ".p12 + provisioning profile"
-        case .exportIpa: return "Export IPA"
+        case .appleIdSideload: return String(localized: "Apple ID sideload")
+        case .normalInstall: return String(localized: "Normal install")
+        case .adHocSign: return String(localized: "Ad-hoc sign")
+        case .pkcs12: return String(localized: ".p12 + provisioning profile")
+        case .exportIpa: return String(localized: "Export IPA")
         }
     }
 }
@@ -66,9 +66,21 @@ public final class AppViewModel {
     public var selectedTeamID: String?
     public var deviceDiscoveryError: String?
     public var lastDeviceCheck: Date?
+    public var installations: [InstallationDTO] = []
+    public var history: [InstallHistoryDTO] = []
+    public var pluginProfiles: [String: String] = [:]
+    var previousEdits: PackageEdits?
+    var showReuseEdits = false
+    var navigateToInstall = false
+    var reauthenticate: String?
+    var supportsDeviceWatch = false
+    var deviceTask: Task<Void, Never>?
+    private var discoveryID = UUID()
+    var installedAppsID = UUID()
     public var managedApps: [ManagedAppDTO] = []
     public var installedDeviceApps: [InstalledAppDTO] = []
     public var isLoadingDeviceApps: Bool = false
+    var settingsLoaded = false
     public var settings: AppSettingsDTO = AppSettingsDTO()
     public var profileStatus: ProfileStatusDTO?
     public var pending2FASessionId: String?
@@ -110,9 +122,7 @@ public final class AppViewModel {
         didSet { redactedInstallLogs = nil }
     }
     public var showLogConsole: Bool = false
-    @ObservationIgnored private var redactedInstallLogs: [String]?
-
-    // URL scheme confirmation (§7.5)
+    @ObservationIgnored var redactedInstallLogs: [String]?
 
     var client: IPCClient?
     private let daemonBin: String
@@ -170,9 +180,10 @@ public final class AppViewModel {
         if !hasBootstrapped {
             do {
                 let hello = try await client.hello()
+                supportsDeviceWatch = hello.supportsInstallIdentity == true
                 usesStdio = hello.transport == "stdio"
                 if hello.transport != "stdio"
-                    && (hello.supportsJobStatus != true || hello.supportsAnisetteServerLists != true) {
+                    && (hello.supportsJobStatus != true || hello.supportsAnisetteServerLists != true || !supportsDeviceWatch) {
                     await client.disconnect()
                     try await connectBundledDaemon()
                 }
@@ -201,12 +212,14 @@ public final class AppViewModel {
 
     private func connectBundledDaemon() async throws {
         let fallback = IPCClient(mode: .stdio(executablePath: daemonBin))
-        _ = try await fallback.hello()
+        supportsDeviceWatch = try await fallback.hello().supportsInstallIdentity == true
         self.client = fallback
         usesStdio = true
     }
 
     public func shutdown() {
+        deviceTask?.cancel()
+        deviceTask = nil
         notificationTask?.cancel()
         notificationTask = nil
         recoveryTask?.cancel()
@@ -239,29 +252,36 @@ public final class AppViewModel {
                 return
             }
             self.settings = loadedSettings
+            settingsLoaded = true
             self.isPrivacyMode = loadedSettings.privacyMode
             await updateDeviceList(client)
             self.accounts = try await client.listAccounts()
             if !accounts.contains(where: { $0.appleId == selectedAppleId }) {
                 selectedAppleId = accounts.first?.appleId
             }
-            self.managedApps = try await client.listManagedApps()
+            let inventory = try await client.inventory()
+            self.managedApps = inventory.apps
+            self.installations = inventory.installations ?? []
+            self.history = inventory.history ?? []
             self.profileStatus = try await client.getProfileStatus()
         } catch {
             appendLog("Daemon sync warning: \(error.localizedDescription)")
         }
     }
 
-    private func updateDeviceList(_ client: IPCClient) async {
+    func updateDeviceList(_ client: IPCClient) async {
+        let request = UUID()
+        discoveryID = request
         do {
             let discovery = try await client.discoverDevices()
+            guard request == discoveryID else { return }
             let liveDevices = discovery.devices
             if let error = discovery.deviceError {
                 let hint: String
                 switch error.code {
-                case "DEVICE_UNTRUSTED": hint = "Unlock the iPhone and confirm Trust This Computer."
-                case "DEVICE_LOCKED": hint = "Unlock the device and refresh the device list."
-                case "DEVICE_WIFI_ASLEEP": hint = "Wake the iPhone and check Wi-Fi or connect it by USB."
+                case "DEVICE_UNTRUSTED": hint = String(localized: "Unlock the iPhone and confirm Trust This Computer.")
+                case "DEVICE_LOCKED": hint = String(localized: "Unlock the device and refresh the device list.")
+                case "DEVICE_WIFI_ASLEEP": hint = String(localized: "Wake the iPhone and check Wi-Fi or connect it by USB.")
                 default: hint = "The iPhone device service is unavailable. Reconnect the device and confirm it appears in Finder."
                 }
                 deviceDiscoveryError = "\(hint) \(error.message)"
@@ -275,6 +295,7 @@ public final class AppViewModel {
                 selectedDeviceUDID = liveDevices.first(where: { $0.connection != "local_mac" })?.udid
             }
         } catch {
+            guard request == discoveryID else { return }
             deviceDiscoveryError = error.localizedDescription
             appendLog("Device discovery failed: \(error.localizedDescription)")
         }
@@ -315,7 +336,7 @@ public final class AppViewModel {
     public func loadDeveloperTeams() async {
         guard let client, let account = selectedAppleId else { return }
         guard settings.remoteConsentAccepted else {
-            errorBanner = "Allow Remote Anisette in Settings to check Apple Developer teams"
+            errorBanner = String(localized: "Allow Remote Anisette in Settings to check Apple Developer teams")
             return
         }
         do {
@@ -325,7 +346,8 @@ public final class AppViewModel {
             if !teams.contains(where: { $0.id == selectedTeamID }) {
                 selectedTeamID = teams.count == 1 ? teams.first?.id : nil
             }
-            if teams.isEmpty { errorBanner = "No Apple Developer team is available for this account" }
+            if let old = updateIdentity?.teamId, teams.contains(where: { $0.id == old }) { selectedTeamID = old }
+            if teams.isEmpty { errorBanner = String(localized: "No Apple Developer team is available for this account") }
         } catch {
             guard account == selectedAppleId else { return }
             developerTeams = []
@@ -360,10 +382,19 @@ public final class AppViewModel {
         return nil
     }
 
-    public func inspectIPA(url: URL) async {
+    func clearIPASelection() {
+        inspectionID = UUID()
+        clearPackageEdits()
+        selectedIPAPath = nil
+        preflight = nil
+        currentAppIcon = nil
+    }
+
+    public func inspectIPA(url: URL, replacing app: ManagedAppDTO? = nil) async {
         guard let client else { return }
         let requestID = UUID()
         inspectionID = requestID
+        clearPackageEdits()
         selectedIPAPath = url.path
         preflight = nil
         removedPluginPaths = []
@@ -375,15 +406,31 @@ public final class AppViewModel {
                 ignorePreflight: settings.ignorePreflightErrors
             )
             guard inspectionID == requestID else { return }
+            if let app {
+                guard report.bundleId == (app.originalBundleId ?? app.signedBundleId) else {
+                    errorBanner = String(localized: "Choose an IPA with the same original Bundle ID.")
+                    selectedIPAPath = nil
+                    return
+                }
+                selectedDeviceUDID = app.deviceUdid
+                signingMode = .appleIdSideload
+                selectedAppleId = app.appleId
+                autoRefresh = true
+                navigateToInstall = true
+            }
             self.preflight = report
+            showReuseEdits = previousEdits?.source == report.bundleId
+            if !showReuseEdits { previousEdits = nil }
+            if let team = updateIdentity?.teamId, developerTeams.contains(where: { $0.id == team }) {
+                selectedTeamID = team
+            }
             if let b64 = report.iconBase64,
                let data = Data(base64Encoded: b64),
                let img = NSImage(data: data) {
                 self.currentAppIcon = img
                 self.cachedIcons[report.bundleId] = img
             }
-            let appIDsText = report.appIdsRequired == 1 ? "1 App ID" : "\(report.appIdsRequired) App IDs"
-            appendLog("Inspected \(report.displayName) (\(report.bundleId)) — \(appIDsText) required")
+            appendLog("Inspected \(report.displayName) (\(report.bundleId))")
         } catch {
             guard inspectionID == requestID else { return }
             self.errorBanner = error.localizedDescription
@@ -398,209 +445,5 @@ public final class AppViewModel {
         } else {
             UserDefaults.standard.set(path, forKey: "ql.hookingRuntimePath")
         }
-    }
-
-    @discardableResult
-    public func saveSettings() async -> Bool {
-        guard let client else { return false }
-        settings.privacyMode = isPrivacyMode
-        do {
-            try await client.setSettings(settings)
-        } catch {
-            errorBanner = error.localizedDescription
-            return false
-        }
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name("com.quantloadly.app.menuBarIconChanged"),
-            object: nil,
-            userInfo: nil,
-            deliverImmediately: true
-        )
-        return true
-    }
-
-    public func addAccount(appleId: String, isPaid: Bool) async {
-        guard let client, !appleId.isEmpty else { return }
-        let rec = AccountRecordDTO(
-            appleId: appleId,
-            teamId: nil,
-            teamName: nil,
-            isPaid: isPaid,
-            anisetteOrigin: "mac",
-            cachedAppIdsRemaining: isPaid ? nil : 10
-        )
-        try? await client.addAccount(rec)
-        await refreshAll()
-    }
-
-    public func removeAccount(_ appleId: String, keepSigningKeys: Bool) async {
-        guard let client, !isJobBusy else { return }
-        do {
-            try await client.removeAccount(appleId: appleId, keepSigningKeys: keepSigningKeys)
-            accounts.removeAll { $0.appleId == appleId }
-            if selectedAppleId == appleId { selectedAppleId = accounts.first?.appleId }
-            await refreshAll()
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    public func checkAnisetteServer() async -> String {
-        guard let client else { return "Daemon unavailable" }
-        do {
-            let url = try await client.checkAnisetteServer()
-            return "OK (\(url))"
-        } catch {
-            return "Failed: \(error.localizedDescription)"
-        }
-    }
-
-    public func resetAnisette() async {
-        guard let client else { return }
-        try? await client.resetAnisette()
-        await refreshAll()
-        appendLog("Anisette state reset")
-    }
-
-    public func exportPairingForSelectedDevice() async {
-        guard let client, let udid = selectedDeviceUDID else { return }
-        let warning = NSAlert()
-        warning.messageText = "Export device pairing file?"
-        warning.informativeText = "This file contains credentials that let another app connect as a trusted computer. Only share it with apps and people you trust."
-        warning.addButton(withTitle: "Export")
-        warning.addButton(withTitle: "Cancel")
-        guard warning.runModal() == .alertFirstButtonReturn else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "pairing.mobiledevicepairing"
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-
-        do {
-            let data = try await client.exportPairingFile(udid: udid, confirmed: true)
-            try Self.writePairingFile(data, to: destination)
-            appendLog("Exported pairing file to \(destination.lastPathComponent)")
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    private static func writePairingFile(_ data: Data, to destination: URL) throws {
-        let files = FileManager.default
-        let directory = destination.deletingLastPathComponent().appendingPathComponent(".quantloadly-\(UUID())")
-        try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? files.removeItem(at: directory) }
-        let staged = directory.appendingPathComponent("pairing")
-        try data.write(to: staged, options: .withoutOverwriting)
-        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
-        guard Darwin.rename(staged.path, destination.path) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-    }
-
-    public func loadInstalledDeviceApps() async {
-        guard let client, let udid = selectedDeviceUDID else {
-            installedDeviceApps = []
-            return
-        }
-        isLoadingDeviceApps = true
-        defer { isLoadingDeviceApps = false }
-        do {
-            installedDeviceApps = try await client.listInstalledDeviceApps(udid: udid)
-        } catch {
-            installedDeviceApps = []
-            appendLog("Failed listing device apps: \(error.localizedDescription)")
-        }
-    }
-
-    public func toggleManagedAppAutoRefresh(id: String, enabled: Bool) async {
-        guard let client else { return }
-        try? await client.setAppAutoRefresh(id: id, enabled: enabled)
-        await refreshAll()
-    }
-
-    public func removeManagedApp(id: String) async {
-        guard let client else { return }
-        try? await client.removeManagedApp(id: id)
-        await refreshAll()
-    }
-
-    public func redact(_ text: String) -> String {
-        guard isPrivacyMode else { return text }
-        if text.contains("@") {
-            let parts = text.split(separator: "@", maxSplits: 1)
-            let prefix = parts.first.map { String($0.prefix(2)) } ?? ""
-            let domain = parts.count > 1 ? String(parts[1]) : ""
-            return "\(prefix)***@\(domain)"
-        }
-        if text.count > 12 {
-            return "\(text.prefix(4))…\(text.suffix(4))"
-        }
-        return "••••••"
-    }
-
-    public func redactDeviceName(
-        _ name: String,
-        productType: String? = nil,
-        connection: String? = nil
-    ) -> String {
-        guard isPrivacyMode else { return name }
-        if connection == "local_mac" { return "This Mac" }
-        let isIPad = productType?.localizedCaseInsensitiveContains("ipad") == true
-            || name.localizedCaseInsensitiveContains("ipad")
-        return isIPad ? "iPad" : "iPhone"
-    }
-
-    public func redactTeamName(_ name: String, isPaid: Bool) -> String {
-        guard isPrivacyMode else { return name }
-        return isPaid ? "Apple Developer team" : "Personal team"
-    }
-
-    public func redactPath(_ path: String) -> String {
-        guard isPrivacyMode, !path.isEmpty else { return path }
-        let ext = URL(fileURLWithPath: path).pathExtension
-        return ext.isEmpty ? "••••••" : "••••.\(ext)"
-    }
-
-    public func redactDiagnostic(_ text: String) -> String {
-        guard isPrivacyMode else { return text }
-        return Self.redactSensitiveDiagnostic(text)
-    }
-
-    private static let diagnosticRedactionPatterns = [
-        #"(?i)[\w.+%'-]+@[a-z0-9.-]+\.[a-z]{2,}"#,
-        #"(?i)\b(?:[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})\b"#,
-        #"(?i)\b(?:password|token|scnt|x-apple-id-session-id)\s*[:=]\s*\S+"#,
-        #"(?i)/(?:Users|private/var/folders)/[^\s\"']+"#
-    ].compactMap { try? NSRegularExpression(pattern: $0) }
-
-    private static func redactSensitiveDiagnostic(_ text: String) -> String {
-        diagnosticRedactionPatterns.reduce(text) { result, pattern in
-            pattern.stringByReplacingMatches(
-                in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "[redacted]"
-            )
-        }
-    }
-
-    var visibleInstallLogs: [String] {
-        let logs = installLogs
-        guard isPrivacyMode else { return logs }
-        if let redactedInstallLogs { return redactedInstallLogs }
-        let redacted = logs.map(Self.redactSensitiveDiagnostic)
-        redactedInstallLogs = redacted
-        return redacted
-    }
-
-    public func appendLog(_ line: String) {
-        // Keep the rendered history in step with appends and trimming. Other edits
-        // to installLogs invalidate it through the property observer.
-        var redacted = isPrivacyMode ? redactedInstallLogs : nil
-        if installLogs.count >= 1_000 {
-            installLogs.removeFirst(100)
-            redacted?.removeFirst(100)
-        }
-        let message = redactDiagnostic(String(line.prefix(4_096)))
-        let entry = "[\(Date().formatted(date: .omitted, time: .standard))] \(message)"
-        redacted?.append(Self.redactSensitiveDiagnostic(entry))
-        installLogs.append(entry)
-        redactedInstallLogs = redacted
     }
 }

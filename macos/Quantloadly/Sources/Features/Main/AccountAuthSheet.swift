@@ -34,6 +34,7 @@ public struct AccountAuthSheet: View {
         .frame(width: 460)
         .interactiveDismissDisabled(vm.isAuthenticating)
         .onAppear {
+            if let account = vm.reauthenticate { appleId = account; vm.reauthenticate = nil }
             requestedPhoneId = vm.selectedPhoneId
             focusedField = vm.pending2FASessionId == nil ? .appleId : .twoFactorCode
         }
@@ -114,8 +115,9 @@ public struct AccountAuthSheet: View {
     private var anisetteDisclosure: String {
         let hosts = vm.anisetteProviderHosts
         let servers = hosts.isEmpty ? "" : "Servers: \(hosts). "
-        return servers + "The provider receives your IP address and provisioning metadata. "
-            + "Apple ID authentication goes directly to Apple."
+        return servers + String(localized:
+            "The provider receives your IP address and provisioning metadata. Apple ID authentication goes directly to Apple."
+        )
     }
 
     private var signInFooter: some View {
@@ -138,7 +140,6 @@ public struct AccountAuthSheet: View {
                     if await vm.signInAppleID(
                         email: email,
                         password: pw,
-                        savePassword: false,
                         preferSms: preferSms2FA
                     ) {
                         appleId = ""

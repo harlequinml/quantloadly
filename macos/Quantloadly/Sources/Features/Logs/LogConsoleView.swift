@@ -75,6 +75,9 @@ public struct LogConsoleView: View {
             .controlSize(.small)
             .disabled(lines.isEmpty)
 
+            Button("Export…") { vm.exportDiagnostics() }
+                .controlSize(.small)
+                .help("Export masked diagnostics")
             Button {
                 vm.installLogs.removeAll()
             } label: {

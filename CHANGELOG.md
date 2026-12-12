@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Reuse app and extension identifiers on Apple ID updates, including custom IDs retained without Auto-Refresh. Reject conflicting teams and identifiers before provisioning.
+- Journal replacements, pause stale inputs and block automatic retries after an uncertain device result. Report partial and busy refreshes and use the earliest verified expiry.
+- Add package-specific edits, nested profile selection, device events, per-app refresh, cache size, replacement, installation history, optional alerts, independent helper controls and redacted diagnostic export.
+- Add a Russian string catalog and [Russian installation and recovery guide](docs/usage.ru.md).
+
 ## [1.0.0] - 2026-12-11
 
 First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases distributes tagged source alongside the arm64 DMG and PKG installers containing the ad-hoc-signed app (unsigned and unnotarized installer containers).

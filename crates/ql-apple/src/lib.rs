@@ -62,6 +62,7 @@ pub fn claim_for(request_class: RequestClass, origin: AnisetteOrigin) -> Claim {
 
     let content_type = match request_class {
         RequestClass::GsaTwoFactorSms => "application/json",
+        RequestClass::DeveloperServices => "text/x-xml-plist",
         _ => "text/xml",
     };
 
@@ -87,7 +88,14 @@ mod tests {
         ] {
             let c = claim_for(class, AnisetteOrigin::Mac);
             assert_eq!(c.platform, ClaimedPlatform::Mac);
-            assert_eq!(c.content_type, "text/xml");
+            assert_eq!(
+                c.content_type,
+                if class == RequestClass::DeveloperServices {
+                    "text/x-xml-plist"
+                } else {
+                    "text/xml"
+                }
+            );
         }
     }
 

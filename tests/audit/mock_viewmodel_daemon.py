@@ -108,7 +108,7 @@ if __name__ == "__main__":
             assert SETTINGS["remote_consent_accepted"] is True
             assert params == {
                 "apple_id": "fixture@example.invalid", "password": "fixture",
-                "save_password": False, "prefer_sms": True,
+                "prefer_sms": True,
             }
             login_attempt += 1
             assert login_attempt in (1, 2)
@@ -138,6 +138,9 @@ if __name__ == "__main__":
             reply(request["id"], result={})
             (HOME / "challenge-cancelled").touch()
             continue
+        if method == "anisette.reset":
+            reply(request["id"], error=ERROR)
+            continue
         assert method == "ipa.inspect"
         assert params["ignore_preflight_errors"] is False
         path = Path(params["path"])
@@ -145,6 +148,8 @@ if __name__ == "__main__":
         if path.name == "slow.ipa":
             slow_request = request["id"]
             (HOME / "slow-ready").touch()
+        elif path.name == "different.ipa":
+            reply(request["id"], result=dict(REPORT, bundle_id="com.other"))
         elif path.name == "invalid.ipa":
             reply(request["id"], error=ERROR)
         else:

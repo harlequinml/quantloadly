@@ -2,6 +2,7 @@
 //! `launchd` socket activation (`launch_activate_socket`), and `--stdio` fallback.
 
 mod jobs;
+mod refresh;
 mod two_factor;
 use jobs::{JobProgress, JobStatus};
 
@@ -576,6 +577,49 @@ async fn read_request_frame(
     Ok(read)
 }
 
+/// A subscription belongs to one connection, including early writer failures.
+struct DeviceWatch(CancellationToken);
+impl Drop for DeviceWatch {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+impl DeviceWatch {
+    fn start(tx: mpsc::Sender<String>) -> Self {
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        // usbmuxd's listen stream is !Send. Construct and poll it on one worker.
+        tokio::task::spawn_blocking(move || {
+            tokio::runtime::Handle::current().block_on(async move {
+                tokio::select! {
+                    _=stop.cancelled()=>{},
+                    _=Self::listen(tx)=>{}
+                }
+            })
+        });
+        Self(cancel)
+    }
+    async fn listen(tx: mpsc::Sender<String>) {
+        let service = ql_device::IdeviceService::new();
+        loop {
+            let (events, mut rx) = mpsc::channel(16);
+            let watch = service.watch_devices(events, CancellationToken::new());
+            tokio::pin!(watch);
+            loop {
+                tokio::select! {
+                    _=&mut watch=>break,
+                    event=rx.recv()=>{
+                        if event.is_none(){break;}
+                        ql_device::invalidate_cache();
+                        if tx.send(json!({"jsonrpc":"2.0","method":"devices.changed","params":{}}).to_string()).await.is_err(){return;}
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+}
+
 async fn handle_connection<R, W>(reader: R, mut writer: W, state: Arc<ServerState>)
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -610,6 +654,7 @@ where
         }
     });
 
+    let mut watcher = None;
     let mut reader = BufReader::new(reader);
     let mut frame = Vec::new();
     loop {
@@ -661,7 +706,24 @@ where
             }
         };
 
-        let response = dispatch_request(req, Arc::clone(&state), tx.clone()).await;
+        let response = if req.jsonrpc == "2.0"
+            && req.method == "devices.watch"
+            && req
+                .id
+                .as_ref()
+                .is_some_and(|id| id.is_number() || id.is_string())
+        {
+            watcher.take();
+            if req.params.get("enabled").and_then(Value::as_bool) == Some(true) {
+                watcher = Some(DeviceWatch::start(tx.clone()));
+            }
+            Some(ok_response(
+                req.id.unwrap_or_default(),
+                json!({"watching":watcher.is_some()}),
+            ))
+        } else {
+            dispatch_request(req, Arc::clone(&state), tx.clone()).await
+        };
         if let Some(resp) = response
             && let Ok(encoded) = serde_json::to_string(&resp)
             && tx.send(encoded).await.is_err()
@@ -670,6 +732,7 @@ where
         }
     }
 
+    drop(watcher);
     input_closed.cancel();
     drop(tx);
     let _ = writer_task.await;
@@ -708,7 +771,7 @@ async fn dispatch_request(
                 "pid": std::process::id(),
                 "transport": state.transport_label,
                 "supports_job_status": true,
-                "supports_anisette_server_lists": true,
+                "supports_anisette_server_lists": true, "supports_install_identity":true,
             }),
         )),
         "daemon.ping" => {
@@ -1123,11 +1186,6 @@ async fn dispatch_request(
                     ErrorCode::IpcProtocolError,
                 ));
             };
-            let save_password = req
-                .params
-                .get("save_password")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             let prefer_sms = req
                 .params
                 .get("prefer_sms")
@@ -1138,15 +1196,8 @@ async fn dispatch_request(
                 Err(err) => return Some(domain_error_response(id, -32030, err)),
             };
             let pw = ql_types::SecretString::new(password.to_owned());
-            match ql_core::start_apple_login(
-                &state.store,
-                &settings,
-                apple_id,
-                &pw,
-                save_password,
-                prefer_sms,
-            )
-            .await
+            match ql_core::start_apple_login(&state.store, &settings, apple_id, &pw, prefer_sms)
+                .await
             {
                 Ok(ql_apple::gsa::LoginOutcome::Authenticated(sess)) => {
                     match ql_core::finalize_authenticated_session(&state.store, &settings, sess)
@@ -1303,15 +1354,8 @@ async fn dispatch_request(
                 }
             }
         }
-        "apps.list" => match state.store.list_managed_apps() {
-            Ok(apps) => {
-                let local_udid = ql_device::local_mac::local_mac_udid();
-                let ios_apps: Vec<_> = apps
-                    .into_iter()
-                    .filter(|a| local_udid.as_deref() != Some(a.device_udid.as_str()))
-                    .collect();
-                Some(ok_response(id, json!({ "apps": ios_apps })))
-            }
+        "apps.list" => match refresh::inventory(&state.store) {
+            Ok(value) => Some(ok_response(id, value)),
             Err(err) => Some(domain_error_response(id, -32030, err)),
         },
         "profile.status" => match ql_apple::profile::ProtocolProfile::compiled_default() {
@@ -1363,126 +1407,7 @@ async fn dispatch_request(
                 Err(error) => Some(domain_error_response(id, -32040, error)),
             }
         }
-        "refresh.now" => {
-            use ql_device::DeviceService;
-            let job_id = match jobs::request_id(&req.params) {
-                Ok(id) => id,
-                Err(err) => return Some(domain_error_response(id, -32602, err)),
-            };
-            if matches!(state.store.job_status::<JobStatus>(&job_id), Ok(Some(_))) {
-                return Some(ok_response(
-                    id,
-                    json!({ "due_count": 0, "started": true, "job_id": job_id }),
-                ));
-            }
-            let force = req
-                .params
-                .get("force")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let settings = match load_settings(&state.store) {
-                Ok(settings) => settings,
-                Err(err) => return Some(domain_error_response(id, -32030, err)),
-            };
-            if !force && !settings.auto_refresh_enabled {
-                return Some(ok_response(
-                    id,
-                    json!({
-                        "due_count": 0, "started": false, "waiting_for_device": false, "due_app_ids": [],
-                    }),
-                ));
-            }
-            let local_udid = ql_device::local_mac::local_mac_udid();
-            let connected_ios = match ql_device::IdeviceService::new().list_devices().await {
-                Ok(devices) => devices,
-                Err(error) => return Some(domain_error_response(id, -32010, error)),
-            };
-            let due_res = if force {
-                state.store.list_managed_apps().map(|apps| {
-                    apps.into_iter()
-                        .filter(|a| {
-                            a.auto_refresh
-                                && a.status != "needs_reauth"
-                                && a.status != "fatal_error"
-                                && local_udid.as_deref() != Some(a.device_udid.as_str())
-                        })
-                        .collect::<Vec<_>>()
-                })
-            } else {
-                ql_core::AutoRefreshScheduler::apps_due_for_refresh_with_interval(
-                    &state.store,
-                    chrono::Utc::now(),
-                    settings.refresh_window_hours,
-                    settings.refresh_interval_minutes,
-                )
-            };
-            match due_res {
-                Ok(all_due) => {
-                    let due: Vec<_> = all_due
-                        .into_iter()
-                        .filter(|a| connected_ios.iter().any(|d| d.udid == a.device_udid))
-                        .collect();
-                    let due_ids: Vec<String> = due.iter().map(|a| a.id.clone()).collect();
-                    let due_count = due_ids.len();
-                    if due_count == 0 {
-                        return Some(ok_response(
-                            id,
-                            json!({
-                                "due_count": 0,
-                                "started": false,
-                                "waiting_for_device": connected_ios.is_empty(),
-                                "due_app_ids": due_ids,
-                            }),
-                        ));
-                    }
-
-                    let cancel = match state.register_tracked_job(&job_id).await {
-                        Ok(Some(cancel)) => cancel,
-                        Ok(None) => {
-                            return Some(ok_response(
-                                id,
-                                json!({
-                                    "due_count": due_count, "started": true, "job_id": job_id, "due_app_ids": due_ids,
-                                }),
-                            ));
-                        }
-                        Err(error) => return Some(domain_error_response(id, -32060, error)),
-                    };
-
-                    let job_id_bg = job_id.clone();
-                    let state_bg = Arc::clone(&state);
-                    let tx_bg = tx.clone();
-                    tokio::spawn(async move {
-                        let svc = ql_device::IdeviceService::new();
-                        let (progress, callback) =
-                            JobProgress::new(&job_id_bg, &tx_bg, Some(state_bg.store.clone()));
-                        let result = ql_core::refresh_due_apps(
-                            &state_bg.store,
-                            &settings,
-                            &svc,
-                            callback,
-                            cancel,
-                            force,
-                        )
-                        .await;
-                        progress.finish(result.map(|_| ())).await;
-                        state_bg.jobs.lock().await.remove(&job_id_bg);
-                        state_bg.activity_notify.notify_one();
-                    });
-
-                    Some(ok_response(
-                        id,
-                        json!({
-                            "due_count": due_count,
-                            "started": true,
-                            "job_id": job_id,
-                            "due_app_ids": due_ids,
-                        }),
-                    ))
-                }
-                Err(err) => Some(domain_error_response(id, -32050, err)),
-            }
-        }
+        "refresh.now" => refresh::start(req.params, id, state, tx).await,
         #[cfg(any(test, all(debug_assertions, feature = "test-rpc")))]
         "spike.streamDemo" => {
             let steps = req

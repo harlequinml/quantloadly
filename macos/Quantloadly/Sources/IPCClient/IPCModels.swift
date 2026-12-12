@@ -24,11 +24,13 @@ public struct PluginInfoDTO: Sendable, Decodable, Identifiable, Equatable {
     public let name: String
     public let bundleId: String
     public let relativePath: String
+    public let hasEmbeddedProfile: Bool?
 
     enum CodingKeys: String, CodingKey {
         case name
         case bundleId = "bundle_id"
         case relativePath = "relative_path"
+        case hasEmbeddedProfile = "has_embedded_profile"
     }
 }
 
@@ -98,6 +100,10 @@ public struct ManagedAppDTO: Sendable, Decodable, Identifiable, Equatable {
     public let originalBundleId: String?
     public let signedBundleId: String
     public let profileExpiresAt: String
+    public let effectiveExpiry: String?
+    public let nextRefresh: String?
+    public let cacheBytes: Int64?
+    public var expiry: String { effectiveExpiry ?? profileExpiresAt }
     public let lastRefreshedAt: String?
     public let lastError: String?
     public let autoRefresh: Bool
@@ -110,6 +116,9 @@ public struct ManagedAppDTO: Sendable, Decodable, Identifiable, Equatable {
         case appName = "app_name"
         case originalBundleId = "original_bundle_id"
         case signedBundleId = "signed_bundle_id"
+        case effectiveExpiry = "effective_expiry"
+        case nextRefresh = "next_refresh"
+        case cacheBytes = "cache_bytes"
         case profileExpiresAt = "profile_expires_at"
         case lastRefreshedAt = "last_refreshed_at"
         case lastError = "last_error"
@@ -132,6 +141,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
     public var autoRefreshEnabled: Bool
     public var privacyMode: Bool
     public var ignorePreflightErrors: Bool
+    public var notificationsEnabled = false
     public var showMenuBarIcon: Bool
 
     public init(
@@ -177,6 +187,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         self.autoRefreshEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
         self.privacyMode = try c.decodeIfPresent(Bool.self, forKey: .privacyMode) ?? false
         self.ignorePreflightErrors = try c.decodeIfPresent(Bool.self, forKey: .ignorePreflightErrors) ?? false
+        self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? false
         self.showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
     }
 
@@ -193,6 +204,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         case autoRefreshEnabled = "auto_refresh_enabled"
         case privacyMode = "privacy_mode"
         case ignorePreflightErrors = "ignore_preflight_errors"
+        case notificationsEnabled = "notifications_enabled"
         case showMenuBarIcon = "show_menu_bar_icon"
     }
 }
@@ -235,16 +247,44 @@ private struct TeamsListResponse: Decodable {
     let result: Result
 }
 private struct JobStatusResponse: Decodable { let result: JobProgressNotification }
-private struct AppsListResult: Decodable { let apps: [ManagedAppDTO] }
+public struct InstallationDTO: Decodable, Sendable {
+    public let deviceUdid: String
+    public let originalBundleId: String
+    public let signedBundleId: String
+    public let teamId: String?
+    public let extensions: [String: String]
+    public let version: String
+    public let pending: Bool
+    enum CodingKeys: String, CodingKey {
+        case deviceUdid = "device_udid"
+        case originalBundleId = "original_bundle_id"
+        case signedBundleId = "signed_bundle_id"
+        case teamId = "team_id"
+        case extensions, version, pending
+    }
+}
+public struct InstallHistoryDTO: Decodable, Identifiable, Sendable {
+    public let id: Int
+    public let ts: String
+    public let outcome: String
+    public let message: String
+}
+public struct AppsListResult: Decodable, Sendable {
+    public let apps: [ManagedAppDTO]
+    public let installations: [InstallationDTO]?
+    public let history: [InstallHistoryDTO]?
+}
 private struct AppsListResponse: Decodable { let result: AppsListResult }
 private struct ProfileStatusResponse: Decodable { let result: ProfileStatusDTO }
 public struct RefreshNowResultDTO: Sendable, Decodable, Equatable {
+    public let waitingForDevice: Bool?
     public let dueCount: Int
     public let started: Bool?
     public let jobId: String?
 
     enum CodingKeys: String, CodingKey {
         case started
+        case waitingForDevice = "waiting_for_device"
         case dueCount = "due_count"
         case jobId = "job_id"
     }
@@ -312,8 +352,12 @@ extension IPCClient {
     }
 
     public func listManagedApps() async throws -> [ManagedAppDTO] {
+        try await inventory().apps
+    }
+
+    public func inventory() async throws -> AppsListResult {
         let raw = try await sendRawRequest(method: "apps.list", params: [:])
-        return try JSONDecoder().decode(AppsListResponse.self, from: raw).result.apps
+        return try JSONDecoder().decode(AppsListResponse.self, from: raw).result
     }
 
     public func getProfileStatus() async throws -> ProfileStatusDTO {
@@ -321,8 +365,9 @@ extension IPCClient {
         return try JSONDecoder().decode(ProfileStatusResponse.self, from: raw).result
     }
 
-    public func triggerRefreshNow(force: Bool = false, jobId: String? = nil) async throws -> RefreshNowResultDTO {
+    public func triggerRefreshNow(force: Bool = false, jobId: String? = nil, appId: String? = nil) async throws -> RefreshNowResultDTO {
         var params: [String: Any] = ["force": force]
+        params["app_id"] = appId
         params["client_job_id"] = jobId
         let raw = try await sendRawRequest(method: "refresh.now", params: params)
         return try JSONDecoder().decode(RefreshNowResponse.self, from: raw).result
@@ -377,7 +422,6 @@ extension IPCClient {
     public func loginAppleID(
         appleId: String,
         password: String,
-        savePassword: Bool,
         preferSms: Bool = false
     ) async throws -> AppleLoginResultDTO {
         updateAppleChallenge(isPending: false)
@@ -386,7 +430,6 @@ extension IPCClient {
             params: [
                 "apple_id": appleId,
                 "password": password,
-                "save_password": savePassword,
                 "prefer_sms": preferSms
             ],
             // GrandSlam SRP + Anisette provisioning + optional SMS delivery can

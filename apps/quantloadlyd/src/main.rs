@@ -97,6 +97,8 @@ struct DaemonStatusOutput {
     refresh_window_hours: i64,
     due_connected_count: usize,
     show_menu_bar_icon: bool,
+    privacy_mode: bool,
+    notifications_enabled: bool,
     devices: Vec<ql_device::DeviceSummary>,
     managed_apps: Vec<RefreshAppStatus>,
     device_discovery_failed: bool,
@@ -107,6 +109,7 @@ struct RefreshAppStatus {
     #[serde(flatten)]
     app: ql_store::ManagedAppRecord,
     input_unavailable: bool,
+    effective_expiry: chrono::DateTime<chrono::Utc>,
 }
 
 #[allow(unsafe_code)]
@@ -180,14 +183,21 @@ async fn main() -> Result<()> {
                     on_terminate.cancel();
                 }
             });
-            let result =
-                ql_core::refresh_due_apps(&store, &settings, &svc, cb, cancel, force).await;
+            let plan = ql_core::plan_refresh(&store, &settings, &svc, force, None).await?;
+            let result = ql_core::execute_refresh(&store, &settings, &svc, cb, cancel, plan).await;
             signal_task.abort();
-            let refreshed = result?;
-            info!(
-                refreshed_count = refreshed,
-                "quantloadlyd refresh complete; exiting cleanly"
-            );
+            let summary = result?;
+            println!("{}", summary.message());
+            if summary.refreshed == 0 && summary.failed == 0 {
+                if summary.skipped > 0 {
+                    eprintln!("Waiting for a connected iPhone or iPad.");
+                } else {
+                    eprintln!("No eligible apps to refresh.");
+                }
+            }
+            if summary.failed > 0 || summary.skipped > 0 {
+                anyhow::bail!("Refresh incomplete");
+            }
         }
         Command::Cli { sub } => {
             use ql_device::{DeviceService, IdeviceService};
@@ -237,14 +247,16 @@ async fn main() -> Result<()> {
                         let _ = tokio::signal::ctrl_c().await;
                         cancel_sig.cancel();
                     });
-                    let progress = Arc::new(|p: ql_device::InstallProgress| {
+                    let progress = Arc::new(|p: ql_core::StageProgress| {
                         println!("[{}] {}% - {}", p.stage, p.percent, p.message);
                     });
                     let store = ql_store::StateStore::open_default()?;
-                    let _install_guard = store.reserve_install(&target_udid)?;
-                    svc.install_signed_ipa(&target_udid, &ipa, chunk_mb, progress, cancel)
-                        .await?;
-                    println!("Installation complete.");
+                    let request = ql_core::JobRequest::signed_install(ipa, target_udid, chunk_mb);
+                    if let ql_core::SideloadOutcome::InstalledWithoutRefresh(e) =
+                        ql_core::run_sideload_job(request, &store, &svc, progress, cancel).await?
+                    {
+                        anyhow::bail!("Installed, but refresh state needs attention: {e}");
+                    }
                 }
                 CliCommand::Inspect {
                     ipa,
@@ -262,11 +274,16 @@ async fn main() -> Result<()> {
                     let settings: ql_core::AppSettings =
                         store.get_setting("app_settings")?.unwrap_or_default();
                     let local_udid = ql_device::local_mac::local_mac_udid();
-                    let managed_apps: Vec<ql_store::ManagedAppRecord> = store
+                    let mut managed_apps: Vec<ql_store::ManagedAppRecord> = store
                         .list_managed_apps()?
                         .into_iter()
                         .filter(|a| local_udid.as_deref() != Some(a.device_udid.as_str()))
                         .collect();
+                    for app in &mut managed_apps {
+                        if store.install_pending(app)? {
+                            app.status = "pending".into();
+                        }
+                    }
                     let discovered = svc.list_devices().await;
                     let device_discovery_failed = discovered.is_err();
                     let devices = discovered.unwrap_or_default();
@@ -289,10 +306,13 @@ async fn main() -> Result<()> {
                         refresh_window_hours: settings.refresh_window_hours,
                         due_connected_count,
                         show_menu_bar_icon: settings.show_menu_bar_icon,
+                        privacy_mode: settings.privacy_mode,
+                        notifications_enabled: settings.notifications_enabled,
                         devices,
                         managed_apps: managed_apps
                             .into_iter()
                             .map(|app| RefreshAppStatus {
+                                effective_expiry: app.expires_at(),
                                 input_unavailable: app.auto_refresh
                                     && !std::path::Path::new(&app.ipa_storage_path).is_file(),
                                 app,

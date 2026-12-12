@@ -152,6 +152,25 @@ struct IPCClientTests {
         await client.disconnect()
     }
 
+    @Test("Device subscriptions, installation inventory and per-app refresh use the same connection")
+    func installationInventory() async throws {
+        let directory = try makeSocketDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = IPCClient(mode: .stdio(executablePath: try Self.daemonBinaryPath()),
+                               daemonEnvironment: ["HOME": directory.path, "PATH": "/usr/bin:/bin"])
+        #expect(try await client.hello().supportsInstallIdentity == true)
+        _ = try await client.deviceChanges()
+        let inventory = try await client.inventory()
+        #expect(inventory.installations?.isEmpty == true)
+        #expect(inventory.history?.isEmpty == true)
+        let result = try await client.triggerRefreshNow(force: true, appId: "not-managed")
+        #expect(result.started == false)
+        #expect(result.waitingForDevice == false)
+        await client.stopWatchingDevices()
+        #expect(try await client.hello().protocolVersion == 1)
+        await client.disconnect()
+    }
+
     @Test("The private Unix socket supports repeated daemon.hello requests")
     func unixSocketHello() async throws {
         let directory = try makeSocketDirectory()
@@ -304,7 +323,7 @@ struct IPCClientTests {
         defer { try? FileManager.default.removeItem(at: fixture.deletingLastPathComponent()) }
         let client = IPCClient(mode: .stdio(executablePath: fixture.path), requestTimeout: .milliseconds(200))
         async let login = client.loginAppleID(
-            appleId: "fixture@example.invalid", password: "fixture", savePassword: false, preferSms: true
+            appleId: "fixture@example.invalid", password: "fixture", preferSms: true
         )
         for _ in 0..<100 {
             if FileManager.default.fileExists(atPath: fixture.path + ".ready") { break }

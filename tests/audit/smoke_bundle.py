@@ -138,7 +138,7 @@ class BundleSmoke(unittest.TestCase):
         ])
 
     def test_view_model_drops_stale_inspection_and_recovers(self):
-        self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4)
+        self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4 + ["anisette.reset", "ipa.inspect", "ipa.inspect"])
 
     def test_view_model_log_privacy_follows_history_changes(self):
         self.invoke_view_model_probe("log-privacy", [])
@@ -198,6 +198,13 @@ class BundleSmoke(unittest.TestCase):
         self.assertEqual(report["architectures"], ["arm64"])
         self.assertFalse(report["is_encrypted"])
         self.assertEqual(report["errors"], [])
+
+    def test_russian_strings_are_packaged_in_the_app_and_helper(self):
+        for bundle in (self.contents, self.helper / "Contents"):
+            path = bundle / "Resources/ru.lproj/Localizable.strings"
+            strings = json.loads(run(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], env=self.env))
+            self.assertEqual(strings["Update"], "Обновить")
+            self.assertEqual(strings["Refresh all now"], "Обновить все сейчас")
 
     def test_bundle_metadata_and_nested_signatures(self):
         apps = [(self.app, "com.quantloadly.app", "Quantloadly"),

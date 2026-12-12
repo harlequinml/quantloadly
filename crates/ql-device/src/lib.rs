@@ -33,6 +33,14 @@ const DEVICE_CACHE_TTL: Duration = Duration::from_secs(1);
 type DeviceCache = Mutex<Option<(Instant, Arc<Vec<DeviceSummary>>)>>;
 static DEVICE_CACHE: OnceLock<DeviceCache> = OnceLock::new();
 
+pub fn invalidate_cache() {
+    if let Some(cache) = DEVICE_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
+    }
+}
+
 fn cached_devices() -> Option<Arc<Vec<DeviceSummary>>> {
     let cache = DEVICE_CACHE.get_or_init(|| Mutex::new(None));
     let guard = cache.lock().ok()?;
@@ -313,43 +321,45 @@ impl DeviceService for IdeviceService {
                 developer_mode_enabled: None,
             };
 
-            if let Ok(mut lockdown) = LockdownClient::connect(&provider).await {
-                if let Ok(val) = lockdown.get_value(Some("DeviceName"), None).await
-                    && let Some(s) = val.as_string()
-                {
-                    summary.name = s.to_owned();
-                }
-                if let Ok(val) = lockdown.get_value(Some("ProductType"), None).await
-                    && let Some(s) = val.as_string()
-                {
-                    summary.product_type = Some(s.to_owned());
-                }
-                if let Ok(val) = lockdown.get_value(Some("ProductVersion"), None).await
-                    && let Some(s) = val.as_string()
-                {
-                    summary.ios_version = Some(s.to_owned());
-                }
-                if let Ok(val) = lockdown.get_value(Some("CPUArchitecture"), None).await
-                    && let Some(s) = val.as_string()
-                {
-                    summary.architecture = Some(s.to_owned());
-                }
-                if let Ok(pair) = conn.get_pair_record(&dev.udid).await
-                    && lockdown.start_session(&pair).await.is_ok()
-                {
-                    summary.paired = true;
-                    if let Ok(val) = lockdown
-                        .get_value(
-                            Some("DeveloperModeStatus"),
-                            Some("com.apple.security.mac.amfi"),
-                        )
-                        .await
+            let _ = tokio::time::timeout(Duration::from_secs(4), async {
+                if let Ok(mut lockdown) = LockdownClient::connect(&provider).await {
+                    if let Ok(val) = lockdown.get_value(Some("DeviceName"), None).await
+                        && let Some(s) = val.as_string()
                     {
-                        summary.developer_mode_enabled = val.as_boolean();
+                        summary.name = s.to_owned();
+                    }
+                    if let Ok(val) = lockdown.get_value(Some("ProductType"), None).await
+                        && let Some(s) = val.as_string()
+                    {
+                        summary.product_type = Some(s.to_owned());
+                    }
+                    if let Ok(val) = lockdown.get_value(Some("ProductVersion"), None).await
+                        && let Some(s) = val.as_string()
+                    {
+                        summary.ios_version = Some(s.to_owned());
+                    }
+                    if let Ok(val) = lockdown.get_value(Some("CPUArchitecture"), None).await
+                        && let Some(s) = val.as_string()
+                    {
+                        summary.architecture = Some(s.to_owned());
+                    }
+                    if let Ok(pair) = conn.get_pair_record(&dev.udid).await
+                        && lockdown.start_session(&pair).await.is_ok()
+                    {
+                        summary.paired = true;
+                        if let Ok(val) = lockdown
+                            .get_value(
+                                Some("DeveloperModeStatus"),
+                                Some("com.apple.security.mac.amfi"),
+                            )
+                            .await
+                        {
+                            summary.developer_mode_enabled = val.as_boolean();
+                        }
                     }
                 }
-            }
-
+            })
+            .await;
             out.push(summary);
         }
 

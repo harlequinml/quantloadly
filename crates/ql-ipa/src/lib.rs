@@ -21,6 +21,8 @@ pub struct PluginInfo {
     pub name: String,
     pub bundle_id: String,
     pub relative_path: String,
+    #[serde(default)]
+    pub has_embedded_profile: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,10 +351,38 @@ fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
                 name,
                 bundle_id,
                 relative_path: relative.to_owned(),
+                has_embedded_profile: path
+                    .join("embedded.mobileprovision")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 0),
             });
         }
     }
     plugins
+}
+
+/// Only previously discovered bundles can receive a saved identifier.
+pub fn restore_extension_ids(app: &Path, ids: &BTreeMap<String, String>) -> Result<(), QlError> {
+    let invalid = |e: plist::Error| QlError::new(ErrorCode::IpaInvalidPlist, e.to_string(), false);
+    for ext in discover_plugins(app) {
+        if let Some(saved) = ids.get(&ext.relative_path)
+            && *saved != ext.bundle_id
+        {
+            let path = app.join(ext.relative_path).join("Info.plist");
+            let mut info = Value::from_file(&path).map_err(invalid)?;
+            info.as_dictionary_mut()
+                .ok_or_else(|| {
+                    QlError::new(
+                        ErrorCode::IpaInvalidPlist,
+                        "Invalid extension metadata",
+                        false,
+                    )
+                })?
+                .insert("CFBundleIdentifier".into(), Value::String(saved.clone()));
+            info.to_file_xml(path).map_err(invalid)?;
+        }
+    }
+    Ok(())
 }
 
 /// Complete §7.4 IPA modification recipe (persisted in SQLite for background auto-refresh).
@@ -517,7 +547,8 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
             {
                 let updated = format!("{new_bid}{suffix}");
                 d.insert("CFBundleIdentifier".to_owned(), Value::String(updated));
-                let _ = v.to_file_xml(&ext_plist);
+                v.to_file_xml(&ext_plist)
+                    .map_err(|e| QlError::new(ErrorCode::IpaInvalidPlist, e.to_string(), false))?;
             }
         }
     }
@@ -587,7 +618,8 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
                     "MinimumOSVersion".to_owned(),
                     Value::String("7.0".to_owned()),
                 );
-                let _ = v.to_file_xml(&ext_plist);
+                v.to_file_xml(&ext_plist)
+                    .map_err(|e| QlError::new(ErrorCode::IpaInvalidPlist, e.to_string(), false))?;
             }
         }
         let mut patched_bins = 0usize;

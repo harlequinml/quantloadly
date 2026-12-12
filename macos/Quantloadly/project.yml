@@ -19,6 +19,8 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
+      - path: Resources/Localizable.xcstrings
+        buildPhase: resources
       - path: DaemonSources
     info:
       path: DaemonResources/Info.plist
@@ -40,6 +42,8 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
+      - path: Resources/Localizable.xcstrings
+        buildPhase: resources
       - path: Sources
       - path: Resources/Assets.xcassets
       - path: Resources/AppIcon.icns

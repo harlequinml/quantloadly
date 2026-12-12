@@ -217,7 +217,7 @@ public struct QLDisclosureRow<Content: View>: View {
                 }
             } label: {
                 HStack(spacing: QLSpacing.sm) {
-                    Text(title)
+                    Text(NSLocalizedString(title, comment: ""))
                         .font(font)
                         .foregroundStyle(.primary)
                     Spacer()
@@ -371,7 +371,7 @@ public struct QLInlineNotice<Trailing: View>: View {
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 2) {
                 if let title, !title.isEmpty {
-                    Text(title)
+                    Text(NSLocalizedString(title, comment: ""))
                         .font(QLType.captionMedium)
                         .fixedSize(horizontal: false, vertical: true)
                 }

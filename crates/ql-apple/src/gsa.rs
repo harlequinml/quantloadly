@@ -192,29 +192,12 @@ impl GrandSlamClient {
             })
     }
 
-    pub async fn post_plist(
-        &self,
-        url: &str,
-        body: &Dictionary,
-        extra_headers: Option<HeaderMap>,
-    ) -> Result<Dictionary, QlError> {
-        let _ = validate_apple_url(url)?;
-        let mut xml_buf = Vec::new();
-        plist::to_writer_xml(&mut xml_buf, body).map_err(|e| {
-            QlError::new(
-                ErrorCode::Internal,
-                format!("plist encode error: {e}"),
-                false,
-            )
-        })?;
-
+    fn plist_headers(&self, extra_headers: Option<HeaderMap>) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_str(&self.profile.plist_content_type)
-                .unwrap_or_else(|_| HeaderValue::from_static("text/xml")),
-        );
-        headers.insert("Accept", HeaderValue::from_static("text/xml"));
+        let mime = crate::claim_for(crate::RequestClass::GsaLoginSrp, crate::AnisetteOrigin::Mac)
+            .content_type;
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+        headers.insert("Accept", HeaderValue::from_static(mime));
         if let Ok(v) = HeaderValue::from_str(&self.client_info) {
             headers.insert("X-Mme-Client-Info", v);
         }
@@ -236,6 +219,27 @@ impl GrandSlamClient {
                 }
             }
         }
+
+        headers
+    }
+
+    pub async fn post_plist(
+        &self,
+        url: &str,
+        body: &Dictionary,
+        extra_headers: Option<HeaderMap>,
+    ) -> Result<Dictionary, QlError> {
+        let _ = validate_apple_url(url)?;
+        let mut xml_buf = Vec::new();
+        plist::to_writer_xml(&mut xml_buf, body).map_err(|e| {
+            QlError::new(
+                ErrorCode::Internal,
+                format!("plist encode error: {e}"),
+                false,
+            )
+        })?;
+
+        let headers = self.plist_headers(extra_headers);
 
         let max_attempts = usize::from(self.profile.max_503_retries.min(3)) + 1;
         for attempt in 0..max_attempts {
@@ -521,10 +525,28 @@ impl GrandSlamClient {
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
-        headers.insert("Accept", HeaderValue::from_static("application/json"));
+        headers.insert(
+            "Accept",
+            HeaderValue::from_static(
+                crate::claim_for(
+                    crate::RequestClass::GsaTwoFactorSms,
+                    crate::AnisetteOrigin::Mac,
+                )
+                .content_type,
+            ),
+        );
         headers.insert("Accept-Language", HeaderValue::from_static("en-us"));
         if include_content_type {
-            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static(
+                    crate::claim_for(
+                        crate::RequestClass::GsaTwoFactorSms,
+                        crate::AnisetteOrigin::Mac,
+                    )
+                    .content_type,
+                ),
+            );
         }
         headers.insert("Connection", HeaderValue::from_static("close"));
         if let Some(s) = scnt
@@ -1103,6 +1125,29 @@ fn extract_apple_service_error(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn compiled_profile_matches_real_plist_and_sms_headers() {
+        let client = GrandSlamClient {
+            http: apple_http_builder().build().unwrap(),
+            profile: ProtocolProfile::compiled_default().unwrap(),
+            client_info: "fixture-mac".into(),
+            user_agent: "fixture-agent".into(),
+            url_bag: Dictionary::new(),
+        };
+        let headers = client.plist_headers(None);
+        assert_eq!(headers[CONTENT_TYPE], client.profile.plist_content_type);
+        assert_eq!(headers["Accept"], headers[CONTENT_TYPE]);
+        assert_eq!(headers["X-Mme-Client-Info"], "fixture-mac");
+        let sms =
+            client.build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), true);
+        assert_eq!(sms[CONTENT_TYPE], client.profile.sms_content_type);
+        let get =
+            client.build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), false);
+        assert!(!get.contains_key(CONTENT_TYPE));
+        assert_eq!(get["Accept"], sms[CONTENT_TYPE]);
+    }
 
     #[test]
     fn parses_trusted_phone_numbers_array_and_push_modes() {

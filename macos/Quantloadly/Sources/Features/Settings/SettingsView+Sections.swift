@@ -4,31 +4,6 @@ extension SettingsView {
     var signingSection: some View {
         QLSettingsSection("Signing") {
             QLSettingsRow(
-                "Signing mode",
-                subtitle: "Current session · resets to Apple ID sideload on relaunch"
-            ) {
-                Picker("Signing mode", selection: $vm.signingMode) {
-                    ForEach(SigningModeUI.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize(horizontal: true, vertical: false)
-            }
-
-            if vm.signingMode == .adHocSign {
-                QLSettingsDivider()
-                adHocWarningRow
-            }
-
-            if vm.signingMode == .exportIpa {
-                exportSigningRows
-            }
-
-            QLSettingsDivider()
-
-            QLSettingsRow(
                 "Ignore preflight binary errors",
                 subtitle: "Allow installing archives with architecture or encryption warnings"
             ) {
@@ -40,46 +15,6 @@ extension SettingsView {
             QLSettingsDivider()
 
             customCertDisclosureRow
-        }
-    }
-
-    private var adHocWarningRow: some View {
-        HStack(spacing: QLSpacing.sm) {
-            QLIconView(.alert, size: QLIconSize.micro)
-                .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
-            Text("Local ad-hoc signing requires TrollStore, CoreTrust, or a jailbreak on iOS")
-                .font(QLType.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, QLSpacing.lg)
-        .padding(.vertical, QLSpacing.md)
-    }
-
-    @ViewBuilder
-    private var exportSigningRows: some View {
-        QLSettingsDivider()
-        QLSettingsRow(
-            "Sign exported IPA",
-            subtitle: "Attach signing identity to the exported archive"
-        ) {
-            Toggle("Sign exported IPA", isOn: $vm.exportSigned)
-                .toggleStyle(.switch)
-                .labelsHidden()
-        }
-        if vm.exportSigned {
-            QLSettingsDivider()
-            QLSettingsRow("Export identity") {
-                Picker("Export identity", selection: $vm.exportSigning) {
-                    ForEach(ExportSigning.allCases) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize(horizontal: true, vertical: false)
-            }
         }
     }
 
@@ -238,8 +173,8 @@ extension SettingsView {
 
                 Button("Reset") {
                     Task {
-                        await vm.resetAnisette()
-                        anisetteCheckResult = "State cleared — re-provisions on next sign-in"
+                        anisetteCheckResult = await vm.resetAnisette()
+                            ? String(localized: "State cleared — re-provisions on next sign-in") : nil
                     }
                 }
             }
@@ -265,7 +200,9 @@ extension SettingsView {
                 QLSettingsRow("Schedule") {
                     Picker("Refresh schedule", selection: settingsBinding(\.refreshIntervalMinutes)) {
                         Text("Before expiry (Standard)").tag(Int?.none)
-                        Text("Every 1 minute (Test)").tag(Optional(1))
+                        if vm.settings.refreshIntervalMinutes == 1 {
+                            Text("Every 1 minute (Test)").tag(Optional(1))
+                        }
                         Text("Every 5 minutes").tag(Optional(5))
                         Text("Every 60 minutes").tag(Optional(60))
                     }
@@ -274,6 +211,21 @@ extension SettingsView {
                     .fixedSize(horizontal: true, vertical: false)
                 }
 
+                QLSettingsDivider()
+                QLSettingsRow("Expiry and action alerts") {
+                    Toggle("Expiry and action alerts", isOn: settingsBinding(\.notificationsEnabled))
+                        .labelsHidden()
+                }
+                QLSettingsDivider()
+                QLDisclosureRow("Diagnostics", isExpanded: $showDiagnostics) {
+                    Toggle("Every 1 minute (Test)", isOn: Binding(
+                        get: { vm.settings.refreshIntervalMinutes == 1 },
+                        set: { enabled in
+                            vm.settings.refreshIntervalMinutes = enabled ? 1 : nil
+                            Task { await vm.saveSettings() }
+                        }
+                    )).padding()
+                }
                 if vm.settings.refreshIntervalMinutes == nil {
                     QLSettingsDivider()
                     QLSettingsRow(

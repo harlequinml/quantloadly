@@ -261,6 +261,26 @@ pub fn remove_managed_app(store: &StateStore, id: &str) -> Result<(), QlError> {
     Ok(())
 }
 
+/// Count only files belonging to this installation, without following symbolic links.
+pub fn cached_bytes(app: &ManagedAppRecord) -> u64 {
+    let path = Path::new(&app.ipa_storage_path);
+    if let Some(group) = owned_group(path) {
+        walkdir::WalkDir::new(group)
+            .max_depth(2)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.file_type().is_file())
+            .filter_map(|entry| entry.metadata().ok())
+            .map(|m| m.len())
+            .sum()
+    } else {
+        path.symlink_metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .map_or(0, |m| m.len())
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

@@ -48,7 +48,6 @@ pub struct IssuedCertificate {
 #[derive(Debug, Clone)]
 pub struct ProvisioningProfileResult {
     pub encoded_profile: Vec<u8>,
-    pub expiration_date: DateTime<Utc>,
     pub remaining_app_ids: Option<i64>,
 }
 
@@ -138,13 +137,16 @@ impl DeveloperClient {
             )
         })?;
 
-        let xcode_version = ProtocolProfile::compiled_default()
-            .map(|p| p.xcode_version)
-            .unwrap_or_else(|_| "16.2 (16C5032a)".to_owned());
+        let xcode_version = ProtocolProfile::compiled_default()?.xcode_version;
 
+        let content_type = crate::claim_for(
+            crate::RequestClass::DeveloperServices,
+            crate::AnisetteOrigin::Mac,
+        )
+        .content_type;
         let mut headers = anisette_headers.clone();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/x-xml-plist"));
-        headers.insert("Accept", HeaderValue::from_static("text/x-xml-plist"));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+        headers.insert("Accept", HeaderValue::from_static(content_type));
         headers.insert("Accept-Language", HeaderValue::from_static("en-us"));
         headers.insert("User-Agent", HeaderValue::from_static("Xcode"));
         headers.insert(
@@ -442,21 +444,7 @@ impl DeveloperClient {
             .get("availableQuantity")
             .and_then(Value::as_signed_integer);
 
-        let existing_id = list_resp
-            .get("appIds")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter().find_map(|v| {
-                    let d = v.as_dictionary()?;
-                    if d.get("identifier").and_then(Value::as_string) == Some(bundle_id) {
-                        d.get("appIdId")
-                            .and_then(Value::as_string)
-                            .map(str::to_owned)
-                    } else {
-                        None
-                    }
-                })
-            });
+        let existing_id = registered_id(&list_resp, bundle_id)?;
 
         let app_id_id = match existing_id {
             Some(id) => id,
@@ -522,20 +510,42 @@ impl DeveloperClient {
                 )
             })?
             .to_vec();
-        let expiration_date = prof_dict
-            .get("dateExpire")
-            .and_then(Value::as_date)
-            .map_or_else(
-                || Utc::now() + chrono::Duration::days(7),
-                |d| DateTime::<Utc>::from(std::time::SystemTime::from(d)),
-            );
-
         Ok(ProvisioningProfileResult {
             encoded_profile,
-            expiration_date,
             remaining_app_ids,
         })
     }
+}
+
+// Never treat an incomplete list or a malformed matching row as permission to allocate.
+fn registered_id(response: &Dictionary, bundle: &str) -> Result<Option<String>, QlError> {
+    let invalid = || {
+        QlError::new(
+            ErrorCode::AppleGrandSlamUnavailable,
+            "Unable to verify existing App IDs for this team. Retry before registering an ID.",
+            true,
+        )
+    };
+    let ids = response
+        .get("appIds")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    for entry in ids {
+        let row = entry.as_dictionary().ok_or_else(invalid)?;
+        let id = row
+            .get("identifier")
+            .and_then(Value::as_string)
+            .ok_or_else(invalid)?;
+        if id.eq_ignore_ascii_case(bundle) {
+            return row
+                .get("appIdId")
+                .and_then(Value::as_string)
+                .filter(|id| !id.is_empty())
+                .map(|id| Some(id.to_owned()))
+                .ok_or_else(invalid);
+        }
+    }
+    Ok(None)
 }
 
 fn quota_after_add(previous: Option<i64>, response: &Dictionary) -> Option<i64> {
@@ -631,6 +641,27 @@ fn certificate_error(error: impl std::fmt::Display) -> QlError {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_registration_wins_even_when_quota_is_zero() {
+        let mut response = Dictionary::new();
+        response.insert("availableQuantity".into(), Value::Integer(0.into()));
+        assert!(registered_id(&response, "org.example").is_err());
+        let mut row = Dictionary::new();
+        row.insert("identifier".into(), Value::String("org.example".into()));
+        response.insert(
+            "appIds".into(),
+            Value::Array(vec![Value::Dictionary(row.clone())]),
+        );
+        assert!(registered_id(&response, "org.example").is_err());
+        row.insert("appIdId".into(), Value::String("existing".into()));
+        response.insert("appIds".into(), Value::Array(vec![Value::Dictionary(row)]));
+        assert_eq!(
+            registered_id(&response, "ORG.EXAMPLE").unwrap().as_deref(),
+            Some("existing")
+        );
+        assert_eq!(registered_id(&response, "org.new").unwrap(), None);
+    }
 
     #[test]
     fn registering_an_app_id_uses_the_returned_quota_or_spends_one() {

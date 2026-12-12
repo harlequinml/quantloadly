@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-private enum DaemonLauncher {
+enum DaemonLauncher {
     static let daemonBundleId = "com.quantloadly.app.daemon"
 
     static var daemonBundleURL: URL {
@@ -29,60 +29,25 @@ private enum DaemonLauncher {
         NSWorkspace.shared.openApplication(at: url, configuration: cfg)
     }
 
-    static func ensureDaemonRunningSync() {
-        let url = daemonBundleURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let targetPath = url.standardizedFileURL.path
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: daemonBundleId)
-        if running.contains(where: { $0.bundleURL?.standardizedFileURL.path == targetPath }) {
-            return
-        }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = ["-g", "-a", url.path]
-        let finished = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in finished.signal() }
-        do {
-            try proc.run()
-        } catch {
-            NSLog("Unable to launch the Quantloadly helper.")
-            return
-        }
-        if finished.wait(timeout: .now() + 2) == .timedOut {
-            proc.terminate()
-            NSLog("Quantloadly helper launch did not finish within the shutdown deadline.")
+    static var running: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: daemonBundleId)
+    }
+
+    static func startForAutoRefresh() {
+        ensureDaemonRunning()
+        Task.detached(priority: .utility) {
+            LaunchAgentManager.ensureRegisteredIfNeeded(autoRefreshEnabled: true)
         }
     }
+
 }
 
 @MainActor
 final class QuantloadlyAppDelegate: NSObject, NSApplicationDelegate {
     var onWillTerminate: (() -> Void)?
-    var autoRefreshEnabledProvider: (() -> Bool)?
     var shouldConfirmQuit: (() -> Bool)?
     var shouldKeepRunning: (() -> Bool)?
     var reopenMainWindow: (() -> Void)?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        DaemonLauncher.ensureDaemonRunning()
-        scheduleBackgroundAgentRegistration()
-    }
-
-    /// Best-effort, non-blocking login item registration. The main scene wires the
-    /// settings provider right after launch, so wait briefly for it before deciding.
-    private func scheduleBackgroundAgentRegistration() {
-        Task { @MainActor [weak self] in
-            var waitedRounds = 0
-            while self?.autoRefreshEnabledProvider == nil, waitedRounds < 20 {
-                try? await Task.sleep(for: .milliseconds(50))
-                waitedRounds += 1
-            }
-            let autoRefreshEnabled = self?.autoRefreshEnabledProvider?() ?? true
-            Task.detached(priority: .utility) {
-                LaunchAgentManager.ensureRegisteredIfNeeded(autoRefreshEnabled: autoRefreshEnabled)
-            }
-        }
-    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         shouldKeepRunning?() != true
@@ -116,7 +81,6 @@ final class QuantloadlyAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         onWillTerminate?()
-        DaemonLauncher.ensureDaemonRunningSync()
     }
 
 }
@@ -133,9 +97,6 @@ struct QuantloadlyApp: App {
                 .onAppear {
                     appDelegate.onWillTerminate = { [vm] in
                         vm.shutdown()
-                    }
-                    appDelegate.autoRefreshEnabledProvider = { [vm] in
-                        vm.settings.autoRefreshEnabled
                     }
                     appDelegate.shouldConfirmQuit = { [vm] in vm.shouldConfirmQuit }
                     appDelegate.shouldKeepRunning = { [vm] in vm.isJobBusy }

@@ -4,12 +4,11 @@ extension AppViewModel {
     public func signInAppleID(
         email: String,
         password: String,
-        savePassword: Bool,
         preferSms: Bool = false
     ) async -> Bool {
         guard !isAuthenticating, pending2FASessionId == nil, let client else { return false }
         guard settings.remoteConsentAccepted else {
-            authError = "Review and allow Remote Anisette to sign in"
+            authError = String(localized: "Review and allow Remote Anisette to sign in")
             return false
         }
         isAuthenticating = true
@@ -20,7 +19,6 @@ extension AppViewModel {
             let res = try await client.loginAppleID(
                 appleId: email,
                 password: password,
-                savePassword: savePassword,
                 preferSms: preferSms
             )
             if res.status == "needs_2fa", let sid = res.sessionId {
@@ -80,7 +78,7 @@ extension AppViewModel {
     public func submit2FA(code: String) async -> Bool {
         guard !isAuthenticating, let client, let sid = pending2FASessionId else { return false }
         guard code.utf8.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            authError = "Enter a 6-digit verification code"
+            authError = String(localized: "Enter a 6-digit verification code")
             return false
         }
         isAuthenticating = true

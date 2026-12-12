@@ -34,6 +34,7 @@ pub enum SigningIdentity<'a> {
         p12_bytes: &'a [u8],
         password: &'a SecretString,
         mobileprovision: Option<&'a [u8]>,
+        plugin_profiles: &'a BTreeMap<String, PathBuf>,
     },
     /// Apple Development X.509 DER certificate + PKCS#8 PEM private key + per-bundle provisioning profiles.
     CertificateAndKey {
@@ -54,7 +55,7 @@ pub fn sign_app_bundle_inside_out(
     identity: &SigningIdentity<'_>,
     entitlements_xml: Option<&str>,
     target_udid: Option<&str>,
-) -> Result<(), QlError> {
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, QlError> {
     let mut items = Vec::new();
     let mut profile_bundles = Vec::new();
     for entry in WalkDir::new(app_dir).min_depth(1) {
@@ -109,10 +110,11 @@ pub fn sign_app_bundle_inside_out(
             .sign_path_in_place(item)
             .map_err(map_sign_err)?;
     }
-    Ok(())
+    Ok(profiles.values().map(|p| p.expires).min())
 }
 
 struct PreparedProfile<'a> {
+    expires: chrono::DateTime<chrono::Utc>,
     bytes: Cow<'a, [u8]>,
     entitlements: Option<String>,
 }
@@ -165,10 +167,17 @@ fn prepare_profiles<'a>(
         }
         SigningIdentity::Pkcs12 {
             mobileprovision: Some(mobileprovision),
+            plugin_profiles,
             ..
         } => {
             for bundle in nested {
-                let path = bundle.join("embedded.mobileprovision");
+                let path = bundle
+                    .strip_prefix(app)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .and_then(|name| plugin_profiles.get(name))
+                    .cloned()
+                    .unwrap_or_else(|| bundle.join("embedded.mobileprovision"));
                 if !std::fs::symlink_metadata(&path)
                     .is_ok_and(|info| info.is_file() && info.len() <= 4 * 1024 * 1024)
                 {
@@ -240,6 +249,9 @@ fn prepare_profile<'a>(
         None
     };
     Ok(PreparedProfile {
+        expires: profile
+            .expiration_date
+            .ok_or_else(|| profile_error("Missing profile expiry"))?,
         bytes,
         entitlements,
     })

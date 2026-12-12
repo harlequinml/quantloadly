@@ -7,10 +7,10 @@ enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .sideload: return "Sideload"
-        case .devices: return "Apps & Devices"
-        case .settings: return "Settings"
-        case .console: return "Console"
+        case .sideload: return String(localized: "Sideload")
+        case .devices: return String(localized: "Apps & Devices")
+        case .settings: return String(localized: "Settings")
+        case .console: return String(localized: "Console")
         }
     }
     var icon: QLIcon {
@@ -75,7 +75,20 @@ public struct MainView: View {
         .sheet(isPresented: $showAddAccountSheet) {
             AccountAuthSheet(vm: vm) { showAddAccountSheet = false }
         }
-        .task { await vm.bootstrap() }
+        .task {
+            await vm.bootstrap()
+            if vm.settingsLoaded && vm.settings.autoRefreshEnabled {
+                DaemonLauncher.startForAutoRefresh()
+            }
+            if !Task.isCancelled { vm.watchConnectedDevices() }
+        }
+        .onDisappear { vm.stopWatchingDevices() }
+        .onChange(of: vm.navigateToInstall) { _, show in
+            if show { selectedPane = .sideload; vm.navigateToInstall = false }
+        }
+        .onChange(of: vm.reauthenticate) { _, value in
+            if value != nil { showAddAccountSheet = true }
+        }
     }
 
     private var paneShortcutButtons: some View {
@@ -214,7 +227,7 @@ public struct MainView: View {
                     if let result = vm.recoveredJobResult {
                         QLInlineNotice(
                             icon: .console,
-                            title: "Previous job",
+                            title: result.hasPrefix("Refreshed ") ? String(localized: "Auto-Refresh") : String(localized: "Previous job"),
                             message: vm.redactDiagnostic(result),
                             onDismiss: { vm.recoveredJobResult = nil }
                         )
@@ -331,7 +344,7 @@ public struct MainView: View {
                     onCancel: { Task { await vm.cancelActiveJob() } }
                 )
             } else {
-                Button(vm.signingMode == .exportIpa ? "Export IPA" : "Install") {
+                Button(vm.signingMode == .exportIpa ? String(localized: "Export IPA") : vm.installButtonTitle) {
                     Task { await vm.startJob() }
                 }
                 .buttonStyle(.qlPrimary)
@@ -339,6 +352,7 @@ public struct MainView: View {
                 .disabled(
                     vm.selectedIPAPath == nil
                         || vm.preflight == nil
+                        || vm.blockingIssue != nil
                         || vm.isJobBusy
                         || (vm.signingMode != .exportIpa && vm.selectedDeviceUDID == nil)
                 )
@@ -348,14 +362,15 @@ public struct MainView: View {
 
     private var readinessSummary: String {
         if vm.recoveryJobId != nil {
-            return vm.progressMessage.isEmpty ? "Waiting for job status" : vm.progressMessage
+            return vm.progressMessage.isEmpty ? "Waiting for job status" : vm.redactDiagnostic(vm.progressMessage)
         }
         if vm.activeJobId != nil {
-            return vm.progressMessage.isEmpty ? "Working…" : vm.progressMessage
+            return vm.progressMessage.isEmpty ? "Working…" : vm.redactDiagnostic(vm.progressMessage)
         }
         if vm.selectedIPAPath == nil {
-            return "Select an .ipa package to begin"
+            return String(localized: "Select an .ipa package to begin")
         }
+        if let issue = vm.blockingIssue { return vm.redactDiagnostic(issue) }
         if vm.signingMode == .exportIpa {
             return vm.signingSummary
         }
@@ -363,7 +378,7 @@ public struct MainView: View {
             let name = vm.redactDeviceName(dev.name, productType: dev.productType, connection: dev.connection)
             return "\(vm.signingSummary) · \(name)"
         }
-        return "Connect an iPhone or iPad to install"
+        return String(localized: "Connect an iPhone or iPad to install")
     }
 
     private var windowDropOverlay: some View {
