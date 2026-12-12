@@ -20,6 +20,8 @@ Use the experimental **Local Mac** target for a compatible Apple Silicon iOS app
 
 Choose the same device, original IPA bundle identifier and Apple Developer team. The review shows the signed identifier and an estimate of new App IDs. Clear a conflicting manual ID. Quantloadly reuses the stored identifier, including a custom one, and restores extension IDs by relative bundle path. New extensions and identifiers absent from Apple's current list can require registration. Only Apple can confirm available slots.
 
+For apps installed with 1.0.0, Quantloadly reads an existing managed-app record, including a paused one. If you used a custom ID without a saved record, check the installed ID under **Apps & Devices → Installed**. Enter it once in **Advanced options → Bundle ID** before signing. Version 1.0.1 remembers it even if you disable Auto-Refresh or remove the cached inputs.
+
 **Replace IPA…** checks the original ID, opens Sideload and enables refresh for the new source. Review the settings and complete the installation. A failed transfer leaves the old source available. If the outcome is uncertain, check the installed version first. A manual reinstall of the correct version reconciles the local record. **Normal install** preserves the original bytes. For P12 signing choose missing extension profiles in Review. Profiles must cover the installed IDs.
 
 ## Set up Auto-Refresh

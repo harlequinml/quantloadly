@@ -1,6 +1,6 @@
 # Quantloadly на Mac
 
-Руководство относится к локальной сборке после 1.0.0. Для неё нужен Mac с Apple Silicon и macOS 14 или новее.
+Для Quantloadly 1.0.1 нужен Mac с Apple Silicon и macOS 14 или новее.
 
 ## Первая установка
 

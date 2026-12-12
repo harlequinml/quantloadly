@@ -17,7 +17,7 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 
 ## 下载
 
-**公开发行版 `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. 应用使用 ad-hoc 签名。DMG 和 PKG 容器没有签名，也未经过 Apple 公证。
+**公开发行版 `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. 应用使用 ad-hoc 签名。DMG 和 PKG 容器没有签名，也未经过 Apple 公证。
 
 ## 快速开始
 
@@ -25,6 +25,8 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 2. 打开 **Sideload**，选择 `.ipa` 文件和目标设备。
 3. 使用 Apple ID 登录，并按提示通过受信任设备或短信完成双重认证。全新安装时，Remote Anisette 默认开启，可在设置中关闭。也可以使用 `.p12` 证书及匹配的 `.mobileprovision` 描述文件。
 4. 开始安装。如需通过 Wi-Fi 使用，请先通过 USB 配对，再在访达中为设备启用 Wi-Fi 连接。
+
+更新时，请选择原始 Bundle ID 相同的 IPA、同一台设备和原来的开发团队，并确认签名后的 Bundle ID。新增扩展可能需要额外的 App ID。 [v1.0.1](../release-notes/v1.0.1.md)
 
 ## 主要功能
 
@@ -35,13 +37,13 @@ Quantloadly 是一款开源侧载工具，适用于运行 **macOS 14 或更高�
 | **安装和续签** | 通过 USB 或 Wi-Fi 安装到 iPhone 或 iPad。可选的登录项助手会在图形界面关闭后为符合条件的应用安排自动续签。 |
 | **本地操作** | 使用 **Local Mac** 为兼容的 iOS 应用创建 Apple 芯片 Mac 上的封装应用，也可导出设备配对记录或通过命令行检查 IPA。 |
 
-## 验证状态
+## 早期版本验证记录
 
 维护者在启用 SIP 和 Gatekeeper 的全新 Mac 上验证了 Apple ID 的两种双重认证方式、USB 安装、重启后关闭界面时通过 Wi-Fi 自动续签及数据保留，以及使用真实 Apple 描述文件为带扩展的应用签名。 [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## 文档
 
-以下指南和 macOS 应用界面使用英语。
+主要界面也已支持俄语。
 
 - [使用指南](../usage.md)介绍签名模式、命令行及故障排查
 - [贡献指南](../../CONTRIBUTING.md)介绍源码构建、开发工具和本地检查

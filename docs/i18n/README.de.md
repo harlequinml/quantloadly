@@ -17,7 +17,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Download
 
-**Öffentliche Version `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
+**Öffentliche Version `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
 
 ## Schnellstart
 
@@ -25,6 +25,8 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 2. Öffne **Sideload**, wähle die `.ipa`-Datei und das Zielgerät aus.
 3. Melde dich mit einer Apple-ID an und bestätige die Zwei-Faktor-Authentifizierung bei Bedarf über ein vertrauenswürdiges Gerät oder per SMS. Bei Neuinstallationen ist Remote Anisette standardmäßig aktiviert und kann in den Einstellungen deaktiviert werden. Du kannst auch ein `.p12`-Zertifikat mit einem passenden `.mobileprovision`-Profil verwenden.
 4. Starte die Installation. Für die Nutzung über WLAN aktiviere nach dem Koppeln per USB die WLAN-Verbindung für das Gerät im Finder.
+
+Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe Team auswählen. Die signierte Bundle ID vor dem Update prüfen. Neue Erweiterungen können zusätzliche App IDs erfordern. [v1.0.1](../release-notes/v1.0.1.md)
 
 ## Funktionen
 
@@ -35,13 +37,13 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 | **Installieren und erneut signieren** | Per USB oder WLAN auf dem iPhone oder iPad installieren. Ein optionales Anmeldeobjekt plant die automatische Neusignierung geeigneter Apps auch bei geschlossenem Hauptfenster. |
 | **Lokal arbeiten** | Mit **Local Mac** eine kompatible iOS-App für Apple Silicon verpacken, einen Kopplungsdatensatz exportieren oder eine IPA in der Kommandozeile prüfen. |
 
-## Verifizierung
+## Prüfungen einer früheren Version
 
 Die Maintainer-Prüfung auf einem sauberen Mac mit aktivem SIP und Gatekeeper war erfolgreich. Sie umfasste Apple-ID mit beiden 2FA-Methoden, USB-Installation, automatische WLAN-Erneuerung nach Neustart bei geschlossener App mit erhaltenen App-Daten und echte Apple-Signaturprofile mit Erweiterungen. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Dokumentation
 
-Die folgenden Leitfäden und die macOS-Oberfläche sind auf Englisch.
+Die wichtigsten Ansichten sind jetzt auch auf Russisch verfügbar.
 
 - [Benutzerhandbuch](../usage.md) für Signaturmodi, CLI und Fehlerbehebung
 - [Leitfaden für Beiträge](../../CONTRIBUTING.md) für Quellcode-Builds, Entwicklungstools und lokale Prüfungen

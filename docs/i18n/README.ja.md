@@ -17,7 +17,7 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 
 ## ダウンロード
 
-**公開リリース `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. アプリは ad-hoc 署名済みです。DMG と PKG は未署名で、Apple の公証を受けていません。
+**公開リリース `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. アプリは ad-hoc 署名済みです。DMG と PKG は未署名で、Apple の公証を受けていません。
 
 ## クイックスタート
 
@@ -25,6 +25,8 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 2. **Sideload** を開き、`.ipa` ファイルとインストール先の端末を選択します。
 3. Apple ID でサインインします。確認を求められたら、信頼できるデバイスまたは SMS で 2 ファクタ認証を完了します。新規インストールでは Remote Anisette がデフォルトで有効になり、設定で無効にできます。代わりに `.p12` 証明書と対応する `.mobileprovision` プロファイルも使えます。
 4. インストールを開始します。Wi-Fi を使う場合は、USB でペアリングした後に Finder で端末の Wi-Fi 接続を有効にします。
+
+更新するには、元の Bundle ID が同じ IPA を選び、前回と同じデバイスとチームを指定します。署名後の Bundle ID を確認してください。新しい機能拡張には追加の App ID が必要になる場合があります。 [v1.0.1](../release-notes/v1.0.1.md)
 
 ## 主な機能
 
@@ -35,13 +37,13 @@ Quantloadly は、**macOS 14 以降を搭載した Apple シリコンの Mac** �
 | **インストールと更新** | USB または Wi-Fi 経由で iPhone や iPad にインストールできます。任意で有効にできるログイン項目のヘルパーは、GUI を閉じた後も対象アプリの署名を自動更新するスケジュールを管理します。 |
 | **Mac 上での操作** | **Local Mac** で互換性のある iOS アプリを Apple シリコン向けにラップできます。端末のペアリング記録の書き出しや CLI からの IPA の確認も可能です。 |
 
-## 検証状況
+## 以前のバージョンでの検証
 
 メンテナーは SIP と Gatekeeper が有効なクリーンな Mac で、Apple ID の両方の 2FA 方式、USB インストール、再起動後に GUI を閉じた状態での Wi-Fi 更新とデータ保持、および実際の Apple プロファイルを使った拡張機能付きアプリの署名を確認しました。 [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## ドキュメント
 
-以下のガイドと macOS アプリの画面は英語です。
+主な画面はロシア語にも対応しています。
 
 - [ユーザーガイド](../usage.md)で署名モード、CLI、トラブルシューティングを確認できます
 - [コントリビューションガイド](../../CONTRIBUTING.md)にソースビルド、開発ツール、ローカルチェックをまとめています

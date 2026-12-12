@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [1.0.1] - 2026-12-13
 
 - Reuse app and extension identifiers on Apple ID updates, including custom IDs retained without Auto-Refresh. Reject conflicting teams and identifiers before provisioning.
 - Journal replacements, pause stale inputs and block automatic retries after an uncertain device result. Report partial and busy refreshes and use the earliest verified expiry.
@@ -35,5 +35,5 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
-[Unreleased]: https://github.com/harlequinml/quantloadly/commits/main
+[1.0.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1
 [1.0.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0

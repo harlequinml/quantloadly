@@ -4,12 +4,12 @@
 
 | If you want to… | Read |
 | --- | --- |
-| Install, sign, export, refresh, or troubleshoot an app | [User guide](usage.md) |
+| Install, sign, export, refresh, or troubleshoot an app | [User guide](usage.md) · [Русский](usage.ru.md) |
 | See what is implemented and what has been tested | [Implementation status](STATUS.md) |
 | Verify a physical device, Apple account, or clean Mac | [Manual verification matrix](manual-tests.md) |
 | Build from source or contribute | [Contributor guide](../CONTRIBUTING.md) |
 | Understand the trust model or report a vulnerability | [Security policy](../SECURITY.md) |
-| Package or publish a release | [Release process](releasing.md) · [Release notes](release-notes/) |
+| Package or publish a release | [Release process](releasing.md) · [Release notes for 1.0.1](release-notes/v1.0.1.md) |
 | Integrate with the daemon | [IPC reference](ipc.md) · [Apple protocol profile](protocol-profile.md) |
 
 ## Code map

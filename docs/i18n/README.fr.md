@@ -17,7 +17,7 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 
 ## Téléchargement
 
-**Version publique `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. L’application est signée ad hoc. Le DMG et le PKG sont non signés et non notarisés par Apple.
+**Version publique `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. L’application est signée ad hoc. Le DMG et le PKG sont non signés et non notarisés par Apple.
 
 ## Démarrage rapide
 
@@ -25,6 +25,8 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 2. Ouvrez **Sideload**, puis sélectionnez le fichier `.ipa` et l’appareil cible.
 3. Connectez-vous avec un identifiant Apple et effectuez, si nécessaire, l’authentification à deux facteurs depuis un appareil de confiance ou par SMS. Remote Anisette est activé par défaut sur les nouvelles installations. Vous pouvez le désactiver dans les réglages. Vous pouvez aussi utiliser un certificat `.p12` avec un profil `.mobileprovision` correspondant.
 4. Lancez l’installation. Pour utiliser le Wi-Fi, activez la connexion Wi-Fi de l’appareil dans le Finder après l’avoir jumelé en USB.
+
+Pour une mise à jour, conservez le Bundle ID d’origine, le même appareil et la même équipe. Vérifiez le Bundle ID signé avant de continuer. De nouvelles extensions peuvent nécessiter des App ID supplémentaires. [v1.0.1](../release-notes/v1.0.1.md)
 
 ## Fonctionnalités
 
@@ -35,13 +37,13 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 | **Installer et renouveler la signature** | Installer sur un iPhone ou un iPad en USB ou en Wi-Fi. Un élément d’ouverture facultatif planifie le renouvellement automatique des signatures des apps admissibles lorsque l’interface est fermée. |
 | **Travailler en local** | Utiliser **Local Mac** pour créer un conteneur autour d’une app iOS compatible sur un Mac à puce Apple, exporter des données de jumelage ou examiner un IPA en ligne de commande. |
 
-## Vérification
+## Vérifications sur une version précédente
 
 Le mainteneur a validé sur un Mac propre avec SIP et Gatekeeper actifs la connexion Apple avec les deux méthodes 2FA, l’installation USB, le renouvellement Wi-Fi après redémarrage avec l’interface fermée et les données conservées, ainsi que la signature avec de vrais profils Apple et des extensions. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Documentation
 
-Les guides ci-dessous et l’interface de l’app macOS sont en anglais.
+Les écrans principaux sont aussi disponibles en russe.
 
 - [Guide d’utilisation](../usage.md) pour les modes de signature, la ligne de commande et le dépannage
 - [Guide de contribution](../../CONTRIBUTING.md) pour la compilation, les outils de développement et les vérifications locales

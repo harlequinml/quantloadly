@@ -17,7 +17,7 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 
 ## 다운로드
 
-**공개 릴리스 `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
+**공개 릴리스 `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
 
 ## 빠른 시작
 
@@ -25,6 +25,8 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 2. **Sideload**에서 `.ipa` 파일과 대상 기기를 선택합니다.
 3. Apple ID로 로그인합니다. 요청이 표시되면 신뢰하는 기기나 SMS로 이중 인증을 완료합니다. 새로 설치하면 Remote Anisette가 기본적으로 활성화되며 설정에서 끌 수 있습니다. 대신 `.p12` 인증서와 그에 맞는 `.mobileprovision` 프로파일을 사용할 수도 있습니다.
 4. 설치를 시작합니다. Wi-Fi로 연결하려면 USB로 페어링한 뒤 Finder에서 해당 기기의 Wi-Fi 연결을 활성화합니다.
+
+업데이트할 때는 원래 Bundle ID가 같은 IPA와 기존 기기 및 팀을 선택하세요. 서명에 사용할 Bundle ID를 확인하세요. 새 확장 프로그램에는 추가 App ID가 필요할 수 있습니다. [v1.0.1](../release-notes/v1.0.1.md)
 
 ## 주요 기능
 
@@ -35,13 +37,13 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 | **설치 및 갱신** | USB 또는 Wi-Fi로 iPhone이나 iPad에 설치합니다. 선택적으로 사용하는 로그인 항목 도우미는 GUI를 닫은 뒤에도 대상 앱의 서명 자동 갱신을 예약합니다. |
 | **로컬에서 사용** | **Local Mac**으로 호환되는 iOS 앱을 Apple Silicon에서 실행할 수 있도록 래핑하고, 기기의 페어링 기록을 내보내거나 CLI로 IPA를 검사할 수 있습니다. |
 
-## 검증 현황
+## 이전 버전 검증 결과
 
 관리자는 SIP와 Gatekeeper가 활성화된 초기 상태의 Mac에서 Apple ID의 두 가지 2FA 방식, USB 설치, 재부팅 후 GUI를 닫은 상태에서의 Wi-Fi 갱신과 앱 데이터 유지, 실제 Apple 프로파일을 사용한 확장 앱 서명을 확인했습니다. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## 문서
 
-아래 가이드와 macOS 앱의 인터페이스는 영어로 제공됩니다.
+주요 화면은 러시아어도 지원합니다.
 
 - 서명 모드, CLI, 문제 해결은 [사용자 가이드](../usage.md)
 - 소스 빌드, 개발 도구, 로컬 검사는 [기여 가이드](../../CONTRIBUTING.md)

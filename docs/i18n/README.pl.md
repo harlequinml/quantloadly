@@ -17,7 +17,7 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 
 ## Pobieranie
 
-**Wydanie publiczne `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. Aplikacja jest podpisana ad hoc. Pliki DMG i PKG są niepodpisane i bez notaryzacji Apple.
+**Wydanie publiczne `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. Aplikacja jest podpisana ad hoc. Pliki DMG i PKG są niepodpisane i bez notaryzacji Apple.
 
 ## Szybki start
 
@@ -25,6 +25,8 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 2. Otwórz **Sideload**, wybierz plik `.ipa` i wskaż urządzenie docelowe.
 3. Zaloguj się za pomocą Apple ID i w razie potrzeby ukończ uwierzytelnianie dwupoziomowe na zaufanym urządzeniu lub przez SMS. W nowych instalacjach Remote Anisette jest domyślnie włączone i można je wyłączyć w ustawieniach. Możesz też użyć certyfikatu `.p12` z pasującym profilem `.mobileprovision`.
 4. Rozpocznij instalację. Aby używać Wi-Fi, po sparowaniu przez USB włącz połączenie z urządzeniem przez Wi-Fi w Finderze.
+
+Aby zaktualizować aplikację, wybierz IPA z tym samym pierwotnym Bundle ID, to samo urządzenie i zespół. Sprawdź końcowy Bundle ID. Nowe rozszerzenia mogą wymagać dodatkowych App ID. [v1.0.1](../release-notes/v1.0.1.md)
 
 ## Funkcje
 
@@ -35,13 +37,13 @@ Quantloadly to otwartoźródłowe narzędzie do instalowania aplikacji spoza App
 | **Instalacja i odnawianie podpisu** | Instaluj na iPhonie lub iPadzie przez USB albo Wi-Fi. Opcjonalny program pomocniczy uruchamiany przy logowaniu planuje automatyczne odnawianie podpisów kwalifikujących się aplikacji, także po zamknięciu interfejsu. |
 | **Praca lokalna** | Użyj **Local Mac**, aby przygotować zgodną aplikację iOS do uruchomienia na Apple Silicon. Możesz też wyeksportować rekord parowania lub sprawdzić IPA z wiersza poleceń. |
 
-## Weryfikacja
+## Testy wcześniejszej wersji
 
 Opiekun projektu potwierdził na czystym Macu z włączonymi SIP i Gatekeeperem obie metody 2FA Apple ID, instalację przez USB, odnowienie przez Wi-Fi po restarcie przy zamkniętym GUI z zachowaniem danych oraz podpisanie aplikacji z rozszerzeniami przy użyciu rzeczywistych profili Apple. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Dokumentacja
 
-Poniższe przewodniki i interfejs aplikacji macOS są dostępne po angielsku.
+Główne ekrany są dostępne również po rosyjsku.
 
 - [Podręcznik użytkownika](../usage.md) opisuje tryby podpisywania, CLI i rozwiązywanie problemów
 - [Przewodnik dla współtwórców](../../CONTRIBUTING.md) opisuje kompilację, narzędzia deweloperskie i lokalne testy

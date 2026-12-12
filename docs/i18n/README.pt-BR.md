@@ -17,7 +17,7 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 
 ## Downloads
 
-**Versão pública `1.0.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) · arm64 DMG · PKG · SHA-256. O app tem assinatura ad hoc. O DMG e o PKG não têm assinatura nem notarização da Apple.
+**Versão pública `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. O app tem assinatura ad hoc. O DMG e o PKG não têm assinatura nem notarização da Apple.
 
 ## Início rápido
 
@@ -25,6 +25,8 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 2. Abra **Sideload**, selecione o arquivo `.ipa` e escolha o dispositivo de destino.
 3. Entre com um ID Apple. Se solicitado, conclua a autenticação de dois fatores em um dispositivo confiável ou por SMS. O Remote Anisette vem ativado por padrão em novas instalações e pode ser desativado nos ajustes. Como alternativa, use um certificado `.p12` com o perfil `.mobileprovision` correspondente.
 4. Inicie a instalação. Para usar Wi-Fi, ative a conexão do dispositivo por Wi-Fi no Finder depois do emparelhamento via USB.
+
+Para atualizar, mantenha o Bundle ID original, o aparelho e a equipe. Confira o Bundle ID assinado antes de continuar. Novas extensões podem exigir App IDs adicionais. [v1.0.1](../release-notes/v1.0.1.md)
 
 ## Recursos
 
@@ -35,13 +37,13 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 | **Instalar e renovar assinaturas** | Instalar no iPhone ou iPad por USB ou Wi-Fi. Um auxiliar opcional executado como item de início de sessão agenda a renovação automática da assinatura dos apps elegíveis com a interface fechada. |
 | **Trabalhar no Mac** | Usar **Local Mac** para empacotar um app iOS compatível com Apple Silicon, exportar um registro de emparelhamento ou inspecionar um IPA pela linha de comando. |
 
-## Verificação
+## Testes de uma versão anterior
 
 O mantenedor confirmou em um Mac limpo com SIP e Gatekeeper ativos o login com Apple ID pelos dois métodos de 2FA, a instalação por USB, a renovação por Wi-Fi após reiniciar com a interface fechada e os dados mantidos, além da assinatura de um app com extensões e perfis reais da Apple. [Status](../STATUS.md) · [Manual tests](../manual-tests.md).
 
 ## Documentação
 
-Os guias abaixo e a interface do app para macOS estão em inglês.
+As telas principais também estão disponíveis em russo.
 
 - [Guia do usuário](../usage.md) para modos de assinatura, CLI e solução de problemas
 - [Guia de contribuição](../../CONTRIBUTING.md) para compilação, ferramentas de desenvolvimento e verificações locais

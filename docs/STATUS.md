@@ -2,17 +2,17 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.0.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v1.0.0.md) for the changes in that tag.
+[**v1.0.1**](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v1.0.1.md) for the changes in that tag.
 
-## Changes after 1.0.0
+## Changes in 1.0.1
 
-The local build remembers Apple signing identities across manual updates, including installations with Auto-Refresh off. The scheduler excludes replaced and unconfirmed installations. The GUI offers per-app refresh, IPA replacement, an estimate of new identifiers, storage usage, recent installation history, optional alerts and nested P12 profile selection. The published 1.0.0 artifacts predate these changes. See [manual checks for the new build](manual-tests.md#update-acceptance).
+Version 1.0.1 remembers Apple signing identities across manual updates, including installations with Auto-Refresh off. The scheduler excludes replaced and unconfirmed installations. The GUI offers per-app refresh, IPA replacement, an estimate of new identifiers, storage usage, recent installation history, optional alerts and nested P12 profile selection. The published 1.0.0 artifacts predate these changes. See [manual checks for the new build](manual-tests.md#update-acceptance).
 
 Automated tests cover log privacy, Remote Anisette consent, SMS 2FA retry and expiry recovery, disabled Auto-Refresh, socket and bundle behavior, and LaunchAgent wiring. The automated checks use synthetic inputs and local fixtures.
 
 ## Compatibility and verification
 
-The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.2.1 on arm64 with SIP disabled, Xcode 27.2, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. The maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
+The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.2.1 on arm64 with SIP disabled, Xcode 27.2, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. On an earlier build the maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
 
 | Area | Implemented | Pending manual verification |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ The app targets Apple Silicon and macOS 14 or later. The documented local build 
 | Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Background notification delivery across configurations |
 | Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Runtime coverage across the supported OS range |
 
-The working tree includes a Russian string catalog for the main flows, settings, common errors and helper. Some diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
+Version 1.0.1 includes a Russian string catalog for the main flows, settings, common errors and helper. Some diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
 
 ## Automated checks
 
@@ -39,9 +39,9 @@ For evidence from live accounts, physical devices, and clean installations, use 
 
 ## Local verification of the update
 
-On 2026-12-13 the working tree based on `d8c9758` passed 145 Rust tests, 14 Swift IPC tests and 15 bundle checks on macOS 27.2.1 arm64. Debug and Release signatures, installer checksums, Clippy, formatting and repository hygiene passed. SwiftLint reported nine file-length warnings. Cargo Deny passed under the existing policy with 31 duplicate-version and nine wildcard warnings. The optional Keychain feature compiled separately.
+On 2026-12-13 the 1.0.1 release build passed 145 Rust tests, 14 Swift IPC tests and 15 bundle checks on macOS 27.2.1 arm64. Debug and Release signatures, installer checksums, Clippy, formatting and repository hygiene passed. SwiftLint reported nine file-length warnings. Cargo Deny passed under the existing policy with 31 duplicate-version and nine wildcard warnings. The optional Keychain feature compiled separately.
 
-The release binary in an isolated profile detected a paired device over Wi-Fi. The IPC service acknowledged device subscription and cancellation and exited cleanly. No physical installation, account login, live App ID change, notification delivery, login registration or reboot was performed. The registration and replacement tests use fixtures. The existing manual record predates this build.
+Before the version bump, the local binary in an isolated profile detected a paired device over Wi-Fi. The IPC service acknowledged device subscription and cancellation and exited cleanly. No physical installation, account login, live App ID change, notification delivery, login registration or reboot was performed. The registration and replacement tests use fixtures. The existing manual record predates this build.
 
 ### Archive measurement
 
