@@ -5,30 +5,47 @@ targets = ["aarch64-apple-darwin"]
 # Release maintainers: review each exception when changing Cargo.lock and before
 # tagging. Remove resolved exceptions and recheck the used API when its call path
 # changes. Record updated justification alongside any remaining exception.
+# cargo-audit also reports difference, rustls-pemfile and unsafe-libyaml as
+# unmaintained. All three arrive only through apple-codesign 0.29.0.
 ignore = [
-    # rsa 0.9.10 is used by ql-apple for local CSR signing and by idevice/apple-codesign.
-    # These callers do not expose PKCS#1 v1.5 decryption to remote inputs.
+    # Each entry: affected chain, why Quantloadly is not exposed, the fix path, and
+    # why it is not applied yet. Rechecked 2026-12-17 with cargo-audit 0.23.0.
+    #
+    # rsa 0.9.10 (fixed in 0.10): ql-apple (CSR key generation and PKCS#8 export),
+    # apple-codesign 0.29.0 and idevice 0.1.68. The Marvin attack needs a remote
+    # oracle for PKCS#1 v1.5 decryption; no caller decrypts with RSA. Fix: rsa 0.10
+    # once apple-codesign and idevice move to it; a direct bump alone keeps 0.9.
     "RUSTSEC-2023-0071",
-    # chrono is used by workspace crates and by idevice/apple-codesign. Track maintained alternatives.
+    # chrono 0.4.46 is marked unmaintained. Direct dependency of several crates
+    # and of apple-codesign and idevice, so replacing it here would not remove it.
+    # Used for timestamps and RFC 3339 parsing only. Fix: move to jiff or time when
+    # the upstream crates do.
     "RUSTSEC-2026-0543",
-    # apple-codesign 0.29.0 -> object 0.36.7 -> ruzstd 0.7.3. The production Mach-O
-    # signing path uses object for Mach-O structures and does not inflate debug sections.
+    # ruzstd 0.7.3 (fixed in 0.9.1): apple-codesign 0.29.0 -> object 0.36.7.
+    # Decompression only runs for compressed debug sections, which the Mach-O
+    # signing path never inflates. Fix: an apple-codesign release on object 0.37+.
     "RUSTSEC-2026-0344",
-    # ql-ipa uses zip 9.x for IPA input and validates entry headers. The remaining zip
-    # 2.6.1 belongs to apple-codesign 0.29.0, where zip is used to write notarization
-    # archives. Quantloadly uses only in-place signing with default features disabled.
-    # 0367/0368/0369/0429 need an extractor, 0545 needs AES reads, and 0548 needs
-    # streaming reads. None of these old-zip APIs is called by the signing path.
-    # Drop these six exceptions once apple-codesign allows a patched ZIP dependency.
+    # zip 2.6.1 (fixed in 9.x): apple-codesign 0.29.0 only. ql-ipa reads IPAs with
+    # zip 9.x and validates entry headers itself. apple-codesign uses zip to write
+    # notarization archives; Quantloadly signs in place with default features off.
+    # 0367/0368/0369/0429 need extract(), 0545 needs AES reads, 0548 needs
+    # streaming reads; none is reachable. Fix: an apple-codesign release on zip 9.
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
     "RUSTSEC-2026-0369",
     "RUSTSEC-2026-0429",
     "RUSTSEC-2026-0545",
     "RUSTSEC-2026-0548",
-    # crypto-bigint 0.5.5 is part of apple-codesign's p256 dependency. Track updates for local signing.
+    # crypto-bigint 0.5.5 (fixed in 0.7.6): apple-codesign 0.29.0 -> p256 /
+    # elliptic-curve 0.13. Signing runs locally on the user's Mac, so there is no
+    # remote timing oracle, and Apple development keys created here are RSA.
+    # Fix: an apple-codesign release on the RustCrypto 0.14 stack.
     "RUSTSEC-2026-0387",
-    # AVX-512 x86_64 backend only; Quantloadly targets aarch64-apple-darwin exclusively.
+    # curve25519-dalek 4.1.3 (fixed in 5.1.0): ed25519-dalek 2.2 (ql-apple profile
+    # signatures) and spake2 0.4 (apple-codesign). The bug is in the AVX-512
+    # backend, which exists only on x86_64; Quantloadly builds for aarch64 only.
+    # ed25519-dalek 3.0 was tried: it builds, but spake2 still pins 4.1.3, so the
+    # advisory would stay. Fix: both after spake2 moves to curve25519-dalek 5.
     "RUSTSEC-2026-0620",
 ]
 

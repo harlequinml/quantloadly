@@ -1,6 +1,36 @@
 //! Standard and streaming installation pipelines.
 use super::*;
 
+// An internal cancellation stops the peer after a producer error. Only
+// transport failures and this internal cancellation permit a fresh upload.
+fn allow_repack(code: ErrorCode, producer_failed: bool, started: bool, cancelled: bool) -> bool {
+    !started
+        && !cancelled
+        && (matches!(
+            code,
+            ErrorCode::DeviceTransportError | ErrorCode::DeviceWifiAsleep
+        ) || (producer_failed && code == ErrorCode::JobCancelled))
+}
+
+#[test]
+fn simultaneous_device_and_packing_failures_preserve_terminal_errors() {
+    for code in [
+        ErrorCode::DeviceUntrusted,
+        ErrorCode::DeviceLocked,
+        ErrorCode::DeviceInsufficientStorage,
+    ] {
+        assert!(!allow_repack(code, true, false, false));
+    }
+    assert!(allow_repack(ErrorCode::JobCancelled, true, false, false));
+    assert!(!allow_repack(ErrorCode::JobCancelled, true, false, true));
+    assert!(!allow_repack(
+        ErrorCode::DeviceTransportError,
+        true,
+        true,
+        false
+    ));
+}
+
 /// Runs Apple ID auth & inside-out code signing concurrently with a single-file streaming `.ipa`
 /// upload over AFC (`StreamingIpaWriter` -> `DeviceService::install_streaming_ipa`).
 ///
@@ -25,7 +55,11 @@ pub(super) async fn run_dynamic_apple_id_install(
         .unwrap_or("App.app")
         .to_owned();
     let chunk_size = req.upload_chunk_mb.clamp(1, 16) * 1024 * 1024;
-    let (static_files, _) = partition_bundle_files(app_dir)?;
+    let partition_dir = app_dir.to_path_buf();
+    let (static_files, _) =
+        tokio::task::spawn_blocking(move || partition_bundle_files(&partition_dir))
+            .await
+            .map_err(join_err)??;
     let est_total_bytes = std::fs::metadata(&req.ipa_path)
         .map(|m| m.len())
         .unwrap_or(1)
@@ -182,11 +216,35 @@ pub(super) async fn run_dynamic_apple_id_install(
 
     let writer = match (upload_early_res, static_writer) {
         (None, Some(Ok(w))) => w,
+        (Some(Err(err)), completed_static) => {
+            stream_cancel.cancel();
+            drop(tx);
+            if completed_static.is_none() {
+                let _ = static_task.await;
+            }
+            if allow_repack(
+                err.code,
+                matches!(completed_static, Some(Err(_))),
+                installation_started.load(Ordering::Acquire),
+                cancel.is_cancelled(),
+            ) {
+                return Ok((managed, false));
+            }
+            return Err(err);
+        }
         (early, completed_static) => {
             stream_cancel.cancel();
             drop(tx);
-            if early.is_none() {
-                let _ = upload_fut.await;
+            if early.is_none()
+                && let Err(err) = upload_fut.await
+                && !allow_repack(
+                    err.code,
+                    true,
+                    installation_started.load(Ordering::Acquire),
+                    cancel.is_cancelled(),
+                )
+            {
+                return Err(err);
             }
             if completed_static.is_none() {
                 let _ = static_task.await;
@@ -241,19 +299,31 @@ pub(super) async fn run_dynamic_apple_id_install(
     let mut upload_result: Option<Result<(), QlError>> = None;
     while upload_result.is_none() {
         tokio::select! {
+            biased;
+            res = &mut upload_fut => {
+                if res.is_err() {
+                    stream_cancel.cancel();
+                }
+                upload_result = Some(res);
+            }
             res = &mut phase2_task, if !phase2_done => {
                 phase2_done = true;
                 match res {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) => {
                         stream_cancel.cancel();
-                        let _ = upload_fut.await;
+                        let dev_res = upload_fut.await;
                         if cancel.is_cancelled() {
                             return Err(QlError::new(
                                 ErrorCode::JobCancelled,
                                 "job cancelled",
                                 false,
                             ));
+                        }
+                        if let Err(err) = dev_res
+                            && !allow_repack(err.code,true,installation_started.load(Ordering::Acquire),cancel.is_cancelled())
+                        {
+                            return Err(err);
                         }
                         return Ok((managed, false));
                     }
@@ -263,12 +333,6 @@ pub(super) async fn run_dynamic_apple_id_install(
                         return Err(join_err(e));
                     }
                 }
-            }
-            res = &mut upload_fut => {
-                if res.is_err() {
-                    stream_cancel.cancel();
-                }
-                upload_result = Some(res);
             }
         }
     }
@@ -437,6 +501,18 @@ async fn execute_install(
         return Ok(SideloadOutcome::Installed);
     }
 
+    if let Some(refresh) = &req.refresh {
+        on_progress(StageProgress {
+            stage: "connecting".into(),
+            percent: 5,
+            message: "Checking device connection before refresh".into(),
+            terminal: false,
+        });
+        device_svc
+            .prepare_refresh(&refresh.app.device_udid, &cancel)
+            .await?;
+    }
+
     let mut staged = None;
     let mut refresh_error = None;
     let mut pinned = None;
@@ -450,7 +526,12 @@ async fn execute_install(
             .as_ref()
             .is_some_and(|refresh| refresh.cached_inputs)
         {
-            pinned = Some(pin_cached_inputs(&req.ipa_path)?);
+            let ipa_path_pin = req.ipa_path.clone();
+            pinned = Some(
+                tokio::task::spawn_blocking(move || pin_cached_inputs(&ipa_path_pin))
+                    .await
+                    .map_err(join_err)??,
+            );
             if let Some(refresh) = &req.refresh {
                 refresh.check_current(store)?;
             }
@@ -485,9 +566,40 @@ async fn execute_install(
     });
     let work_dir = std::env::temp_dir().join(format!("ql-job-{}", Uuid::new_v4()));
     let mut temp_guard = TempGuard(vec![work_dir.clone()]);
+    let result = execute_workdir_install(
+        req,
+        store,
+        device_svc,
+        on_progress,
+        cancel,
+        journal,
+        signing,
+        staged,
+        refresh_error,
+        &work_dir,
+        &mut temp_guard,
+    )
+    .await;
+    temp_guard.cleanup().await;
+    result
+}
 
+#[allow(clippy::too_many_arguments)]
+async fn execute_workdir_install(
+    mut req: JobRequest,
+    store: &StateStore,
+    device_svc: &dyn DeviceService,
+    on_progress: StageCallback,
+    cancel: CancellationToken,
+    journal: &mut InstallJournal,
+    signing: SigningPlan,
+    staged: Option<StagedInputs>,
+    refresh_error: Option<QlError>,
+    work_dir: &Path,
+    temp_guard: &mut TempGuard,
+) -> Result<SideloadOutcome, QlError> {
     let ipa_path_for_unpack = req.ipa_path.clone();
-    let work_dir_for_unpack = work_dir.clone();
+    let work_dir_for_unpack = work_dir.to_path_buf();
     let ignore_preflight = req.ignore_preflight_errors;
     let (app_dir, report) = tokio::task::spawn_blocking(move || {
         let app_dir = unpack_ipa_safe(&ipa_path_for_unpack, &work_dir_for_unpack)?;
@@ -537,7 +649,7 @@ async fn execute_install(
             .recipe
             .custom_bundle_id
             .as_ref()
-            .is_some_and(|id| id != &previous.signed_bundle_id)
+            .is_some_and(|id| !id.eq_ignore_ascii_case(&previous.signed_bundle_id))
             || req
                 .recipe
                 .info_plist_overrides
@@ -583,19 +695,25 @@ async fn execute_install(
     let mut installed_dynamically = false;
     let should_sign = signing != SigningPlan::Unsigned;
     if should_sign {
-        let custom_ent = match &req.custom_entitlements_path {
-            Some(p) => Some(std::fs::read_to_string(p).map_err(|e| {
-                QlError::new(
-                    ErrorCode::IpaInvalidPlist,
-                    format!("failed reading custom entitlements: {e}"),
-                    false,
-                )
-            })?),
+        let custom_ent = match req.custom_entitlements_path.clone() {
+            Some(p) => Some(
+                tokio::task::spawn_blocking(move || {
+                    std::fs::read_to_string(&p).map_err(|e| {
+                        QlError::new(
+                            ErrorCode::IpaInvalidPlist,
+                            format!("failed reading custom entitlements: {e}"),
+                            false,
+                        )
+                    })
+                })
+                .await
+                .map_err(join_err)??,
+            ),
             None => None,
         };
 
         if signing == SigningPlan::Pkcs12
-            && let Some(p12_path) = &req.p12_path
+            && let Some(p12_path) = req.p12_path.clone()
         {
             on_progress(StageProgress {
                 stage: "signing".to_owned(),
@@ -603,28 +721,32 @@ async fn execute_install(
                 message: "Signing bundle inside-out (.p12)".to_owned(),
                 terminal: false,
             });
-            let p12_bytes = std::fs::read(p12_path).map_err(|e| {
-                QlError::new(
-                    ErrorCode::Internal,
-                    format!("failed reading .p12 certificate: {e}"),
-                    false,
-                )
-            })?;
-            let mp_bytes = match &req.mobileprovision_path {
-                Some(mp) => Some(std::fs::read(mp).map_err(|e| {
-                    QlError::new(
-                        ErrorCode::IpaInvalidPlist,
-                        format!("failed reading .mobileprovision: {e}"),
-                        false,
-                    )
-                })?),
-                None => None,
-            };
+            let mp_path = req.mobileprovision_path.clone();
             let plugin_profiles = req.plugin_profiles.clone();
-            let pass = SecretString::new(req.p12_password.clone().unwrap_or_default());
+            let pass = req
+                .p12_password
+                .clone()
+                .unwrap_or_else(|| SecretString::new(String::new()));
             let app_dir_sign = app_dir.clone();
             let target_udid = req.target_udid.clone();
             tokio::task::spawn_blocking(move || {
+                let p12_bytes = std::fs::read(&p12_path).map_err(|e| {
+                    QlError::new(
+                        ErrorCode::Internal,
+                        format!("failed reading .p12 certificate: {e}"),
+                        false,
+                    )
+                })?;
+                let mp_bytes = match &mp_path {
+                    Some(mp) => Some(std::fs::read(mp).map_err(|e| {
+                        QlError::new(
+                            ErrorCode::IpaInvalidPlist,
+                            format!("failed reading .mobileprovision: {e}"),
+                            false,
+                        )
+                    })?),
+                    None => None,
+                };
                 let id = SigningIdentity::Pkcs12 {
                     p12_bytes: &p12_bytes,
                     password: &pass,
@@ -717,11 +839,12 @@ async fn execute_install(
             message: format!("Packing {}", out_ipa.display()),
             terminal: false,
         });
-        let work_dir_pack = work_dir.clone();
+        let work_dir_pack = work_dir.to_path_buf();
         let out_ipa_pack = out_ipa.clone();
         tokio::task::spawn_blocking(move || pack_ipa(&work_dir_pack, &out_ipa_pack))
             .await
             .map_err(join_err)??;
+        temp_guard.cleanup().await;
         let status_label = match signing {
             SigningPlan::Original | SigningPlan::Unsigned => "unsigned",
             SigningPlan::AdHoc => "ad-hoc-signed",
@@ -745,7 +868,13 @@ async fn execute_install(
             message: "Wrapping iOS app for Apple Silicon Mac".to_owned(),
             terminal: false,
         });
-        let installed = local_mac::install_wrapped_ios_app(&app_dir, Path::new("/Applications"))?;
+        let app_dir_wrap = app_dir.clone();
+        let installed = tokio::task::spawn_blocking(move || {
+            local_mac::install_wrapped_ios_app(&app_dir_wrap, Path::new("/Applications"))
+        })
+        .await
+        .map_err(join_err)??;
+        temp_guard.cleanup().await;
         on_progress(StageProgress {
             stage: "completed".to_owned(),
             percent: 100,
@@ -788,7 +917,7 @@ async fn execute_install(
         let staged_ipa = std::env::temp_dir().join(format!("ql-signed-{}.ipa", Uuid::new_v4()));
         temp_guard.0.push(staged_ipa.clone());
 
-        let work_dir_pack = work_dir.clone();
+        let work_dir_pack = work_dir.to_path_buf();
         let staged_ipa_pack = staged_ipa.clone();
         tokio::task::spawn_blocking(move || pack_ipa(&work_dir_pack, &staged_ipa_pack))
             .await
@@ -797,7 +926,11 @@ async fn execute_install(
         if let Some(refresh) = &req.refresh {
             refresh.check_current(store)?;
         }
-        let actual = analyze_app_bundle(&app_dir, true)?;
+        let app_dir_analyze = app_dir.clone();
+        let actual =
+            tokio::task::spawn_blocking(move || analyze_app_bundle(&app_dir_analyze, true))
+                .await
+                .map_err(join_err)??;
         let installation = match &pending_managed_app {
             Some(app) => Installation {
                 version: actual.version,
@@ -830,8 +963,12 @@ async fn execute_install(
         && req.auto_refresh
         && signing == SigningPlan::AppleId
     {
-        persist_app_icon(&report.bundle_id, report.icon_base64.as_deref());
+        let bundle_id = report.bundle_id.clone();
+        let icon = report.icon_base64.clone();
+        let _ = tokio::task::spawn_blocking(move || persist_app_icon(&bundle_id, icon.as_deref()))
+            .await;
     }
+    temp_guard.cleanup().await;
     Ok(outcome)
 }
 
@@ -839,7 +976,7 @@ fn verify_source(req: &JobRequest, report: &PreflightReport) -> Result<(), QlErr
     if req
         .expected_source_id
         .as_ref()
-        .is_some_and(|id| id != &report.bundle_id)
+        .is_some_and(|id| !id.eq_ignore_ascii_case(&report.bundle_id))
     {
         return Err(QlError::new(
             ErrorCode::AppleSigningIdentityChanged,

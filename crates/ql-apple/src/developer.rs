@@ -2,21 +2,25 @@
 //! and App ID quota calculation.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use plist::{Dictionary, Value};
 use ql_types::{ErrorCode, QlError, SecretString};
+use rand::Rng;
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PublicKeyData};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use rsa::RsaPrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 use x509_certificate::X509Certificate;
 
-use crate::errors::map_apple_error;
+use crate::errors::{map_apple_error, map_apple_http_error};
 use crate::gsa::AuthenticatedSession;
-use crate::profile::{ProtocolProfile, apple_http_builder, read_response_body, validate_apple_url};
+use crate::profile::{
+    ProtocolProfile, apple_http_builder, read_response_body, service_retry_delay,
+    validate_apple_url,
+};
 
 pub const FREE_ACCOUNT_MAX_APP_IDS_7D: usize = 10;
 pub const FREE_ACCOUNT_MAX_ACTIVE_APPS: usize = 3;
@@ -43,6 +47,16 @@ pub struct IssuedCertificate {
     pub private_key_pem: SecretString,
     pub serial_number: String,
     pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevelopmentCertificateInfo {
+    pub serial_number: String,
+    pub name: String,
+    pub machine_name: Option<String>,
+    pub expiration_date: Option<String>,
+    pub status: Option<String>,
+    pub certificate_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,22 +95,31 @@ pub fn compute_app_id_quota(
 /// Apple Developer Services (`developerservices2.apple.com/services/QH65B2/`) client.
 pub struct DeveloperClient {
     http: reqwest::Client,
+    profile: ProtocolProfile,
     session: AuthenticatedSession,
 }
 
 impl DeveloperClient {
     pub fn new(session: AuthenticatedSession) -> Result<Self, QlError> {
-        let http = apple_http_builder().build().map_err(|e| {
-            QlError::new(
-                ErrorCode::AppleGrandSlamUnavailable,
-                format!("failed creating DeveloperClient HTTP: {e}"),
-                true,
-            )
-        })?;
-        Ok(Self { http, session })
+        let profile = ProtocolProfile::active()?;
+        let http = apple_http_builder()
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(|e| {
+                QlError::new(
+                    ErrorCode::AppleGrandSlamUnavailable,
+                    format!("failed creating DeveloperClient HTTP: {e}"),
+                    true,
+                )
+            })?;
+        Ok(Self {
+            http,
+            profile,
+            session,
+        })
     }
 
-    async fn send_qh65b2(
+    pub(crate) async fn send_qh65b2(
         &self,
         endpoint: &str,
         extra_body: Dictionary,
@@ -106,7 +129,17 @@ impl DeveloperClient {
             "https://developerservices2.apple.com/services/QH65B2/{endpoint}.action?clientId=XABBG36SBA"
         );
         let _ = validate_apple_url(&url)?;
+        self.send_qh65b2_at(&url, endpoint, extra_body, anisette_headers)
+            .await
+    }
 
+    async fn send_qh65b2_at(
+        &self,
+        url: &str,
+        endpoint: &str,
+        extra_body: Dictionary,
+        anisette_headers: &HeaderMap,
+    ) -> Result<Dictionary, QlError> {
         let mut body = Dictionary::new();
         body.insert(
             "clientId".to_owned(),
@@ -137,11 +170,9 @@ impl DeveloperClient {
             )
         })?;
 
-        let xcode_version = ProtocolProfile::compiled_default()?.xcode_version;
-
         let content_type = crate::claim_for(
             crate::RequestClass::DeveloperServices,
-            crate::AnisetteOrigin::Mac,
+            crate::AnisetteOrigin::advertised(&self.session.client_info, &self.session.user_agent),
         )
         .content_type;
         let mut headers = anisette_headers.clone();
@@ -153,7 +184,7 @@ impl DeveloperClient {
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
-        if let Ok(v) = HeaderValue::from_str(&xcode_version) {
+        if let Ok(v) = HeaderValue::from_str(&self.profile.xcode_version) {
             headers.insert("X-Xcode-Version", v);
         }
         if let Ok(v) = HeaderValue::from_str(&self.session.xcode_token) {
@@ -162,106 +193,99 @@ impl DeveloperClient {
         if let Ok(v) = HeaderValue::from_str(&self.session.adsid) {
             headers.insert("X-Apple-I-Identity-Id", v);
         }
-        if let Ok(v) = HeaderValue::from_str(&self.session.client_info) {
+        if let Ok(v) = HeaderValue::from_str(
+            self.profile
+                .xcode_identity(&self.session.client_info, &self.session.user_agent)
+                .0,
+        ) {
             headers.insert("X-Mme-Client-Info", v);
         }
         headers.insert("Connection", HeaderValue::from_static("close"));
 
-        let resp = self
-            .http
-            .post(&url)
-            .headers(headers)
-            .body(xml_buf)
-            .send()
-            .await
-            .map_err(|e| {
-                QlError::new(
-                    ErrorCode::AppleGrandSlamUnavailable,
-                    format!("Developer Services {endpoint} failed: {e}"),
-                    true,
-                )
-            })?;
+        let max_attempts = usize::from(self.profile.max_503_retries.min(3)) + 1;
+        for attempt in 0..max_attempts {
+            let resp = self
+                .http
+                .post(url)
+                .headers(headers.clone())
+                .body(xml_buf.clone())
+                .send()
+                .await
+                .map_err(|e| {
+                    QlError::new(
+                        ErrorCode::AppleGrandSlamUnavailable,
+                        format!("Developer Services {endpoint} failed: {e}"),
+                        true,
+                    )
+                })?;
 
-        let status = resp.status();
-        let bytes = read_response_body(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
-        if !status.is_success() {
-            let text = String::from_utf8_lossy(&bytes);
-            let preview = if text.to_ascii_lowercase().contains("<html") {
-                String::new()
-            } else {
-                let single: String = text
-                    .chars()
-                    .map(|c| if c.is_whitespace() { ' ' } else { c })
-                    .take(160)
-                    .collect();
-                let trimmed = single.trim();
-                if trimmed.is_empty() {
+            let status = resp.status();
+            let bytes = read_response_body(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
+            if status.as_u16() == 503 && attempt + 1 < max_attempts {
+                let jitter_ms = rand::thread_rng().gen_range(0..=100);
+                warn!("Developer Services returned HTTP 503; retrying after a backoff");
+                tokio::time::sleep(service_retry_delay(attempt, jitter_ms)).await;
+                continue;
+            }
+            if !status.is_success() {
+                let text = String::from_utf8_lossy(&bytes);
+                let is_html = text.to_ascii_lowercase().contains("<html");
+                if status.as_u16() == 403 && is_html {
+                    return Err(map_apple_http_error(403, true));
+                }
+                let preview = if is_html {
                     String::new()
                 } else {
-                    format!(": {trimmed}")
-                }
-            };
-            return Err(QlError::new(
-                ErrorCode::AppleGrandSlamUnavailable,
-                format!(
-                    "Developer Services {endpoint} HTTP {}{preview}",
-                    status.as_u16()
-                ),
-                status.as_u16() == 503,
-            ));
+                    let single: String = text
+                        .chars()
+                        .map(|c| if c.is_whitespace() { ' ' } else { c })
+                        .take(160)
+                        .collect();
+                    let trimmed = single.trim();
+                    if trimmed.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {trimmed}")
+                    }
+                };
+                return Err(QlError::new(
+                    ErrorCode::AppleGrandSlamUnavailable,
+                    format!(
+                        "Developer Services {endpoint} HTTP {}{preview}",
+                        status.as_u16()
+                    ),
+                    status.as_u16() == 503,
+                ));
+            }
+
+            let dict: Dictionary = plist::from_bytes(&bytes).map_err(|e| {
+                QlError::new(
+                    ErrorCode::AppleGrandSlamUnavailable,
+                    format!("invalid Developer Services plist: {e}"),
+                    false,
+                )
+            })?;
+            if let Some(rc) = dict.get("resultCode").and_then(Value::as_signed_integer)
+                && rc != 0
+            {
+                let msg = dict
+                    .get("userString")
+                    .or_else(|| dict.get("resultString"))
+                    .and_then(Value::as_string)
+                    .unwrap_or("Apple Developer Services error");
+                return Err(map_apple_error(rc, msg));
+            }
+            return Ok(dict);
         }
 
-        let dict: Dictionary = plist::from_bytes(&bytes).map_err(|e| {
-            QlError::new(
-                ErrorCode::AppleGrandSlamUnavailable,
-                format!("invalid Developer Services plist: {e}"),
-                false,
-            )
-        })?;
-        if let Some(rc) = dict.get("resultCode").and_then(Value::as_signed_integer)
-            && rc != 0
-        {
-            let msg = dict
-                .get("userString")
-                .or_else(|| dict.get("resultString"))
-                .and_then(Value::as_string)
-                .unwrap_or("Apple Developer Services error");
-            return Err(map_apple_error(rc, msg));
-        }
-        Ok(dict)
+        Err(map_apple_http_error(503, false))
     }
 
     pub async fn list_teams(&self, anisette: &HeaderMap) -> Result<Vec<DeveloperTeam>, QlError> {
         let resp = self
             .send_qh65b2("listTeams", Dictionary::new(), anisette)
             .await?;
-        let arr = resp
-            .get("teams")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut out = Vec::new();
-        for item in arr {
-            if let Some(d) = item.as_dictionary()
-                && let Some(team_id) = d.get("teamId").and_then(Value::as_string)
-            {
-                let name = d
-                    .get("name")
-                    .and_then(Value::as_string)
-                    .unwrap_or("Personal Team")
-                    .to_owned();
-                let is_paid = d
-                    .get("type")
-                    .and_then(Value::as_string)
-                    .is_some_and(|t| t != "Individual" && !t.is_empty());
-                out.push(DeveloperTeam {
-                    team_id: team_id.to_owned(),
-                    name,
-                    is_paid,
-                });
-            }
-        }
-        Ok(out)
+        Ok(parse_teams(&resp))
     }
 
     pub async fn ensure_device_registered(
@@ -434,7 +458,9 @@ impl DeveloperClient {
         app_name: &str,
         bundle_id: &str,
         anisette: &HeaderMap,
+        groups: &[String],
     ) -> Result<ProvisioningProfileResult, QlError> {
+        crate::groups::validate(groups)?;
         let mut list_req = Dictionary::new();
         list_req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
         let list_resp = self
@@ -453,7 +479,9 @@ impl DeveloperClient {
                     .chars()
                     .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
                     .take(40)
-                    .collect();
+                    .collect::<String>()
+                    .trim()
+                    .to_owned();
                 let mut add_req = Dictionary::new();
                 add_req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
                 add_req.insert("identifier".to_owned(), Value::String(bundle_id.to_owned()));
@@ -483,6 +511,8 @@ impl DeveloperClient {
             }
         };
 
+        self.assign_groups(team_id, &app_id_id, groups, anisette)
+            .await?;
         let mut prof_req = Dictionary::new();
         prof_req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
         prof_req.insert("appIdId".to_owned(), Value::String(app_id_id));
@@ -514,6 +544,42 @@ impl DeveloperClient {
             encoded_profile,
             remaining_app_ids,
         })
+    }
+
+    pub async fn list_development_certificates(
+        &self,
+        team_id: &str,
+        anisette: &HeaderMap,
+    ) -> Result<Vec<DevelopmentCertificateInfo>, QlError> {
+        let mut req = Dictionary::new();
+        req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
+        let resp = self
+            .send_qh65b2("ios/listAllDevelopmentCerts", req, anisette)
+            .await?;
+        Ok(parse_development_certificates(&resp))
+    }
+
+    pub async fn revoke_development_certificate(
+        &self,
+        team_id: &str,
+        serial_number: &str,
+        anisette: &HeaderMap,
+    ) -> Result<(), QlError> {
+        let serial = serial_number.trim();
+        if serial.is_empty() {
+            return Err(QlError::new(
+                ErrorCode::IpcProtocolError,
+                "certificate serial number is required",
+                false,
+            ));
+        }
+        let mut req = Dictionary::new();
+        req.insert("teamId".to_owned(), Value::String(team_id.to_owned()));
+        req.insert("serialNumber".to_owned(), Value::String(serial.to_owned()));
+        let _ = self
+            .send_qh65b2("ios/revokeDevelopmentCert", req, anisette)
+            .await?;
+        Ok(())
     }
 }
 
@@ -603,7 +669,7 @@ fn find_matching_cert(
             };
             let cert = X509Certificate::from_der(&der).ok()?;
             let expires_at = cert.validity_not_after();
-            if cert.validity_not_before() > now
+            if cert.validity_not_before() > now + Duration::minutes(5)
                 || expires_at <= now
                 || cert.public_key_data().as_ref() != public_key
             {
@@ -623,10 +689,137 @@ fn find_matching_cert(
         })
 }
 
+pub fn parse_development_certificates(response: &Dictionary) -> Vec<DevelopmentCertificateInfo> {
+    response
+        .get("certificates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(response.get("certificate"))
+        .filter_map(|value| {
+            let item = value.as_dictionary()?;
+            let serial_number = item
+                .get("serialNumber")
+                .or_else(|| item.get("serialNum"))
+                .and_then(Value::as_string)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_owned();
+            let name = item
+                .get("name")
+                .or_else(|| item.get("certName"))
+                .and_then(Value::as_string)
+                .unwrap_or("iOS Development")
+                .to_owned();
+            let machine_name = item
+                .get("machineName")
+                .and_then(Value::as_string)
+                .map(str::to_owned);
+            let expiration_date = item.get("expirationDate").and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Date(d) => {
+                    Some(DateTime::<Utc>::from(std::time::SystemTime::from(*d)).to_rfc3339())
+                }
+                _ => None,
+            });
+            let status = item
+                .get("statusString")
+                .or_else(|| item.get("status"))
+                .and_then(Value::as_string)
+                .map(str::to_owned)
+                .or_else(|| {
+                    item.get("statusCode")
+                        .and_then(Value::as_signed_integer)
+                        .map(|code| code.to_string())
+                });
+            let certificate_id = item
+                .get("certificateId")
+                .and_then(Value::as_string)
+                .map(str::to_owned);
+            Some(DevelopmentCertificateInfo {
+                serial_number,
+                name,
+                machine_name,
+                expiration_date,
+                status,
+                certificate_id,
+            })
+        })
+        .collect()
+}
+
 fn development_certificate_conflict(err: &QlError) -> bool {
     let message = err.message.to_ascii_lowercase();
     message.contains("pending certificate request")
         || (message.contains("already have") && message.contains("development certificate"))
+}
+
+fn parse_teams(resp: &Dictionary) -> Vec<DeveloperTeam> {
+    let arr = resp
+        .get("teams")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for item in arr {
+        if let Some(d) = item.as_dictionary()
+            && let Some(team_id) = d.get("teamId").and_then(Value::as_string)
+        {
+            let name = d
+                .get("name")
+                .and_then(Value::as_string)
+                .unwrap_or("Personal Team")
+                .to_owned();
+            out.push(DeveloperTeam {
+                team_id: team_id.to_owned(),
+                name,
+                is_paid: team_is_paid(d),
+            });
+        }
+    }
+    out
+}
+
+fn team_is_paid(team: &Dictionary) -> bool {
+    if let Some(team_type) = team.get("type").and_then(Value::as_string)
+        && !team_type.is_empty()
+        && !team_type.eq_ignore_ascii_case("Individual")
+    {
+        return true;
+    }
+
+    let Some(memberships) = team.get("memberships").and_then(Value::as_array) else {
+        return false;
+    };
+
+    memberships
+        .iter()
+        .filter_map(Value::as_dictionary)
+        .any(|m| {
+            let status_active = m
+                .get("status")
+                .and_then(Value::as_string)
+                .is_none_or(|s| s.eq_ignore_ascii_case("active"));
+            if !status_active {
+                return false;
+            }
+            let name = m
+                .get("name")
+                .and_then(Value::as_string)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if name.contains("free") {
+                return false;
+            }
+            let has_paid_product = m
+                .get("membershipProductId")
+                .and_then(Value::as_string)
+                .is_some_and(|id| !id.is_empty() && !id.to_ascii_lowercase().contains("free"));
+            name.contains("developer program")
+                || name.contains("apple developer")
+                || name.contains("enterprise")
+                || has_paid_product
+        })
 }
 
 fn certificate_error(error: impl std::fmt::Display) -> QlError {
@@ -743,5 +936,267 @@ mod tests {
             cert_der
         );
         assert!(find_matching_cert(&resp, &key, other_key.der_bytes(), current).is_none());
+    }
+
+    #[test]
+    fn list_teams_distinguishes_free_paid_individual_and_organization() {
+        let mut free_team = Dictionary::new();
+        free_team.insert("teamId".to_owned(), Value::String("FREE1".to_owned()));
+        free_team.insert("name".to_owned(), Value::String("Free User".to_owned()));
+        free_team.insert("type".to_owned(), Value::String("Individual".to_owned()));
+        let mut free_mem = Dictionary::new();
+        free_mem.insert(
+            "name".to_owned(),
+            Value::String("iOS Free Provisioning".to_owned()),
+        );
+        free_mem.insert("platform".to_owned(), Value::String("iOS".to_owned()));
+        free_mem.insert("status".to_owned(), Value::String("active".to_owned()));
+        free_team.insert(
+            "memberships".to_owned(),
+            Value::Array(vec![Value::Dictionary(free_mem)]),
+        );
+
+        let mut paid_ind = Dictionary::new();
+        paid_ind.insert("teamId".to_owned(), Value::String("PAID1".to_owned()));
+        paid_ind.insert("name".to_owned(), Value::String("Paid Solo".to_owned()));
+        paid_ind.insert("type".to_owned(), Value::String("Individual".to_owned()));
+        let mut paid_mem = Dictionary::new();
+        paid_mem.insert(
+            "name".to_owned(),
+            Value::String("Apple Developer Program".to_owned()),
+        );
+        paid_mem.insert(
+            "membershipProductId".to_owned(),
+            Value::String("ADP-001".to_owned()),
+        );
+        paid_mem.insert("status".to_owned(), Value::String("active".to_owned()));
+        paid_ind.insert(
+            "memberships".to_owned(),
+            Value::Array(vec![Value::Dictionary(paid_mem)]),
+        );
+
+        let mut org_team = Dictionary::new();
+        org_team.insert("teamId".to_owned(), Value::String("ORG1".to_owned()));
+        org_team.insert("name".to_owned(), Value::String("Acme Inc".to_owned()));
+        org_team.insert(
+            "type".to_owned(),
+            Value::String("Company/Organization".to_owned()),
+        );
+
+        let mut resp = Dictionary::new();
+        resp.insert(
+            "teams".to_owned(),
+            Value::Array(vec![
+                Value::Dictionary(free_team),
+                Value::Dictionary(paid_ind),
+                Value::Dictionary(org_team),
+            ]),
+        );
+
+        let teams = parse_teams(&resp);
+        assert_eq!(teams.len(), 3);
+        assert!(!teams[0].is_paid);
+        assert!(teams[1].is_paid);
+        assert!(teams[2].is_paid);
+    }
+
+    #[tokio::test]
+    async fn retries_503_once_and_maps_html_403_to_edge_rejected() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let body = "<plist version=\"1.0\"><dict><key>resultCode</key><integer>0</integer><key>teams</key><array/></dict></plist>";
+                let response = if attempt == 0 {
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                if line == "\r\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let html = "<html><body>Access Denied</body></html>";
+            let forbidden = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            );
+            reader
+                .get_mut()
+                .write_all(forbidden.as_bytes())
+                .await
+                .unwrap();
+        });
+
+        let client = DeveloperClient {
+            http: apple_http_builder()
+                .https_only(false)
+                .no_proxy()
+                .retry(reqwest::retry::never())
+                .build()
+                .unwrap(),
+            profile: ProtocolProfile::compiled_default().unwrap(),
+            session: AuthenticatedSession {
+                apple_id: "test@example.com".to_owned(),
+                adsid: "adsid".to_owned(),
+                gs_idms_token: "gs".to_owned(),
+                xcode_token: "xcode".to_owned(),
+                client_info: "ci".to_owned(),
+                user_agent: "ua".to_owned(),
+            },
+        };
+        let url = format!("http://{addr}/listTeams");
+        let ok = client
+            .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            ok.get("resultCode").and_then(Value::as_signed_integer),
+            Some(0)
+        );
+
+        let err = client
+            .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::AppleEdgeRejected);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lists_and_revokes_development_certificates_over_http() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut captured_bodies = Vec::new();
+            for idx in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut content_length = 0usize;
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, val)) = line.split_once(':')
+                        && name.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        content_length = val.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body_buf = vec![0u8; content_length];
+                if content_length > 0 {
+                    reader.read_exact(&mut body_buf).await.unwrap();
+                }
+                captured_bodies.push(String::from_utf8_lossy(&body_buf).into_owned());
+
+                let body = if idx == 0 {
+                    "<plist version=\"1.0\"><dict><key>resultCode</key><integer>0</integer><key>certificates</key><array><dict><key>serialNumber</key><string>ABC123</string><key>name</key><string>Apple Development: Test</string><key>machineName</key><string>Mac</string><key>statusString</key><string>Issued</string><key>certificateId</key><string>CERTID1</string><key>expirationDate</key><string>2027-01-01T00:00:00Z</string></dict></array></dict></plist>"
+                } else {
+                    "<plist version=\"1.0\"><dict><key>resultCode</key><integer>0</integer></dict></plist>"
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+            captured_bodies
+        });
+
+        let client = DeveloperClient {
+            http: apple_http_builder()
+                .https_only(false)
+                .no_proxy()
+                .retry(reqwest::retry::never())
+                .build()
+                .unwrap(),
+            profile: ProtocolProfile::compiled_default().unwrap(),
+            session: AuthenticatedSession {
+                apple_id: "test@example.com".to_owned(),
+                adsid: "adsid".to_owned(),
+                gs_idms_token: "gs".to_owned(),
+                xcode_token: "xcode".to_owned(),
+                client_info: "ci".to_owned(),
+                user_agent: "ua".to_owned(),
+            },
+        };
+
+        let list_resp = client
+            .send_qh65b2_at(
+                &format!("http://{addr}/listAllDevelopmentCerts"),
+                "ios/listAllDevelopmentCerts",
+                {
+                    let mut d = Dictionary::new();
+                    d.insert("teamId".into(), Value::String("TEAM1".into()));
+                    d
+                },
+                &HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+        let certs = parse_development_certificates(&list_resp);
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].serial_number, "ABC123");
+        assert_eq!(certs[0].machine_name.as_deref(), Some("Mac"));
+        assert_eq!(certs[0].certificate_id.as_deref(), Some("CERTID1"));
+
+        client
+            .send_qh65b2_at(
+                &format!("http://{addr}/revokeDevelopmentCert"),
+                "ios/revokeDevelopmentCert",
+                {
+                    let mut d = Dictionary::new();
+                    d.insert("teamId".into(), Value::String("TEAM1".into()));
+                    d.insert("serialNumber".into(), Value::String("ABC123".into()));
+                    d
+                },
+                &HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+
+        let err = client
+            .revoke_development_certificate("TEAM1", "   ", &HeaderMap::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::IpcProtocolError);
+
+        let bodies = server.await.unwrap();
+        assert!(bodies[1].contains("TEAM1"));
+        assert!(bodies[1].contains("ABC123"));
     }
 }

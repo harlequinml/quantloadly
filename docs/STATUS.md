@@ -2,7 +2,17 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.0.1**](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) is the published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized. See the [release notes](release-notes/v1.0.1.md) for the changes in that tag.
+[**v1.1.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+
+## Version 1.1.0
+
+Version 1.1.0 was published on 2026-12-17. See the [release notes](release-notes/v1.1.0.md) and [changelog](../CHANGELOG.md).
+
+On first open the database migrates from schema 2 to 3 inside an immediate transaction, after a checked `VACUUM INTO` backup. Installation identities and retry records move out of general settings. The migration preserves signed identifiers, extension mappings and pending flags. Earlier builds reject the newer schema. See [Restore the database](usage.md#restore-the-database).
+
+The daemon handles concurrent IPC, shares device notifications and keeps separate limits for jobs and log streams. The UI includes certificate management with explicit revocation confirmation, an opt-in local Anisette endpoint, App Groups review and Russian text for every daemon error code. The Swift package builds the GUI and helper alongside the IPC library.
+
+Six [fuzz targets](../fuzz/Cargo.toml) exercise IPA inspection, signed provisioning profiles, DEB packages, Mach-O parsing, JSON-RPC requests and signed protocol profiles. Inputs that once failed are kept as regression tests. The normal test suite includes loopback HTTP and WebSocket fixtures.
 
 ## Changes in 1.0.1
 
@@ -12,24 +22,24 @@ Automated tests cover log privacy, Remote Anisette consent, SMS 2FA retry and ex
 
 ## Compatibility and verification
 
-The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.2.1 on arm64 with SIP disabled, Xcode 27.2, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. On an earlier build the maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
+The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.3 on arm64 with SIP disabled, Xcode 27.3, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. On an earlier build the maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
 
 | Area | Implemented | Pending manual verification |
 | --- | --- | --- |
-| Daemon and GUI | SwiftUI app and local Rust daemon, protocol handshake, launchd socket activation, stdio fallback, bounded jobs, and reconnect recovery | USB wake independently of the tested reboot workflow |
+| Daemon and GUI | SwiftUI app and local Rust daemon, protocol handshake, launchd socket activation, stdio fallback, bounded jobs, and reconnect recovery | On-demand launchd socket wake across clean OS profiles |
 | Devices | USB and Wi-Fi discovery and install, Local Mac wrapper, pairing export and backend injection, and backend syslog | Pairing scenarios and a SIP-enabled Local Mac launch |
 | Apple ID | Free and paid account path, Remote Anisette enabled by default on new installations, trusted-device and SMS challenges, team selection, and development certificate import or creation | Session-expiry recovery against live Apple services |
 | IPA | Archive checks, metadata patches, signed and unsigned export, inside-out signing, and CMS, certificate, entitlement, and device checks for imported profiles | Entitlement and App ID migration outside the tested app |
 | Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Background notification delivery across configurations |
 | Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Runtime coverage across the supported OS range |
 
-Version 1.0.1 includes a Russian string catalog for the main flows, settings, common errors and helper. Some diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Runtime Apple protocol updates remain pending. See the [protocol profile reference](protocol-profile.md).
+Version 1.1.0 includes a Russian string catalog for the interface, every daemon error code and job stages. Technical diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Signed protocol imports require a build with a pinned key. See the [protocol profile reference](protocol-profile.md).
 
 ## Automated checks
 
 | Command | Coverage |
 | --- | --- |
-| `just test-rust` · `just test-swift` | Rust workspace and Swift IPC integration tests, including synthetic signing and job recovery |
+| `just test-rust` · `just test-swift` | Rust workspace and Swift desktop, helper and IPC integration tests, including synthetic signing and job recovery |
 | `just fmt-check` · `just clippy` · `just lint-swift` · `just deny` | Formatting, lint, and dependency and license checks. Approved exceptions are recorded in [`deny.toml`](../deny.toml). |
 | `just build-app` | arm64 Debug app and nested macOS code signatures |
 | `just test-bundle` | Release app, DMG, PKG, bundled CLI, permissions, headless view-model behavior including log privacy, LaunchAgent configuration, and version alignment |
@@ -37,20 +47,6 @@ Version 1.0.1 includes a Russian string catalog for the main flows, settings, co
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
 
-## Local verification of the update
+## Local verification of 1.1.0
 
-On 2026-12-13 the 1.0.1 release build passed 145 Rust tests, 14 Swift IPC tests and 15 bundle checks on macOS 27.2.1 arm64. Debug and Release signatures, installer checksums, Clippy, formatting and repository hygiene passed. SwiftLint reported nine file-length warnings. Cargo Deny passed under the existing policy with 31 duplicate-version and nine wildcard warnings. The optional Keychain feature compiled separately.
-
-Before the version bump, the local binary in an isolated profile detected a paired device over Wi-Fi. The IPC service acknowledged device subscription and cancellation and exited cleanly. No physical installation, account login, live App ID change, notification delivery, login registration or reboot was performed. The registration and replacement tests use fixtures. The existing manual record predates this build.
-
-### Archive measurement
-
-The release-mode [measurement example](../crates/ql-ipa/examples/measure_archive.rs) unpacked a synthetic stored ZIP containing one 512 MiB random asset, then either repacked and read the output or streamed the original asset into a discard callback. Three alternating runs used 1 MiB chunks. The median elapsed time from `/usr/bin/time -l` was 0.27 s for standard and 0.18 s for streaming. Peak resident memory was 3,457,024 and 4,587,520 bytes respectively. Temporary payloads occupied about 1,024 and 512 MiB respectively, excluding the original archive, small metadata files and filesystem overhead. These results exclude signing, networking and device installation.
-
-To reproduce, create a synthetic IPA with `Payload/Demo.app/Info.plist` and an uncompressed 512 MiB `Payload/Demo.app/Assets.car`. Run the following in the checkout.
-
-```sh
-cargo build --locked --release -p ql-ipa --example measure_archive
-/usr/bin/time -l target/release/examples/measure_archive standard sample.ipa
-/usr/bin/time -l target/release/examples/measure_archive streaming sample.ipa
-```
+On 2026-12-17 the 1.1.0 working tree passed `just ci` on macOS 27.3 arm64 with Xcode 27.3 and Rust 1.100.1: 212 Rust tests (one live Wi-Fi test skipped), 21 Swift tests and 16 bundle checks. The Rust suite also passed three more parallel runs, two single-threaded runs and a run on Rust 1.89. SwiftLint strict reported no violations. Cargo Deny passed with 31 duplicate-version warnings; ten known advisories reached through apple-codesign and idevice remain under documented exceptions. Six fuzz targets ran with AddressSanitizer; one crash in `.deb` parsing was found and fixed. The optional Keychain feature built and passed its tests. Physical-device and live Apple checks for this version are listed in the [manual verification matrix](manual-tests.md#checks-for-110). The full audit report is in Russian: [AUDIT_FINAL_1.1.0.ru.md](AUDIT_FINAL_1.1.0.ru.md).

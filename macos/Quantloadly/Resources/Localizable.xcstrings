@@ -2209,6 +2209,12 @@
             "state": "translated",
             "value": "Ошибка"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
         }
       }
     },
@@ -2219,6 +2225,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Установлено"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
           }
         }
       }
@@ -2231,6 +2243,12 @@
             "state": "translated",
             "value": "Обновлено"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshed"
+          }
         }
       }
     },
@@ -2240,7 +2258,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Проблема сохранения"
+            "value": "Не удалось сохранить состояние"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save state"
           }
         }
       }
@@ -2252,6 +2276,3498 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверьте устройство"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check device"
+          }
+        }
+      }
+    },
+    "Loading certificates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка сертификатов…"
+          }
+        }
+      }
+    },
+    "No development certificates found for this team.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У этой команды нет сертификатов разработчика."
+          }
+        }
+      }
+    },
+    "Add Apple ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить Apple ID"
+          }
+        }
+      }
+    },
+    "Add or replace keys before signing": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавьте или замените ключи перед подписью"
+          }
+        }
+      }
+    },
+    "Allow Remote Anisette in Settings to manage development certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы управлять сертификатами разработчика, разрешите удалённый Anisette в настройках"
+          }
+        }
+      }
+    },
+    "Allow custom local Anisette": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить локальный сервер Anisette"
+          }
+        }
+      }
+    },
+    "Anisette provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер Anisette"
+          }
+        }
+      }
+    },
+    "Apple ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple ID"
+          }
+        }
+      }
+    },
+    "Attach signing identity to the exported archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подписать экспортируемый архив"
+          }
+        }
+      }
+    },
+    "Auto": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Авто"
+          }
+        }
+      }
+    },
+    "Bool": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bool"
+          }
+        }
+      }
+    },
+    "Boolean value": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Логическое значение"
+          }
+        }
+      }
+    },
+    "Bundle ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bundle ID"
+          }
+        }
+      }
+    },
+    "Certificate validity": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Срок действия сертификата"
+          }
+        }
+      }
+    },
+    "Choose an .ipa file": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите файл .ipa"
+          }
+        }
+      }
+    },
+    "Clear UISupportedDevices restrictions": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Снять ограничения UISupportedDevices"
+          }
+        }
+      }
+    },
+    "Custom runtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Собственная библиотека"
+          }
+        }
+      }
+    },
+    "Cydia Substrate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cydia Substrate"
+          }
+        }
+      }
+    },
+    "Development Certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертификаты разработчика"
+          }
+        }
+      }
+    },
+    "Device": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство"
+          }
+        }
+      }
+    },
+    "ElleKit (Default)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ElleKit (по умолчанию)"
+          }
+        }
+      }
+    },
+    "Excluded": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исключено"
+          }
+        }
+      }
+    },
+    "Export masked diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировать обезличенную диагностику"
+          }
+        }
+      }
+    },
+    "Export pairing file…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировать файл сопряжения…"
+          }
+        }
+      }
+    },
+    "Export pairing record for StikDebug or SideStore on iOS 26 and later": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировать данные сопряжения для StikDebug или SideStore на iOS 26 и новее"
+          }
+        }
+      }
+    },
+    "Expose app Documents folder in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать папку Documents приложения в Finder"
+          }
+        }
+      }
+    },
+    "Hide sensitive data": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть личные данные"
+          }
+        }
+      }
+    },
+    "Hooking library bundled when a tweak depends on Substrate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Библиотека для твиков, зависящих от Substrate"
+          }
+        }
+      }
+    },
+    "Inspect or revoke Apple Development certificates for the active account": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Просмотр и отзыв сертификатов Apple Development для выбранного аккаунта"
+          }
+        }
+      }
+    },
+    "Int": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Int"
+          }
+        }
+      }
+    },
+    "Keep a status icon in the menu bar while Auto-Refresh runs in the background": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показывать значок в строке меню во время фонового автообновления"
+          }
+        }
+      }
+    },
+    "Leave blank to use the selected provider above": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оставьте поле пустым, чтобы использовать выбранный выше сервер"
+          }
+        }
+      }
+    },
+    "Manage Certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление сертификатами"
+          }
+        }
+      }
+    },
+    "Manage…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управлять…"
+          }
+        }
+      }
+    },
+    "Mask Apple IDs, UDIDs, and personal paths": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрывать Apple ID, UDID и личные пути"
+          }
+        }
+      }
+    },
+    "Opt in to http:// or https:// on localhost or your LAN": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить HTTP или HTTPS на этом компьютере или в локальной сети"
+          }
+        }
+      }
+    },
+    "Pairing file (.mobiledevicepairing)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файл сопряжения (.mobiledevicepairing)"
+          }
+        }
+      }
+    },
+    "Re-sign when remaining validity drops below": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переподписывать, когда до истечения срока остаётся меньше"
+          }
+        }
+      }
+    },
+    "Reconnect to job": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторно подключиться к задаче"
+          }
+        }
+      }
+    },
+    "Refresh devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновить список устройств"
+          }
+        }
+      }
+    },
+    "Refresh schedule": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расписание обновлений"
+          }
+        }
+      }
+    },
+    "Remove selected Apple ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить выбранный Apple ID"
+          }
+        }
+      }
+    },
+    "Remove this Apple ID?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить этот Apple ID?"
+          }
+        }
+      }
+    },
+    "Rescan connected devices (⌘R)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторить поиск подключённых устройств (⌘R)"
+          }
+        }
+      }
+    },
+    "Reuse this development certificate and let Apple generate provisioning profiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Использовать этот сертификат разработчика и получить профили от Apple"
+          }
+        }
+      }
+    },
+    "Revoke Certificate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отозвать сертификат"
+          }
+        }
+      }
+    },
+    "Revoke…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отозвать…"
+          }
+        }
+      }
+    },
+    "SMS": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SMS"
+          }
+        }
+      }
+    },
+    "Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить"
+          }
+        }
+      }
+    },
+    "Section": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Раздел"
+          }
+        }
+      }
+    },
+    "Select a .p12 certificate and .mobileprovision profile": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите сертификат .p12 и профиль .mobileprovision"
+          }
+        }
+      }
+    },
+    "SideStore": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore"
+          }
+        }
+      }
+    },
+    "Stream chunks to reduce total signing time": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передавать данные частями, чтобы ускорить подпись"
+          }
+        }
+      }
+    },
+    "String": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "String"
+          }
+        }
+      }
+    },
+    "Substitute": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substitute"
+          }
+        }
+      }
+    },
+    "Toggle Console (⌘L)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать или скрыть консоль (⌘L)"
+          }
+        }
+      }
+    },
+    "Tweak runtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Библиотека для твиков"
+          }
+        }
+      }
+    },
+    "Used for Apple ID device provisioning": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется для регистрации устройства через Apple ID"
+          }
+        }
+      }
+    },
+    "Value type": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тип значения"
+          }
+        }
+      }
+    },
+    "false": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "false"
+          }
+        }
+      }
+    },
+    "iLoader": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iLoader"
+          }
+        }
+      }
+    },
+    "jkcoxson": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "jkcoxson"
+          }
+        }
+      }
+    },
+    "to toggle Console": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "для переключения консоли"
+          }
+        }
+      }
+    },
+    "true": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "true"
+          }
+        }
+      }
+    },
+    "Revoke development certificate?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отозвать сертификат разработчика?"
+          }
+        }
+      }
+    },
+    "Revoke %@ (%@)? Apps signed with this certificate may stop opening until re-signed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отозвать %@ (%@)? Приложения с этим сертификатом могут перестать запускаться до повторной подписи."
+          }
+        }
+      }
+    },
+    "· Expires %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· Действует до %@"
+          }
+        }
+      }
+    },
+    "Managed apps: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложений под управлением: %lld"
+          }
+        }
+      }
+    },
+    "Auto-Refresh: Every %lld min": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автообновление каждые %lld мин"
+          }
+        }
+      }
+    },
+    "Auto-Refresh: Automatic (< %lldh)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автообновление менее чем за %lld ч до истечения срока"
+          }
+        }
+      }
+    },
+    "Source IPA unavailable. Install it again in Quantloadly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исходный IPA недоступен. Установите его заново в Quantloadly."
+          }
+        }
+      }
+    },
+    "Device status unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось получить статус устройства"
+          }
+        }
+      }
+    },
+    "Refresh failed. See details in Quantloadly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось обновить. Подробности в Quantloadly."
+          }
+        }
+      }
+    },
+    "Refresh timed out. Check the app on your device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Время обновления истекло. Проверьте приложение на устройстве."
+          }
+        }
+      }
+    },
+    "Expires %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Срок действия до %@"
+          }
+        }
+      }
+    },
+    "Expires in 1 hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Истекает через час"
+          }
+        }
+      }
+    },
+    "Expires in %lld hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Осталось %lld ч"
+          }
+        }
+      }
+    },
+    "Expires in 1 day": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Истекает через день"
+          }
+        }
+      }
+    },
+    "Expires in 2 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Истекает через два дня"
+          }
+        }
+      }
+    },
+    "Expires in %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Осталось %lld дн."
+          }
+        }
+      }
+    },
+    "Apple Development certificate unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертификат Apple Development недоступен"
+          }
+        }
+      }
+    },
+    "Job failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось выполнить задачу"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автоматически"
+          }
+        }
+      }
+    },
+    "Unsigned export": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт без подписи"
+          }
+        }
+      }
+    },
+    "Apple ID with imported development key": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple ID с импортированным ключом разработчика"
+          }
+        }
+      }
+    },
+    "No account added": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аккаунт не добавлен"
+          }
+        }
+      }
+    },
+    "Choose an Apple ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите Apple ID"
+          }
+        }
+      }
+    },
+    "The iPhone device service is unavailable. Reconnect the device and confirm it appears in Finder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба подключения iPhone недоступна. Переподключите устройство и проверьте, появилось ли оно в Finder."
+          }
+        }
+      }
+    },
+    "needs_reauth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in again"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите повторно"
+          }
+        }
+      }
+    },
+    "fatal_error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh paused"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновление приостановлено"
+          }
+        }
+      }
+    },
+    "active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Активно"
+          }
+        }
+      }
+    },
+    "pending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check installation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте установку"
+          }
+        }
+      }
+    },
+    "replaced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaced"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заменено"
+          }
+        }
+      }
+    },
+    "queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В очереди"
+          }
+        }
+      }
+    },
+    "refreshing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновление"
+          }
+        }
+      }
+    },
+    "unpacking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpacking"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распаковка"
+          }
+        }
+      }
+    },
+    "patching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Patching"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменение"
+          }
+        }
+      }
+    },
+    "authenticating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authenticating"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход"
+          }
+        }
+      }
+    },
+    "provisioning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provisioning"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка профиля"
+          }
+        }
+      }
+    },
+    "signing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подпись"
+          }
+        }
+      }
+    },
+    "packing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Packing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Упаковка"
+          }
+        }
+      }
+    },
+    "uploading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uploading"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передача"
+          }
+        }
+      }
+    },
+    "installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установка"
+          }
+        }
+      }
+    },
+    "exporting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт"
+          }
+        }
+      }
+    },
+    "Certificate setup required": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройте сертификат"
+          }
+        }
+      }
+    },
+    "Custom Anisette URL": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свой адрес Anisette"
+          }
+        }
+      }
+    },
+    "Development certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертификаты разработчика"
+          }
+        }
+      }
+    },
+    "On-device JIT pairing": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сопряжение для JIT на устройстве"
+          }
+        }
+      }
+    },
+    "Not connected to Quantloadly daemon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подключения к службе Quantloadly."
+          }
+        }
+      }
+    },
+    "Failed connecting to Quantloadly daemon (errno %d).": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подключиться к службе Quantloadly (errno %d)."
+          }
+        }
+      }
+    },
+    "Failed sending request to Quantloadly daemon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось отправить запрос службе Quantloadly."
+          }
+        }
+      }
+    },
+    "The Quantloadly daemon did not respond in time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба Quantloadly не ответила вовремя."
+          }
+        }
+      }
+    },
+    "The IPC request exceeds the supported size.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Превышен допустимый размер запроса IPC."
+          }
+        }
+      }
+    },
+    "The Quantloadly daemon already has too many pending requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слишком много запросов к службе Quantloadly. Повторите попытку позже."
+          }
+        }
+      }
+    },
+    "Received an invalid response from Quantloadly daemon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба Quantloadly вернула некорректный ответ."
+          }
+        }
+      }
+    },
+    "The Quantloadly daemon uses unsupported IPC protocol %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба Quantloadly использует неподдерживаемую версию IPC %lld."
+          }
+        }
+      }
+    },
+    "Disconnected from Quantloadly daemon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Соединение со службой Quantloadly прервано."
+          }
+        }
+      }
+    },
+    "Daemon unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба недоступна"
+          }
+        }
+      }
+    },
+    "This Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac"
+          }
+        }
+      }
+    },
+    "The selected IPA, device, or signing mode changed. Review the selection and start again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменился IPA, устройство или режим подписи. Проверьте выбор и запустите установку заново."
+          }
+        }
+      }
+    },
+    "The selected IPA or signing options changed. Review them and start again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменился IPA или параметры подписи. Проверьте выбор и повторите попытку."
+          }
+        }
+      }
+    },
+    "No iPhone or iPad connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подключённых iPhone или iPad"
+          }
+        }
+      }
+    },
+    "Load an .ipa with extensions to configure": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите .ipa с расширениями для настройки"
+          }
+        }
+      }
+    },
+    "Add or override keys in Info.plist": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить или изменить ключи Info.plist"
+          }
+        }
+      }
+    },
+    "No .dylib or .deb libraries added": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Библиотеки .dylib и .deb не добавлены"
+          }
+        }
+      }
+    },
+    "Optional local .dylib override": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Можно выбрать свой файл .dylib"
+          }
+        }
+      }
+    },
+    "The application bundle is missing %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В приложении отсутствует %@."
+          }
+        }
+      }
+    },
+    "Active in System Settings → Login Items": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включено в настройках системы → Объекты входа"
+          }
+        }
+      }
+    },
+    "Requires approval in System Settings → General → Login Items": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите запуск в настройках системы → Основные → Объекты входа"
+          }
+        }
+      }
+    },
+    "Helper is a registered login item": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновая служба добавлена в объекты входа"
+          }
+        }
+      }
+    },
+    "Helper requires approval in System Settings → General → Login Items": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите фоновую службу в настройках системы → Основные → Объекты входа"
+          }
+        }
+      }
+    },
+    "Registered via ~/Library/LaunchAgents": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зарегистрировано через ~/Library/LaunchAgents"
+          }
+        }
+      }
+    },
+    "Helper is a login item registered via ~/Library/LaunchAgents": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновая служба запускается при входе через ~/Library/LaunchAgents"
+          }
+        }
+      }
+    },
+    "Runs on demand while Quantloadly is open": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запускается по запросу, пока открыт Quantloadly"
+          }
+        }
+      }
+    },
+    "Helper not registered; Auto-Refresh pauses after logout": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновая служба не зарегистрирована. После выхода из системы автообновление приостановится."
+          }
+        }
+      }
+    },
+    "Verification code requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запрошен код подтверждения"
+          }
+        }
+      }
+    },
+    "your trusted phone number": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ваш доверенный номер"
+          }
+        }
+      }
+    },
+    "a phone call": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "звонок"
+          }
+        }
+      }
+    },
+    "Servers: %@. ": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Серверы: %@. "
+          }
+        }
+      }
+    },
+    "Free personal team · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бесплатная команда · %@"
+          }
+        }
+      }
+    },
+    "1 App ID remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остался 1 App ID"
+          }
+        }
+      }
+    },
+    "%lld App IDs remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Осталось App ID: %lld"
+          }
+        }
+      }
+    },
+    "1 App ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 App ID"
+          }
+        }
+      }
+    },
+    "%lld App IDs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App ID: %lld"
+          }
+        }
+      }
+    },
+    "1 extension included": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включено одно расширение"
+          }
+        }
+      }
+    },
+    "%lld extensions included": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расширений включено: %lld"
+          }
+        }
+      }
+    },
+    "1 field modified": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменено одно поле"
+          }
+        }
+      }
+    },
+    "%lld fields modified": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменено полей: %lld"
+          }
+        }
+      }
+    },
+    "1 tweak queued for injection": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбран один твик"
+          }
+        }
+      }
+    },
+    "%lld tweaks queued for injection": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрано твиков: %lld"
+          }
+        }
+      }
+    },
+    "Clear filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить фильтр"
+          }
+        }
+      }
+    },
+    "Remove from Auto-Refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать из автообновления"
+          }
+        }
+      }
+    },
+    "Clear selected IPA": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сбросить выбранный IPA"
+          }
+        }
+      }
+    },
+    "Clear path": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить путь"
+          }
+        }
+      }
+    },
+    "Clear custom runtime .dylib": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сбросить выбранную библиотеку .dylib"
+          }
+        }
+      }
+    },
+    "Remove tweak": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить твик"
+          }
+        }
+      }
+    },
+    "Remove field": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить поле"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть"
+          }
+        }
+      }
+    },
+    "Path to certificate.p12": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Путь к certificate.p12"
+          }
+        }
+      }
+    },
+    "Path to profile.mobileprovision": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Путь к profile.mobileprovision"
+          }
+        }
+      }
+    },
+    ".p12 file": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файл .p12"
+          }
+        }
+      }
+    },
+    "Certificate password": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пароль сертификата"
+          }
+        }
+      }
+    },
+    "Export with %@ signing": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт с подписью %@"
+          }
+        }
+      }
+    },
+    "%@ · Connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Подключено"
+          }
+        }
+      }
+    },
+    "The IPC socket path must fit in 103 bytes on macOS.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Путь к сокету IPC в macOS должен занимать не более 103 байт."
+          }
+        }
+      }
+    },
+    "Excluded extensions: %lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исключено расширений: %lld из %lld"
+          }
+        }
+      }
+    },
+    "Enter the 6-digit code sent via %@ to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите шестизначный код. Способ доставки — %@, номер — %@"
+          }
+        }
+      }
+    },
+    "Resend code": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить повторно"
+          }
+        }
+      }
+    },
+    "Send code": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить код"
+          }
+        }
+      }
+    },
+    "App Groups": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Группы приложений"
+          }
+        }
+      }
+    },
+    "group.example.one, group.example.two": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "group.example.one, group.example.two"
+          }
+        }
+      }
+    },
+    "Groups in the IPA": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Группы в IPA"
+          }
+        }
+      }
+    },
+    "A setting or input is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недопустимый параметр или входные данные."
+          }
+        }
+      }
+    },
+    "Active": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Активно"
+          }
+        }
+      }
+    },
+    "Allow Remote Anisette in Settings before signing in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перед входом разрешите удалённый Anisette в настройках."
+          }
+        }
+      }
+    },
+    "An unexpected internal error occurred.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Произошла непредвиденная внутренняя ошибка."
+          }
+        }
+      }
+    },
+    "Another installation or refresh is already running for this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этого устройства уже выполняется другая установка или обновление."
+          }
+        }
+      }
+    },
+    "Apple could not send a verification code by text message.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple не удалось отправить код подтверждения по SMS."
+          }
+        }
+      }
+    },
+    "Apple rejected the sign-in token for this platform. Try another Anisette server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple отклонила токен входа для этой платформы. Попробуйте другой сервер Anisette."
+          }
+        }
+      }
+    },
+    "Apple's servers refused the request. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Серверы Apple отклонили запрос. Повторите попытку позже."
+          }
+        }
+      }
+    },
+    "Apple's sign-in service is unavailable. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Служба входа Apple недоступна. Повторите попытку позже."
+          }
+        }
+      }
+    },
+    "Approval needed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Требуется одобрение"
+          }
+        }
+      }
+    },
+    "Auto (team-scoped)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автоматически (для команды)"
+          }
+        }
+      }
+    },
+    "Background agents unregistered": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновые агенты отключены"
+          }
+        }
+      }
+    },
+    "Background services run as macOS Login Items so Auto-Refresh starts automatically after reboot or logout": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновые службы работают как объекты входа macOS, поэтому автообновление запускается автоматически после перезагрузки или выхода из системы"
+          }
+        }
+      }
+    },
+    "Bundle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бандл"
+          }
+        }
+      }
+    },
+    "Check connectivity to the configured provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить связь с выбранным провайдером"
+          }
+        }
+      }
+    },
+    "Check failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка не пройдена: %@"
+          }
+        }
+      }
+    },
+    "Check installation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить установку"
+          }
+        }
+      }
+    },
+    "Check installation on device": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить установку на устройстве"
+          }
+        }
+      }
+    },
+    "Checked %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверено в %@"
+          }
+        }
+      }
+    },
+    "Choose an Apple Developer team before signing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перед подписью выберите команду Apple Developer."
+          }
+        }
+      }
+    },
+    "Collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свёрнуто"
+          }
+        }
+      }
+    },
+    "Compatibility": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совместимость"
+          }
+        }
+      }
+    },
+    "Connection to the active daemon job was interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связь с выполняемой задачей фоновой службы прервалась"
+          }
+        }
+      }
+    },
+    "%@\nDetails: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@\nПодробности: %2$@"
+          }
+        }
+      }
+    },
+    "Developer Mode is off on the device. Turn it on in Settings › Privacy & Security.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На устройстве выключен режим разработчика. Включите его в «Настройки» › «Конфиденциальность и безопасность»."
+          }
+        }
+      }
+    },
+    "Disable all": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отключить все"
+          }
+        }
+      }
+    },
+    "Enable Auto-Refresh for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить автообновление для %@"
+          }
+        }
+      }
+    },
+    "Enable all": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить все"
+          }
+        }
+      }
+    },
+    "Every %lld min": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Каждые %lld мин"
+          }
+        }
+      }
+    },
+    "Exceeds %lld remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Больше остатка (%lld)"
+          }
+        }
+      }
+    },
+    "Excluding extensions saves %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исключение расширений экономит %@"
+          }
+        }
+      }
+    },
+    "Expanded": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Развёрнуто"
+          }
+        }
+      }
+    },
+    "Export": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировать"
+          }
+        }
+      }
+    },
+    "Export device pairing file?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировать файл сопряжения устройства?"
+          }
+        }
+      }
+    },
+    "FairPlay encrypted": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зашифровано FairPlay"
+          }
+        }
+      }
+    },
+    "Fallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервный режим"
+          }
+        }
+      }
+    },
+    "Filter apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фильтр приложений"
+          }
+        }
+      }
+    },
+    "Filter logs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фильтр журнала"
+          }
+        }
+      }
+    },
+    "Inactive": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неактивно"
+          }
+        }
+      }
+    },
+    "Include %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить %@"
+          }
+        }
+      }
+    },
+    "Keep Running": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить"
+          }
+        }
+      }
+    },
+    "Keep original": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как в оригинале"
+          }
+        }
+      }
+    },
+    "Keep the current job running?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить выполнение текущей задачи?"
+          }
+        }
+      }
+    },
+    "Loading apps…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка приложений…"
+          }
+        }
+      }
+    },
+    "Metadata": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метаданные"
+          }
+        }
+      }
+    },
+    "No log entries yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записей в журнале пока нет"
+          }
+        }
+      }
+    },
+    "No matching apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подходящих приложений"
+          }
+        }
+      }
+    },
+    "No matching log entries": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подходящих записей"
+          }
+        }
+      }
+    },
+    "No usable Apple Development certificate is available for this team.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этой команды нет пригодного сертификата Apple Development."
+          }
+        }
+      }
+    },
+    "No user apps found": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пользовательские приложения не найдены"
+          }
+        }
+      }
+    },
+    "Personal team": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Личная команда"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершить"
+          }
+        }
+      }
+    },
+    "Reachable: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступен: %@"
+          }
+        }
+      }
+    },
+    "Registered in Login Items": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавлено в объекты входа"
+          }
+        }
+      }
+    },
+    "Remote Anisette · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалённый Anisette · %@"
+          }
+        }
+      }
+    },
+    "Renewed %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено %@"
+          }
+        }
+      }
+    },
+    "Saved files: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые файлы: %@"
+          }
+        }
+      }
+    },
+    "Select a connected iPhone or iPad to export its pairing record": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите подключённый iPhone или iPad, чтобы экспортировать его запись сопряжения"
+          }
+        }
+      }
+    },
+    "Start background services automatically at login": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запускать фоновые службы при входе в систему"
+          }
+        }
+      }
+    },
+    "The Anisette server is unavailable. Try again later or choose another server in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер Anisette недоступен. Повторите попытку позже или выберите другой сервер в настройках."
+          }
+        }
+      }
+    },
+    "The Apple ID or password is incorrect.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неверный Apple ID или пароль."
+          }
+        }
+      }
+    },
+    "The Apple ID session has expired. Sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сеанс Apple ID истёк. Войдите снова."
+          }
+        }
+      }
+    },
+    "The app and the background service could not understand each other.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение и фоновая служба не смогли согласовать обмен данными."
+          }
+        }
+      }
+    },
+    "The app contains an invalid property list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение содержит некорректный файл свойств (plist)."
+          }
+        }
+      }
+    },
+    "The app does not support this device's processor.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение не поддерживает процессор этого устройства."
+          }
+        }
+      }
+    },
+    "The app is encrypted with FairPlay and cannot be signed. Use a decrypted copy.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение зашифровано FairPlay и не может быть подписано. Используйте расшифрованную копию."
+          }
+        }
+      }
+    },
+    "The app or one of its components is not supported.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение или один из его компонентов не поддерживается."
+          }
+        }
+      }
+    },
+    "The app's Auto-Refresh settings changed while the job was running. Check the app and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройки автообновления приложения изменились во время выполнения задачи. Проверьте приложение и повторите попытку."
+          }
+        }
+      }
+    },
+    "The background service refused a connection from an unknown process.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновая служба отклонила подключение неизвестного процесса."
+          }
+        }
+      }
+    },
+    "The background service socket path is too long.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слишком длинный путь к сокету фоновой службы."
+          }
+        }
+      }
+    },
+    "The connection to the device was lost. Reconnect it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связь с устройством потеряна. Подключите его снова и повторите попытку."
+          }
+        }
+      }
+    },
+    "The device does not allow installing apps. Check its restrictions or device management.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство запрещает установку приложений. Проверьте ограничения или управление устройством."
+          }
+        }
+      }
+    },
+    "The device does not have enough free space.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На устройстве недостаточно свободного места."
+          }
+        }
+      }
+    },
+    "The device does not trust this Mac. Unlock it and confirm the trust prompt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство не доверяет этому Mac. Разблокируйте его и подтвердите запрос доверия."
+          }
+        }
+      }
+    },
+    "The device is locked. Unlock it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство заблокировано. Разблокируйте его и повторите попытку."
+          }
+        }
+      }
+    },
+    "The device is not reachable over Wi-Fi. Wake it or connect it with a cable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство недоступно по Wi-Fi. Выведите его из сна или подключите кабелем."
+          }
+        }
+      }
+    },
+    "The device refused to install the app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство отказалось устанавливать приложение."
+          }
+        }
+      }
+    },
+    "The free team already has the maximum number of apps on this device. Remove one before installing another.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом устройстве уже установлено максимальное число приложений бесплатной команды. Удалите одно, прежде чем устанавливать другое."
+          }
+        }
+      }
+    },
+    "The job is no longer known to the background service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновая служба больше не знает об этой задаче."
+          }
+        }
+      }
+    },
+    "The job was cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задача отменена."
+          }
+        }
+      }
+    },
+    "The keychain is locked. Unlock it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связка ключей заблокирована. Разблокируйте её и повторите попытку."
+          }
+        }
+      }
+    },
+    "The package contains paths outside the app and was rejected for safety.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пакет содержит пути за пределами приложения и отклонён в целях безопасности."
+          }
+        }
+      }
+    },
+    "The package is damaged or not a valid archive.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пакет повреждён или не является корректным архивом."
+          }
+        }
+      }
+    },
+    "The provisioning profile cannot be used with this app, certificate or device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профиль обеспечения нельзя использовать с этим приложением, сертификатом или устройством."
+          }
+        }
+      }
+    },
+    "The selected Anisette server receives your IP address and device provisioning metadata. Quantloadly sends Apple ID authentication data directly to Apple.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбранный сервер Anisette получает ваш IP-адрес и метаданные подготовки устройства. Данные входа Apple ID Quantloadly отправляет напрямую в Apple."
+          }
+        }
+      }
+    },
+    "The signing certificate cannot be used. Check that it is current and matches its private key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертификат подписи нельзя использовать. Проверьте, что он действителен и соответствует закрытому ключу."
+          }
+        }
+      }
+    },
+    "This Apple ID is locked. Unlock it with Apple, then sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Apple ID заблокирован. Разблокируйте его через Apple и войдите снова."
+          }
+        }
+      }
+    },
+    "This Mac is offline. Check the network connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac не подключён к сети. Проверьте подключение."
+          }
+        }
+      }
+    },
+    "This Mac's clock is wrong. Set the date and time automatically and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом Mac неверное время. Включите автоматическую установку даты и времени и повторите попытку."
+          }
+        }
+      }
+    },
+    "Tweaks": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Твики"
+          }
+        }
+      }
+    },
+    "Two-factor verification failed. Check the code and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Двухфакторная проверка не пройдена. Проверьте код и повторите попытку."
+          }
+        }
+      }
+    },
+    "Unknown SMAppService status": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неизвестное состояние SMAppService"
+          }
+        }
+      }
+    },
+    "Verify whether the app finished installing on your device": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте, завершилась ли установка приложения на устройстве"
+          }
+        }
+      }
+    },
+    "Waiting for job status": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание состояния задачи"
+          }
+        }
+      }
+    },
+    "Working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполняется…"
+          }
+        }
+      }
+    },
+    "%lld MB": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld МБ"
+          }
+        }
+      }
+    },
+    "%lld percent remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Осталось %lld%%"
+          }
+        }
+      }
+    },
+    "connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключение"
+          }
+        }
+      }
+    },
+    "running": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнение"
+          }
+        }
+      }
+    },
+    "completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готово"
+          }
+        }
+      }
+    },
+    "1 line": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 строка"
+          }
+        }
+      }
+    },
+    "%lld lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld строка"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld строки"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld строк"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld строки"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Applying modifications…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Применение изменений…"
+          }
+        }
+      }
+    },
+    "Checking the device connection…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка связи с устройством…"
+          }
+        }
+      }
+    },
+    "Connecting to Apple…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключение к Apple…"
+          }
+        }
+      }
+    },
+    "Exporting the app…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт приложения…"
+          }
+        }
+      }
+    },
+    "Installing on the device…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установка на устройство…"
+          }
+        }
+      }
+    },
+    "Packing the app…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Упаковка приложения…"
+          }
+        }
+      }
+    },
+    "Preparing App IDs and profiles…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка App ID и профилей…"
+          }
+        }
+      }
+    },
+    "Sending the app to the device…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передача приложения на устройство…"
+          }
+        }
+      }
+    },
+    "Signing the app…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подпись приложения…"
+          }
+        }
+      }
+    },
+    "Some apps were not refreshed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Некоторые приложения не обновлены."
+          }
+        }
+      }
+    },
+    "The app was installed, but Quantloadly could not save everything it needs for Auto-Refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение установлено, но Quantloadly не удалось сохранить всё необходимое для автообновления."
+          }
+        }
+      }
+    },
+    "The installation result is unknown. Check the app on the device before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Результат установки неизвестен. Проверьте приложение на устройстве, прежде чем повторять попытку."
+          }
+        }
+      }
+    },
+    "The job finished.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задача выполнена."
+          }
+        }
+      }
+    },
+    "The job was interrupted before it finished.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задача прервана до завершения."
+          }
+        }
+      }
+    },
+    "Unpacking the app…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распаковка приложения…"
+          }
+        }
+      }
+    },
+    "Waiting to start…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание запуска…"
+          }
+        }
+      }
+    },
+    "Apple rejected the device identity from the Anisette server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple отклонила идентификатор устройства от сервера Anisette."
+          }
+        }
+      }
+    },
+    "Choose another server or reset Anisette in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите другой сервер или сбросьте Anisette в настройках."
+          }
+        }
+      }
+    },
+    "The free team has no App IDs left for this week.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У бесплатной команды не осталось App ID на эту неделю."
+          }
+        }
+      }
+    },
+    "Update an installed app instead or wait until Apple releases them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите уже установленное приложение или дождитесь, пока Apple их освободит."
+          }
+        }
+      }
+    },
+    "The team or key used for this app is no longer available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда или ключ, использованные для этого приложения, больше недоступны."
+          }
+        }
+      }
+    },
+    "Check account access or reinstall with the same key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте доступ к учётной записи или переустановите с тем же ключом."
+          }
+        }
+      }
+    },
+    "Saved Apple sessions and keys cannot be decrypted on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые сеансы и ключи Apple не удаётся расшифровать на этом Mac."
+          }
+        }
+      }
+    },
+    "This file contains credentials that let another app connect as a trusted computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот файл содержит учётные данные, с которыми другое приложение может подключиться как доверенный компьютер."
+          }
+        }
+      }
+    },
+    "Only share it with apps and people you trust.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передавайте его только приложениям и людям, которым доверяете."
+          }
+        }
+      }
+    },
+    "Optional. Set all groups for the main App ID and extensions that used groups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Необязательно. Укажите все группы для основного App ID и расширений, которые использовали группы."
+          }
+        }
+      }
+    },
+    "Missing groups will be registered with Apple.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отсутствующие группы будут зарегистрированы в Apple."
+          }
+        }
+      }
+    },
+    "The original signature uses these groups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исходная подпись использует эти группы."
+          }
+        }
+      }
+    },
+    "Group IDs are unique across Apple teams, so enter IDs your team can register.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идентификаторы групп уникальны для всех команд Apple, поэтому укажите идентификаторы, которые может зарегистрировать ваша команда."
+          }
+        }
+      }
+    },
+    "Extensions that used groups receive the same list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расширения, использовавшие группы, получат тот же список."
+          }
+        }
+      }
+    },
+    "Then sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Затем войдите снова."
+          }
+        }
+      }
+    },
+    "Quit Quantloadly and run this command in Terminal:": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закройте Quantloadly и выполните в Терминале команду:"
           }
         }
       }

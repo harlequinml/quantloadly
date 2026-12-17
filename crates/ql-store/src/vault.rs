@@ -5,15 +5,14 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit, Nonce};
 use hkdf::Hkdf;
 use ql_types::{ErrorCode, QlError, SecretString};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sha2_v10::Sha256 as HkdfSha256;
+use sha2_v10::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::SecretStore;
@@ -115,7 +114,14 @@ impl LocalVaultSecretStore {
     }
 
     pub fn default_location() -> Result<Self, QlError> {
-        Ok(Self::new(crate::app_support_dir()?))
+        let store = Self::new(crate::app_support_dir()?);
+        #[cfg(target_os = "macos")]
+        if store.device_secret.is_none() {
+            return Err(vault_error(
+                "Cannot read the Mac identity. Retry without changing the vault.",
+            ));
+        }
+        Ok(store)
     }
 
     /// Stores a candidate only if the vault entry is still absent.
@@ -160,7 +166,35 @@ impl LocalVaultSecretStore {
         Ok(())
     }
 
-    fn lock(&self) -> Result<File, QlError> {
+    /// Moves an unreadable vault aside so a new one can be created. Nothing is
+    /// deleted: the ciphertext and key files keep a `.unreadable-<time>` suffix
+    /// and can be restored on the Mac that created them. Returns `false` and
+    /// changes nothing when the current vault still opens.
+    pub fn quarantine_unreadable(&self) -> Result<bool, QlError> {
+        let _lock = self.lock()?;
+        match self.read_map() {
+            Ok(_) => return Ok(false),
+            Err(error) if error.code != ErrorCode::VaultUnreadable => return Err(error),
+            Err(_) => {}
+        }
+        let suffix = format!(
+            "unreadable-{}",
+            chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ")
+        );
+        for name in ["vault.enc", KEY_NAME, PENDING_KEY_NAME] {
+            let source = self.vault_dir.join(name);
+            if std::fs::symlink_metadata(&source).is_ok() {
+                std::fs::rename(&source, self.vault_dir.join(format!("{name}.{suffix}")))
+                    .map_err(vault_error)?;
+            }
+        }
+        File::open(&self.vault_dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(vault_error)?;
+        Ok(true)
+    }
+
+    fn lock(&self) -> Result<VaultLock, QlError> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -185,7 +219,7 @@ impl LocalVaultSecretStore {
             .map_err(vault_error)?;
         check_private_file(&lock).map_err(vault_error)?;
         lock.lock().map_err(vault_error)?;
-        Ok(lock)
+        Ok(VaultLock(lock))
     }
 
     fn load_key(&self, create_key: bool) -> Result<VaultKey, QlError> {
@@ -201,7 +235,7 @@ impl LocalVaultSecretStore {
                 return self.create_key(&path);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(vault_error("vault key is missing"));
+                return Err(unreadable("vault key is missing"));
             }
             Err(e) => return Err(vault_error(e)),
         }
@@ -221,7 +255,7 @@ impl LocalVaultSecretStore {
                 raw: Zeroizing::new(raw),
             })
         } else {
-            Err(vault_error("invalid key length or format"))
+            Err(unreadable("invalid key length or format"))
         }
     }
 
@@ -267,13 +301,13 @@ impl LocalVaultSecretStore {
         };
         let length = file.metadata().map_err(vault_error)?.len();
         if length > MAX_VAULT_BYTES {
-            return Err(vault_error(format!(
+            return Err(unreadable(format!(
                 "vault ciphertext exceeds the {} byte limit",
                 MAX_VAULT_BYTES
             )));
         }
         if length < (NONCE_LEN + TAG_LEN) as u64 {
-            return Err(vault_error("vault ciphertext is truncated"));
+            return Err(unreadable("vault ciphertext is truncated"));
         }
         let mut nonce_bytes = [0; NONCE_LEN];
         file.read_exact(&mut nonce_bytes).map_err(vault_error)?;
@@ -282,10 +316,10 @@ impl LocalVaultSecretStore {
         file.read_to_end(&mut buf).map_err(vault_error)?;
         key.cipher()?
             .decrypt_in_place(&nonce, AAD, &mut *buf)
-            .map_err(|_| vault_error("vault authentication failed"))?;
+            .map_err(|_| unreadable("vault authentication failed"))?;
         serde_json::from_slice(&buf)
             .map(Some)
-            .map_err(|_| vault_error("invalid vault contents"))
+            .map_err(|_| unreadable("invalid vault contents"))
     }
 
     /// Post-read maintenance: complete or discard interrupted migrations.
@@ -442,9 +476,10 @@ impl SecretStore for LocalVaultSecretStore {
     }
 }
 
-/// Reads the `IOPlatformUUID` once per process; `None` when unavailable so the
-/// store falls back to the legacy random-key behavior.
-static DEVICE_ID: LazyLock<Option<Zeroizing<Vec<u8>>>> = LazyLock::new(|| {
+// Cache successes only. A failed ioreg invocation must be retried.
+static DEVICE_ID: OnceLock<Zeroizing<Vec<u8>>> = OnceLock::new();
+
+fn read_device_identity() -> Option<Zeroizing<Vec<u8>>> {
     #[cfg(target_os = "macos")]
     {
         let output = Command::new("/usr/sbin/ioreg")
@@ -461,11 +496,15 @@ static DEVICE_ID: LazyLock<Option<Zeroizing<Vec<u8>>>> = LazyLock::new(|| {
     {
         None
     }
-});
+}
 
 /// Device identity for HKDF input keying material.
 fn device_identity() -> Option<Zeroizing<Vec<u8>>> {
-    DEVICE_ID.clone()
+    if let Some(id) = DEVICE_ID.get() {
+        return Some(id.clone());
+    }
+    let id = read_device_identity()?;
+    Some(DEVICE_ID.get_or_init(|| id).clone())
 }
 
 /// Parses `"IOPlatformUUID" = "…"` out of `ioreg` output.
@@ -484,7 +523,7 @@ fn parse_platform_uuid(output: &str) -> Option<String> {
 /// AES key = HKDF-SHA256(ikm = device secret, salt = per-vault salt,
 /// info = `b"quantloadly-vault-v2"`).
 fn derive_device_key(secret: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, QlError> {
-    let hkdf = Hkdf::<HkdfSha256>::new(Some(salt), secret);
+    let hkdf = Hkdf::<Sha256>::new(Some(salt), secret);
     let mut key = Zeroizing::new([0u8; 32]);
     hkdf.expand(HKDF_INFO, key.as_mut())
         .map_err(|_| vault_error("vault key derivation failed"))?;
@@ -507,6 +546,16 @@ fn legacy_cipher(raw: &[u8; LEGACY_KEY_LEN]) -> Result<Aes256Gcm, QlError> {
     let cipher = Aes256Gcm::new_from_slice(&digest).map_err(vault_error);
     digest.as_mut_slice().zeroize();
     cipher
+}
+
+/// Unlocks explicitly so a descriptor copy held by a spawning child cannot keep
+/// other processes waiting for the vault after this guard ends.
+struct VaultLock(File);
+
+impl Drop for VaultLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 fn open_private_file(path: &Path) -> io::Result<File> {
@@ -534,310 +583,16 @@ fn vault_error(error: impl std::fmt::Display) -> QlError {
     QlError::new(ErrorCode::Internal, format!("Local vault: {error}"), false)
 }
 
+/// The vault exists but this Mac cannot decrypt it, for example after moving
+/// the data to another Mac. The files stay untouched until the user recovers.
+fn unreadable(error: impl std::fmt::Display) -> QlError {
+    QlError::new(
+        ErrorCode::VaultUnreadable,
+        format!("Local vault: {error}"),
+        false,
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn device_store(path: &Path, secret: &[u8]) -> LocalVaultSecretStore {
-        LocalVaultSecretStore::new_with_device_secret(path.to_path_buf(), secret)
-    }
-
-    #[test]
-    fn signing_key_candidates_do_not_overwrite_an_existing_vault_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = device_store(dir.path(), b"fixture device");
-        let second = device_store(dir.path(), b"fixture device");
-        for (store, candidate) in [(&first, "first key"), (&second, "second key")] {
-            let key = store
-                .get_or_insert_secret("test", "devkey", SecretString::new(candidate.to_owned()))
-                .unwrap();
-            assert_eq!(key.expose(), "first key");
-        }
-        assert_eq!(
-            first
-                .get_secret("test", "devkey")
-                .unwrap()
-                .unwrap()
-                .expose(),
-            "first key"
-        );
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(48))]
-
-        #[test]
-        fn migrating_legacy_vault_preserves_generated_values(
-            values in proptest::collection::vec(any::<String>(), 1..7),
-            device in proptest::collection::vec(any::<u8>(), 16..32),
-        ) {
-            let dir = tempfile::tempdir().unwrap();
-            let legacy = device_store(dir.path(), b"");
-            for (i, secret) in values.iter().enumerate() {
-                legacy.set_secret("fixture", &i.to_string(), &SecretString::new(secret.clone())).unwrap();
-            }
-            for _ in 0..2 {
-                let vault = device_store(dir.path(), &device);
-                for (i, expected) in values.iter().enumerate() {
-                    let actual = vault.get_secret("fixture", &i.to_string()).unwrap().unwrap();
-                    prop_assert_eq!(actual.expose(), expected);
-                }
-                let key = std::fs::read(dir.path().join(KEY_NAME)).unwrap();
-                prop_assert_eq!(key.len(), KEY_FILE_LEN);
-                prop_assert!(key.starts_with(KEY_MAGIC));
-            }
-        }
-    }
-
-    #[test]
-    fn device_bound_vault_round_trips_with_a_v2_key_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = device_store(dir.path(), b"device-a");
-        let fixture = SecretString::new("test fixture".to_owned());
-        vault.set_secret("app", "acct", &fixture).unwrap();
-        assert_eq!(
-            vault.get_secret("app", "acct").unwrap().unwrap().expose(),
-            "test fixture"
-        );
-
-        let key = dir.path().join(KEY_NAME);
-        let key_bytes = std::fs::read(&key).unwrap();
-        assert_eq!(key_bytes.len(), KEY_FILE_LEN);
-        assert!(key_bytes.starts_with(KEY_MAGIC));
-        assert_eq!(key.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-
-        let encrypted = std::fs::read(dir.path().join("vault.enc")).unwrap();
-        assert!(!encrypted.windows(12).any(|w| w == b"test fixture"));
-        assert!(encrypted.len() as u64 <= MAX_VAULT_BYTES);
-    }
-
-    #[test]
-    fn legacy_vault_migrates_to_a_device_bound_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = device_store(dir.path(), b"");
-        legacy
-            .set_secret(
-                "app",
-                "acct",
-                &SecretString::new("legacy secret".to_owned()),
-            )
-            .unwrap();
-        let key = dir.path().join(KEY_NAME);
-        assert_eq!(std::fs::read(&key).unwrap().len(), LEGACY_KEY_LEN);
-
-        let vault = device_store(dir.path(), b"device-a");
-        assert_eq!(
-            vault.get_secret("app", "acct").unwrap().unwrap().expose(),
-            "legacy secret"
-        );
-        let migrated = std::fs::read(&key).unwrap();
-        assert_eq!(migrated.len(), KEY_FILE_LEN);
-        assert!(migrated.starts_with(KEY_MAGIC));
-        for path in [&key, &dir.path().join("vault.enc")] {
-            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        assert!(!dir.path().join(PENDING_KEY_NAME).exists());
-        // The migrated vault stays readable and the old key is retired.
-        assert_eq!(
-            vault.get_secret("app", "acct").unwrap().unwrap().expose(),
-            "legacy secret"
-        );
-        assert!(legacy.get_secret("app", "acct").is_err());
-    }
-
-    #[test]
-    fn a_different_device_secret_cannot_decrypt_the_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = device_store(dir.path(), b"device-a");
-        vault
-            .set_secret(
-                "app",
-                "acct",
-                &SecretString::new("device secret".to_owned()),
-            )
-            .unwrap();
-        let encrypted = std::fs::read(dir.path().join("vault.enc")).unwrap();
-
-        let other = device_store(dir.path(), b"device-b");
-        assert!(other.get_secret("app", "acct").is_err());
-        assert!(
-            other
-                .set_secret("app", "new", &SecretString::new("nope".to_owned()))
-                .is_err()
-        );
-        // Authentication failure must not destroy or replace the vault.
-        assert_eq!(
-            std::fs::read(dir.path().join("vault.enc")).unwrap(),
-            encrypted
-        );
-        assert!(
-            std::fs::read(dir.path().join(KEY_NAME))
-                .unwrap()
-                .starts_with(KEY_MAGIC)
-        );
-        assert_eq!(
-            vault.get_secret("app", "acct").unwrap().unwrap().expose(),
-            "device secret"
-        );
-    }
-
-    #[test]
-    fn interrupted_migration_recovers_from_the_pending_key() {
-        let dir = tempfile::tempdir().unwrap();
-        device_store(dir.path(), b"")
-            .set_secret("app", "acct", &SecretString::new("migrate me".to_owned()))
-            .unwrap();
-        let key_path = dir.path().join(KEY_NAME);
-        let legacy_bytes = std::fs::read(&key_path).unwrap();
-
-        let vault = device_store(dir.path(), b"device-a");
-        let legacy_key = vault.load_key(false).unwrap();
-        let map = vault.decrypt_vault(&legacy_key).unwrap().unwrap();
-        // Publish the pending key and v2 ciphertext, but leave the legacy key
-        // in place, exactly as a crash between the two renames would.
-        let salt = [7u8; KEY_SALT_LEN];
-        let device_key = VaultKey::Device {
-            key: derive_device_key(b"device-a", &salt).unwrap(),
-        };
-        let key_file = key_file_bytes(&salt);
-        let (ciphertext, nonce_bytes) = vault.encrypt_map(&map, &device_key).unwrap();
-        vault
-            .atomic_write(&dir.path().join(PENDING_KEY_NAME), &[&key_file])
-            .unwrap();
-        vault
-            .atomic_write(&dir.path().join("vault.enc"), &[&nonce_bytes, &ciphertext])
-            .unwrap();
-        assert_eq!(std::fs::read(&key_path).unwrap(), legacy_bytes);
-
-        let recovered = device_store(dir.path(), b"device-a");
-        assert_eq!(
-            recovered
-                .get_secret("app", "acct")
-                .unwrap()
-                .unwrap()
-                .expose(),
-            "migrate me"
-        );
-        let key_bytes = std::fs::read(&key_path).unwrap();
-        assert!(key_bytes.starts_with(KEY_MAGIC));
-        assert!(!dir.path().join(PENDING_KEY_NAME).exists());
-    }
-
-    #[test]
-    fn near_limit_writes_are_readable_or_rejected_before_replacing_the_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = device_store(dir.path(), b"device-a");
-        let mut probe = Contents::new();
-        probe.insert("svc\0acct".to_owned(), StoredValue(String::new()));
-        let overhead = serde_json::to_vec(&probe).unwrap().len() as u64;
-        let fits = MAX_VAULT_BYTES - (NONCE_LEN + TAG_LEN) as u64 - overhead;
-
-        let value = SecretString::new("x".repeat(fits as usize));
-        vault.set_secret("svc", "acct", &value).unwrap();
-        assert_eq!(
-            vault
-                .get_secret("svc", "acct")
-                .unwrap()
-                .unwrap()
-                .expose()
-                .len() as u64,
-            fits
-        );
-        let encrypted = dir.path().join("vault.enc");
-        assert_eq!(
-            std::fs::metadata(&encrypted).unwrap().len(),
-            MAX_VAULT_BYTES
-        );
-
-        // One plaintext byte more cannot be stored; the good vault survives.
-        let too_big = SecretString::new("y".repeat(fits as usize + 1));
-        assert!(vault.set_secret("svc", "acct", &too_big).is_err());
-        assert_eq!(
-            vault
-                .get_secret("svc", "acct")
-                .unwrap()
-                .unwrap()
-                .expose()
-                .len() as u64,
-            fits
-        );
-        assert_eq!(
-            std::fs::metadata(&encrypted).unwrap().len(),
-            MAX_VAULT_BYTES
-        );
-    }
-
-    #[test]
-    fn preserves_the_vault_when_key_or_ciphertext_is_invalid() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = LocalVaultSecretStore::new(dir.path().to_path_buf());
-        let fixture = SecretString::new("test fixture".to_owned());
-        vault.set_secret("app", "first", &fixture).unwrap();
-        let key = dir.path().join(".vault_key");
-        let encrypted = dir.path().join("vault.enc");
-        let original = std::fs::read(&encrypted).unwrap();
-        for path in [&key, &encrypted, &dir.path().join("vault.lock")] {
-            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        }
-
-        std::fs::rename(&key, dir.path().join("key-backup")).unwrap();
-        assert!(vault.set_secret("app", "second", &fixture).is_err());
-        assert!(!key.exists());
-        assert_eq!(std::fs::read(&encrypted).unwrap(), original);
-
-        std::fs::rename(dir.path().join("key-backup"), &key).unwrap();
-        std::fs::write(&encrypted, &original[..NONCE_LEN]).unwrap();
-        assert!(vault.set_secret("app", "second", &fixture).is_err());
-        assert_eq!(std::fs::read(&encrypted).unwrap(), original[..NONCE_LEN]);
-    }
-
-    #[test]
-    fn rejects_oversized_ciphertext_without_touching_the_previous_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = LocalVaultSecretStore::new(dir.path().to_path_buf());
-        let fixture = SecretString::new("test fixture".to_owned());
-        vault.set_secret("app", "first", &fixture).unwrap();
-        let encrypted = dir.path().join("vault.enc");
-        let original = std::fs::read(&encrypted).unwrap();
-
-        let file = OpenOptions::new().write(true).open(&encrypted).unwrap();
-        file.set_len(MAX_VAULT_BYTES + 1).unwrap();
-        drop(file);
-        assert!(vault.get_secret("app", "first").is_err());
-        assert!(vault.set_secret("app", "second", &fixture).is_err());
-        assert_eq!(
-            std::fs::metadata(&encrypted).unwrap().len(),
-            MAX_VAULT_BYTES + 1
-        );
-        let after = std::fs::read(&encrypted).unwrap();
-        assert_eq!(&after[..original.len()], original.as_slice());
-    }
-
-    #[test]
-    fn retains_writes_from_independent_vault_instances() {
-        let dir = tempfile::tempdir().unwrap();
-        std::thread::scope(|scope| {
-            for worker in 0..4 {
-                let path = dir.path().to_owned();
-                scope.spawn(move || {
-                    let vault = LocalVaultSecretStore::new(path);
-                    for item in 0..8 {
-                        vault
-                            .set_secret(
-                                "app",
-                                &format!("{worker}-{item}"),
-                                &SecretString::new("test fixture".to_owned()),
-                            )
-                            .unwrap();
-                    }
-                });
-            }
-        });
-
-        let vault = LocalVaultSecretStore::new(dir.path().to_owned());
-        let _lock = vault.lock().unwrap();
-        assert_eq!(vault.read_map().unwrap().unwrap().len(), 32);
-    }
-}
+mod tests;

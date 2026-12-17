@@ -36,7 +36,7 @@ sys.stdout.write(separator.join(filter(None, [flags, *(f"--remap-path-prefix={pa
 PY
 )"
 CARGO_ENCODED_RUSTFLAGS="$rust_flags" cargo build --locked --release -p quantloadlyd --target aarch64-apple-darwin
-lipo -archs target/aarch64-apple-darwin/release/quantloadlyd | grep -qx "arm64"
+[[ "$(lipo -archs target/aarch64-apple-darwin/release/quantloadlyd)" == arm64 ]]
 
 mkdir -p "$REPO_ROOT/build" target/release
 rm -f "$REPO_ROOT/build/SHA256SUMS"
@@ -55,10 +55,11 @@ xcodebuild -project Quantloadly.xcodeproj \
 
 APP_PATH="$PWD/build/Build/Products/Release/Quantloadly.app"
 DAEMON_APP="$APP_PATH/Contents/Helpers/QuantloadlyDaemon.app"
-lipo -archs "$APP_PATH/Contents/MacOS/Quantloadly" | grep -qx "arm64"
-lipo -archs "$APP_PATH/Contents/MacOS/quantloadlyd" | grep -qx "arm64"
-lipo -archs "$DAEMON_APP/Contents/MacOS/QuantloadlyDaemon" | grep -qx "arm64"
+[[ "$(lipo -archs "$APP_PATH/Contents/MacOS/Quantloadly")" == arm64 ]]
+[[ "$(lipo -archs "$APP_PATH/Contents/MacOS/quantloadlyd")" == arm64 ]]
+[[ "$(lipo -archs "$DAEMON_APP/Contents/MacOS/QuantloadlyDaemon")" == arm64 ]]
 
+python3 "$REPO_ROOT/scripts/third-party-notices.py" > "$APP_PATH/Contents/Resources/ThirdPartyNotices.txt"
 echo "=== Bundle assertions ==="
 LA_DIR="$APP_PATH/Contents/Library/LaunchAgents"
 for plist in "$LA_DIR/com.quantloadly.app.agent.plist" "$LA_DIR/com.quantloadly.app.helper.plist"; do
@@ -213,18 +214,19 @@ except Exception:
     raise
 PY
 echo "OK: PKG XAR TOC normalized to root/wheel"
-pkgutil --payload-files "$PKG_OUT" | grep -q "Quantloadly.app/Contents/MacOS/Quantloadly"
-pkgutil --payload-files "$PKG_OUT" | grep -q "Quantloadly.app/Contents/Helpers/QuantloadlyDaemon.app/Contents/MacOS/QuantloadlyDaemon"
+payload="$(pkgutil --payload-files "$PKG_OUT")"
+grep -qF "Quantloadly.app/Contents/MacOS/Quantloadly" <<< "$payload"
+grep -qF "Quantloadly.app/Contents/Helpers/QuantloadlyDaemon.app/Contents/MacOS/QuantloadlyDaemon" <<< "$payload"
 for payload_path in \
   "Quantloadly.app/Contents/Library/LaunchAgents/com.quantloadly.app.agent.plist" \
   "Quantloadly.app/Contents/Library/LaunchAgents/com.quantloadly.app.helper.plist"; do
-  pkgutil --payload-files "$PKG_OUT" | grep -qF "$payload_path" || {
+  grep -qF "$payload_path" <<< "$payload" || {
     echo "ERROR: PKG payload missing: $payload_path" >&2
     exit 1
   }
 done
-if ! pkgutil --payload-files "$PKG_OUT" | grep -qF "Quantloadly.app/Contents/Resources/AppIcon.icns" \
-  && ! pkgutil --payload-files "$PKG_OUT" | grep -qF "Quantloadly.app/Contents/Resources/Assets.car"; then
+if ! grep -qF "Quantloadly.app/Contents/Resources/AppIcon.icns" <<< "$payload" \
+  && ! grep -qF "Quantloadly.app/Contents/Resources/Assets.car" <<< "$payload"; then
   echo "ERROR: PKG payload missing an app icon (AppIcon.icns or Assets.car)" >&2
   exit 1
 fi

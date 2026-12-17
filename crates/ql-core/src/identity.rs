@@ -11,7 +11,7 @@ pub(super) fn previous_install(
     device: &str,
     source: &str,
 ) -> Result<Option<Installation>, QlError> {
-    let known = store.installations()?;
+    let known = store.matching_installations(device, source)?;
     if let Some(found) = known.into_iter().find(|i| {
         i.device_udid.eq_ignore_ascii_case(device)
             && i.team_id.is_some()
@@ -39,11 +39,14 @@ pub(super) fn direct_update(
     if let Some(known) = previous_install(store, device, source)? {
         return Ok(Some(known));
     }
-    Ok(store.installations()?.into_iter().find(|item| {
-        item.device_udid.eq_ignore_ascii_case(device)
-            && (item.original_bundle_id.eq_ignore_ascii_case(source)
-                || item.signed_bundle_id.eq_ignore_ascii_case(source))
-    }))
+    Ok(store
+        .matching_installations(device, source)?
+        .into_iter()
+        .find(|item| {
+            item.device_udid.eq_ignore_ascii_case(device)
+                && (item.original_bundle_id.eq_ignore_ascii_case(source)
+                    || item.signed_bundle_id.eq_ignore_ascii_case(source))
+        }))
 }
 
 pub(super) fn resolve_update(
@@ -134,20 +137,21 @@ impl InstallJournal {
                     "installed"
                 }
             }
-            Ok(SideloadOutcome::InstalledWithoutRefresh(_)) => "state_error",
+            Ok(SideloadOutcome::InstalledWithoutRefresh(_)) => {
+                let _ = store.commit_install(&current, false);
+                "state_error"
+            }
+            // After the install request only an installd response proves that
+            // the device kept its previous app. A lost route, a locked device or
+            // a cancellation can arrive after installd already replaced it.
             Err(e)
                 if self.started.load(Ordering::Acquire)
-                    && matches!(
-                        e.code,
-                        ErrorCode::JobCancelled
-                            | ErrorCode::DeviceTransportError
-                            | ErrorCode::DeviceWifiAsleep
-                    ) =>
+                    && e.raw_code.as_deref() != Some(ql_device::INSTALLD_VERDICT) =>
             {
                 "unknown"
             }
             Err(_) => {
-                store.rollback_install(&current, self.previous.as_ref())?;
+                let _ = store.rollback_install(&current, self.previous.as_ref());
                 "failed"
             }
             _ => return outcome,
@@ -298,5 +302,60 @@ mod tests {
         let store = StateStore::open(&db).unwrap();
         assert!(store.installations().unwrap()[0].pending);
         assert_eq!(store.history().unwrap()[0].outcome, "unknown");
+    }
+
+    #[test]
+    fn only_an_installd_verdict_rolls_back_a_started_install() {
+        let uncertain = [
+            QlError::new(ErrorCode::DeviceLocked, "device locked", true),
+            QlError::new(ErrorCode::DeviceUntrusted, "pairing lost", false),
+            QlError::new(ErrorCode::JobCancelled, "cancelled", false),
+            QlError::new(ErrorCode::Internal, "join error", false),
+        ];
+        for error in uncertain {
+            let store = StateStore::open_in_memory().unwrap();
+            let mut journal = InstallJournal::default();
+            journal.arm(&store, entry()).unwrap();
+            journal.started.store(true, Ordering::Release);
+            assert!(journal.finish(&store, Err(error), false, false).is_err());
+            assert!(store.installations().unwrap()[0].pending);
+            assert_eq!(store.history().unwrap()[0].outcome, "unknown");
+        }
+
+        let store = StateStore::open_in_memory().unwrap();
+        let mut journal = InstallJournal::default();
+        journal.arm(&store, entry()).unwrap();
+        journal.started.store(true, Ordering::Release);
+        let verdict = QlError::new(ErrorCode::DeviceInsufficientStorage, "no space", false)
+            .with_raw_code(ql_device::INSTALLD_VERDICT);
+        assert!(journal.finish(&store, Err(verdict), false, false).is_err());
+        assert!(store.installations().unwrap().is_empty());
+        assert_eq!(store.history().unwrap()[0].outcome, "failed");
+    }
+
+    #[test]
+    fn installed_without_refresh_clears_pending_install_flag() {
+        let store = StateStore::open_in_memory().unwrap();
+        let mut journal = InstallJournal::default();
+        journal.arm(&store, entry()).unwrap();
+        assert!(store.installations().unwrap()[0].pending);
+        let outcome = journal
+            .finish(
+                &store,
+                Ok(SideloadOutcome::InstalledWithoutRefresh(QlError::new(
+                    ErrorCode::EnvKeychainLocked,
+                    "vault locked",
+                    false,
+                ))),
+                true,
+                false,
+            )
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            SideloadOutcome::InstalledWithoutRefresh(_)
+        ));
+        assert!(!store.installations().unwrap()[0].pending);
+        assert_eq!(store.history().unwrap()[0].outcome, "state_error");
     }
 }

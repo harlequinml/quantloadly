@@ -1,0 +1,48 @@
+# Architecture
+
+[Documentation index](README.md) · [IPC reference](ipc.md) · [Security policy](../SECURITY.md)
+
+## Processes
+
+| Process | Role | Lifetime |
+| --- | --- | --- |
+| `Quantloadly.app` | SwiftUI interface. Sends JSON-RPC requests and shows job progress. Holds no Apple credentials and opens no database. | While the window or menu is open |
+| `quantloadlyd` | Rust daemon and CLI. Owns the SQLite database and the vault, talks to Apple and to devices, signs and installs IPAs. | Started by launchd on the first socket connection; exits when idle. Without a registered agent, the GUI starts it over stdio. |
+| `QuantloadlyDaemon.app` | Login-item helper inside the app bundle. Checks Auto-Refresh state and asks the daemon to refresh due apps. | From login while Auto-Refresh is registered; independent of the GUI |
+
+The GUI and helper reach the daemon through a per-user Unix socket (`0600`, peer UID checked). See [ADR 0004](adr/0004-ipc-and-launchd-lifecycle.md).
+
+## Local data
+
+Everything lives in `~/Library/Application Support/Quantloadly` (mode `0700`).
+
+| Item | Contents |
+| --- | --- |
+| `state.db` (SQLite, WAL, schema 3) | Accounts without secrets, managed apps, signed identifiers, extension mappings, install journal, refresh retries, job state, settings and the imported protocol profile |
+| `state.db.schema<N>-<time>.bak` | Checked copy written before a schema upgrade; the three newest are kept |
+| `vault.enc`, `.vault_key*` | Apple session material and development keys, AES-256-GCM. The key is derived from the Mac's `IOPlatformUUID` and a stored salt. |
+| Managed inputs | Copies of the IPA, tweaks and edit recipe for each app with Auto-Refresh, so a refresh repeats the original build |
+
+## Signing an update
+
+An update reuses the identity recorded for the installed app: original and signed Bundle IDs, extension IDs by path, team and Apple ID. Before contacting Apple the daemon checks that the selected team and identifiers match that record, so an update does not register a second App ID. Provisioning profiles are verified (CMS signature, Apple chain, validity, team, device) and nested bundles are signed inside out before the main app.
+
+## Auto-Refresh
+
+1. The helper checks every 300 seconds while Auto-Refresh is on, and does nothing while it is globally off.
+2. An app is due when Auto-Refresh is on for it, its status is active, no install result is pending, any retry delay has passed, it was not refreshed in the last 12 hours, and its earliest certificate or profile expiry falls within the refresh window (120 hours by default). Apps on one device are refreshed one at a time.
+3. The daemon checks that the device is reachable for up to 8 seconds before it prepares the app, then rebuilds the IPA from the saved inputs with the same identifiers.
+4. If the device drops after packaging, the daemon allows up to 30 seconds to reconnect before transfer. When a device is reachable over both USB and Wi-Fi, USB is used.
+5. After transfer starts, only a verdict from the device installer counts as a failure. Any other interruption marks the result unknown, and automatic retries stop until the user checks the device.
+
+Failures are recorded per app:
+
+| Status | Cause | What happens |
+| --- | --- | --- |
+| `needs_reauth` | Expired or rejected Apple session, or a vault this Mac cannot decrypt | Paused until the user signs in again |
+| `fatal_error` | Damaged IPA, invalid profile or certificate, changed signing identity, or any non-retryable error | Waits for the user |
+| `active` | Retryable error such as an unreachable device | Retried after 5 minutes, doubling up to about 10.7 hours |
+
+## Upgrading and restoring data
+
+On first open a newer daemon migrates the database inside one transaction, after writing and checking a backup. An older daemon refuses a newer schema instead of changing it. See [Restore the database](usage.md#restore-the-database) and, for the vault, [Troubleshooting](usage.md#troubleshooting).

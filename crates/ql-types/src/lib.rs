@@ -69,11 +69,15 @@ pub enum ErrorCode {
     IpaInvalidPlist,
     IpaUnsupportedBundle,
     IpaPathTraversalBlocked,
+    // Signing material
+    SigningCertificateInvalid,
+    SigningProfileInvalid,
     // Environment & IPC
     EnvClockSkew,
     EnvOffline,
     EnvAnisetteUnavailable,
     EnvKeychainLocked,
+    VaultUnreadable,
     IpcUnauthorizedPeer,
     IpcSocketPathTooLong,
     IpcProtocolError,
@@ -141,10 +145,13 @@ pub fn redact_identifier(input: &str) -> String {
         let mut parts = input.splitn(2, '@');
         let user = parts.next().unwrap_or("");
         let domain = parts.next().unwrap_or("");
+        if user.chars().count() <= 2 {
+            return format!("***@{domain}");
+        }
         let prefix: String = user.chars().take(2).collect();
         return format!("{prefix}***@{domain}");
     }
-    if input.len() <= 8 {
+    if input.chars().count() <= 8 {
         return "<redacted>".to_owned();
     }
     let prefix: String = input.chars().take(4).collect();
@@ -174,11 +181,15 @@ mod tests {
     #[test]
     fn redact_identifier_masks_email_and_udid() {
         assert_eq!(redact_identifier("alice@example.com"), "al***@example.com");
+        assert_eq!(redact_identifier("ab@example.com"), "***@example.com");
+        assert_eq!(redact_identifier("a@example.com"), "***@example.com");
         assert_eq!(
             redact_identifier("00008130-001234567890001E"),
             "0000...001E"
         );
         assert_eq!(redact_identifier("short"), "<redacted>");
+        assert_eq!(redact_identifier("юзер"), "<redacted>");
+        assert_eq!(redact_identifier("имя12345"), "<redacted>");
     }
 
     #[test]

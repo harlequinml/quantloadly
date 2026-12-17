@@ -4,12 +4,22 @@ extension SettingsView {
     var signingSection: some View {
         QLSettingsSection("Signing") {
             QLSettingsRow(
-                "Ignore preflight binary errors",
-                subtitle: "Allow installing archives with architecture or encryption warnings"
+                String(localized: "Ignore preflight binary errors"),
+                subtitle: String(localized: "Allow installing archives with architecture or encryption warnings")
             ) {
                 Toggle("Ignore preflight binary errors", isOn: settingsBinding(\.ignorePreflightErrors))
                     .toggleStyle(.switch)
                     .labelsHidden()
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow(
+                String(localized: "Development certificates"),
+                subtitle: String(localized: "Inspect or revoke Apple Development certificates for the active account")
+            ) {
+                Button("Manage…") { vm.openCertificateManager() }
+                    .disabled(vm.selectedAppleId == nil || !vm.settings.remoteConsentAccepted)
             }
 
             QLSettingsDivider()
@@ -27,21 +37,21 @@ extension SettingsView {
     private var customCertFields: some View {
         VStack(alignment: .leading, spacing: 0) {
             certificatePathRow(
-                title: ".p12 file",
-                placeholder: "Path to certificate.p12",
+                title: String(localized: ".p12 file"),
+                placeholder: String(localized: "Path to certificate.p12"),
                 text: $vm.p12Path,
                 extensions: ["p12", "pfx"]
             )
             QLSettingsDivider()
-            QLSettingsRow("Password") {
+            QLSettingsRow(String(localized: "Password")) {
                 SecureField("Certificate password", text: $vm.p12Password)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: QLControlWidth.standard)
             }
             QLSettingsDivider()
             QLSettingsRow(
-                "Use with Apple ID",
-                subtitle: "Reuse this development certificate and let Apple generate provisioning profiles"
+                String(localized: "Use with Apple ID"),
+                subtitle: String(localized: "Reuse this development certificate and let Apple generate provisioning profiles")
             ) {
                 Toggle("Use with Apple ID", isOn: $vm.reuseDevelopmentP12)
                     .toggleStyle(.switch)
@@ -49,8 +59,8 @@ extension SettingsView {
             }
             QLSettingsDivider()
             certificatePathRow(
-                title: "Provisioning",
-                placeholder: "Path to profile.mobileprovision",
+                title: String(localized: "Provisioning"),
+                placeholder: String(localized: "Path to profile.mobileprovision"),
                 text: $vm.mobileprovisionPath,
                 extensions: ["mobileprovision"]
             )
@@ -83,7 +93,7 @@ extension SettingsView {
                         .frame(width: QLControlWidth.compact)
                 }
                 if !text.wrappedValue.isEmpty {
-                    QLIconButton(icon: .close, help: "Clear path") {
+                    QLIconButton(icon: .close, help: String(localized: "Clear path")) {
                         text.wrappedValue = ""
                     }
                 }
@@ -102,7 +112,7 @@ extension SettingsView {
             footer: "The selected Anisette server receives your IP address and device provisioning metadata. "
                 + "Quantloadly sends Apple ID authentication data directly to Apple."
         ) {
-            QLSettingsRow("Provider", subtitle: "Used for Apple ID device provisioning") {
+            QLSettingsRow(String(localized: "Provider"), subtitle: String(localized: "Used for Apple ID device provisioning")) {
                 Picker("Anisette provider", selection: Binding(
                     get: { vm.settings.anisetteMode },
                     set: { mode in
@@ -125,12 +135,51 @@ extension SettingsView {
             QLSettingsDivider()
 
             QLSettingsRow(
-                "Allow Remote Anisette",
-                subtitle: "Required for Apple ID sign-in and team lookup"
+                String(localized: "Allow Remote Anisette"),
+                subtitle: String(localized: "Required for Apple ID sign-in and team lookup")
             ) {
                 Toggle("Allow Remote Anisette", isOn: settingsBinding(\.remoteConsentAccepted))
                     .toggleStyle(.switch)
                     .labelsHidden()
+            }
+
+            QLSettingsDivider()
+
+            QLSettingsRow(
+                String(localized: "Allow custom local Anisette"),
+                subtitle: String(localized: "Opt in to http:// or https:// on localhost or your LAN")
+            ) {
+                Toggle("Allow custom local Anisette", isOn: settingsBinding(\.allowCustomLocalAnisette))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+
+            if vm.settings.allowCustomLocalAnisette {
+                QLSettingsDivider()
+                QLSettingsRow(
+                    String(localized: "Custom Anisette URL"),
+                    subtitle: String(localized: "Leave blank to use the selected provider above")
+                ) {
+                    TextField(
+                        "http://127.0.0.1:6969",
+                        text: Binding(
+                            get: { vm.settings.customAnisetteUrl ?? "" },
+                            set: { raw in
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                vm.settings.customAnisetteUrl = trimmed.isEmpty ? nil : trimmed
+                            }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(QLType.captionMono)
+                    .frame(width: QLControlWidth.compact)
+                    .onSubmit {
+                        Task { await vm.saveSettings() }
+                    }
+                    Button("Save") {
+                        Task { await vm.saveSettings() }
+                    }
+                }
             }
 
             QLSettingsDivider()
@@ -140,12 +189,14 @@ extension SettingsView {
     }
 
     private var anisetteDiagnosticsRow: some View {
-        let diagSubtitle = anisetteCheckResult ?? "Check connectivity to the configured provider"
+        let diagSubtitle = anisetteCheckResult?.text
+            ?? String(localized: "Check connectivity to the configured provider")
         let diagColor: Color = {
-            guard let res = anisetteCheckResult else { return .secondary }
-            if res.hasPrefix("OK") { return QLPalette.toneColor(.positive, for: colorScheme) }
-            if res.hasPrefix("Failed") { return QLPalette.toneColor(.danger, for: colorScheme) }
-            return .secondary
+            switch anisetteCheckResult?.outcome {
+            case .succeeded: return QLPalette.toneColor(.positive, for: colorScheme)
+            case .failed: return QLPalette.toneColor(.danger, for: colorScheme)
+            case .informational, nil: return .secondary
+            }
         }()
 
         return HStack(alignment: .center, spacing: QLSpacing.md) {
@@ -174,7 +225,11 @@ extension SettingsView {
                 Button("Reset") {
                     Task {
                         anisetteCheckResult = await vm.resetAnisette()
-                            ? String(localized: "State cleared — re-provisions on next sign-in") : nil
+                            ? AnisetteCheckResult(
+                                text: String(localized: "State cleared — re-provisions on next sign-in"),
+                                outcome: .informational
+                            )
+                            : nil
                     }
                 }
             }
@@ -187,8 +242,8 @@ extension SettingsView {
     var autoRefreshSection: some View {
         QLSettingsSection("Auto-Refresh") {
             QLSettingsRow(
-                "Enable Auto-Refresh",
-                subtitle: "Re-sign iPhone and iPad apps automatically before expiry"
+                String(localized: "Enable Auto-Refresh"),
+                subtitle: String(localized: "Re-sign iPhone and iPad apps automatically before expiry")
             ) {
                 Toggle("Enable Auto-Refresh", isOn: settingsBinding(\.autoRefreshEnabled))
                     .toggleStyle(.switch)
@@ -197,7 +252,7 @@ extension SettingsView {
 
             if vm.settings.autoRefreshEnabled {
                 QLSettingsDivider()
-                QLSettingsRow("Schedule") {
+                QLSettingsRow(String(localized: "Schedule")) {
                     Picker("Refresh schedule", selection: settingsBinding(\.refreshIntervalMinutes)) {
                         Text("Before expiry (Standard)").tag(Int?.none)
                         if vm.settings.refreshIntervalMinutes == 1 {
@@ -212,7 +267,7 @@ extension SettingsView {
                 }
 
                 QLSettingsDivider()
-                QLSettingsRow("Expiry and action alerts") {
+                QLSettingsRow(String(localized: "Expiry and action alerts")) {
                     Toggle("Expiry and action alerts", isOn: settingsBinding(\.notificationsEnabled))
                         .labelsHidden()
                 }
@@ -229,8 +284,8 @@ extension SettingsView {
                 if vm.settings.refreshIntervalMinutes == nil {
                     QLSettingsDivider()
                     QLSettingsRow(
-                        "Refresh threshold",
-                        subtitle: "Re-sign when remaining validity drops below"
+                        String(localized: "Refresh threshold"),
+                        subtitle: String(localized: "Re-sign when remaining validity drops below")
                     ) {
                         HStack(spacing: QLSpacing.sm) {
                             Text("< \(vm.settings.refreshWindowHours)h")
@@ -247,8 +302,8 @@ extension SettingsView {
             QLSettingsDivider()
 
             QLSettingsRow(
-                "Show icon in menu bar",
-                subtitle: "Keep a status icon in the menu bar while Auto-Refresh runs in the background"
+                String(localized: "Show icon in menu bar"),
+                subtitle: String(localized: "Keep a status icon in the menu bar while Auto-Refresh runs in the background")
             ) {
                 Toggle("Show icon in menu bar", isOn: settingsBinding(\.showMenuBarIcon))
                     .toggleStyle(.switch)
@@ -260,8 +315,8 @@ extension SettingsView {
     var uploadsSection: some View {
         QLSettingsSection("Uploads") {
             QLSettingsRow(
-                "Dynamic upload",
-                subtitle: "Stream chunks to reduce total signing time"
+                String(localized: "Dynamic upload"),
+                subtitle: String(localized: "Stream chunks to reduce total signing time")
             ) {
                 Toggle("Dynamic upload", isOn: settingsBinding(\.dynamicUpload))
                     .toggleStyle(.switch)
@@ -270,7 +325,7 @@ extension SettingsView {
 
             if vm.settings.dynamicUpload {
                 QLSettingsDivider()
-                QLSettingsRow("Upload chunk size") {
+                QLSettingsRow(String(localized: "Upload chunk size")) {
                     HStack(spacing: QLSpacing.sm) {
                         Text("\(vm.settings.uploadChunkMb) MB")
                             .font(QLType.captionMono)

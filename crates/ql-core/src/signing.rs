@@ -21,7 +21,7 @@ pub(super) fn prepare_apple_id_bundle(
     }
 
     let scoped = team_scoped_bundle_id(&report.bundle_id, team_id);
-    if scoped == report.bundle_id {
+    if scoped.eq_ignore_ascii_case(&report.bundle_id) {
         return Ok(report);
     }
 
@@ -79,11 +79,24 @@ pub(super) fn extension_ids(report: &PreflightReport) -> BTreeMap<String, String
         .collect()
 }
 
+/// Explicitly requested App Groups for one extension. Refreshes request none,
+/// and extensions without App Groups in their original signature get none.
+pub(super) fn extension_groups<'a>(
+    requested: &'a [String],
+    plugin: &ql_ipa::PluginInfo,
+) -> &'a [String] {
+    if plugin.app_groups.is_empty() {
+        &[]
+    } else {
+        requested
+    }
+}
+
 pub(super) fn imported_key_account(apple_id: &str, team_id: &str, fingerprint: &str) -> String {
     format!("imported-devkey:{apple_id}:{team_id}:{fingerprint}")
 }
 
-async fn signing_key_for_job(
+fn signing_key_for_job(
     req: &JobRequest,
     secrets: &LocalVaultSecretStore,
     apple_id: &str,
@@ -94,7 +107,10 @@ async fn signing_key_for_job(
         .as_ref()
         .and_then(|refresh| refresh.imported_key.as_ref())
     {
-        let key = secrets.get_secret(KEYCHAIN_SERVICE, &imported_key_account(apple_id, team_id, fingerprint))?
+        let norm_id = normalize_apple_id(apple_id);
+        let key = secrets
+            .get_secret(KEYCHAIN_SERVICE, &imported_key_account(&norm_id, team_id, fingerprint))?
+            .or(secrets.get_secret(KEYCHAIN_SERVICE, &imported_key_account(apple_id, team_id, fingerprint))?)
             .ok_or_else(|| QlError::new(ErrorCode::AppleSigningIdentityChanged,
                 "The original imported development key is unavailable. Reinstall with the same P12 key to resume Auto-Refresh.", false))?;
         return Ok((key, Some(fingerprint.clone())));
@@ -102,8 +118,11 @@ async fn signing_key_for_job(
     if req.reuse_development_p12
         && let Some(path) = req.p12_path.clone()
     {
-        let password = SecretString::new(req.p12_password.clone().unwrap_or_default());
-        let key = tokio::task::spawn_blocking(move || {
+        let password = req
+            .p12_password
+            .clone()
+            .unwrap_or_else(|| SecretString::new(String::new()));
+        let key = {
             let bytes = std::fs::read(path).map_err(|error| {
                 QlError::new(
                     ErrorCode::ConfigInvalid,
@@ -111,20 +130,28 @@ async fn signing_key_for_job(
                     false,
                 )
             })?;
-            ql_sign::development_key_from_p12(&bytes, &password)
-        })
-        .await
-        .map_err(join_err)??;
-        let fingerprint = format!("{:x}", Sha256::digest(key.expose().as_bytes()));
+            ql_sign::development_key_from_p12(&bytes, &password)?
+        };
+        let digest = Sha256::digest(key.expose().as_bytes());
+        let mut fingerprint = String::with_capacity(digest.len() * 2);
+        for byte in digest.as_slice() {
+            use std::fmt::Write as _;
+            let _ = write!(fingerprint, "{byte:02x}");
+        }
         return Ok((key, Some(fingerprint)));
     }
-    let account = format!("devkey:{apple_id}:{team_id}");
+    let norm_id = normalize_apple_id(apple_id);
+    let account = format!("devkey:{norm_id}:{team_id}");
+    let legacy_account = format!("devkey:{apple_id}:{team_id}");
     let key = if let Some(key) = secrets.get_secret(KEYCHAIN_SERVICE, &account)? {
         key
+    } else if norm_id != apple_id
+        && let Some(legacy_key) = secrets.get_secret(KEYCHAIN_SERVICE, &legacy_account)?
+    {
+        secrets.set_secret(KEYCHAIN_SERVICE, &account, &legacy_key)?;
+        legacy_key
     } else {
-        let candidate = tokio::task::spawn_blocking(generate_development_key)
-            .await
-            .map_err(join_err)??;
+        let candidate = generate_development_key()?;
         secrets.get_or_insert_secret(KEYCHAIN_SERVICE, &account, candidate)?
     };
     Ok((key, None))
@@ -139,6 +166,7 @@ pub(super) async fn authenticate_and_sign_apple_id(
     on_progress: &StageCallback,
     cancel: &CancellationToken,
 ) -> Result<Option<ManagedAppRecord>, QlError> {
+    ql_apple::groups::validate(&req.recipe.app_groups)?;
     let apple_id = req.apple_id.as_deref().ok_or_else(|| {
         QlError::new(
             ErrorCode::AppleSessionExpired,
@@ -146,8 +174,15 @@ pub(super) async fn authenticate_and_sign_apple_id(
             false,
         )
     })?;
-    let secrets = LocalVaultSecretStore::default_location()?;
-    let session = load_apple_session(&secrets, apple_id)?;
+    let apple_id_owned = apple_id.to_owned();
+    let (secrets, session) = tokio::task::spawn_blocking(move || {
+        let secrets = LocalVaultSecretStore::default_location()?;
+        let session = load_apple_session(&secrets, &apple_id_owned)?;
+        Ok::<_, QlError>((secrets, session))
+    })
+    .await
+    .map_err(join_err)??;
+    let normalized_apple_id = normalize_apple_id(apple_id);
 
     on_progress(StageProgress {
         stage: "authenticating".to_owned(),
@@ -157,6 +192,7 @@ pub(super) async fn authenticate_and_sign_apple_id(
     });
 
     let settings: AppSettings = store.get_setting("app_settings")?.unwrap_or_default();
+    let origin = ql_apple::AnisetteOrigin::advertised(&session.client_info, &session.user_agent);
     let (hdrs, dev) = developer_context(store, &settings, session).await?;
     let teams = dev.list_teams(&hdrs).await?;
     let team = select_team(&teams, req.team_id.as_deref())?;
@@ -172,12 +208,14 @@ pub(super) async fn authenticate_and_sign_apple_id(
     } else {
         None
     };
-    let post_patch = prepare_update(
-        app_dir,
-        &team.team_id,
-        req.recipe.custom_bundle_id.is_some(),
-        previous.as_ref(),
-    )?;
+    let dir = app_dir.to_owned();
+    let team_id = team.team_id.clone();
+    let custom = req.recipe.custom_bundle_id.is_some();
+    let (post_patch, previous) = tokio::task::spawn_blocking(move || {
+        prepare_update(&dir, &team_id, custom, previous.as_ref()).map(|report| (report, previous))
+    })
+    .await
+    .map_err(join_err)??;
     let signed_bundle_id = post_patch.bundle_id.clone();
     let extensions = extension_ids(&post_patch);
     let mut seen = std::collections::HashSet::new();
@@ -208,19 +246,27 @@ pub(super) async fn authenticate_and_sign_apple_id(
         message: "Checking the Apple Development certificate".to_owned(),
         terminal: false,
     });
-    let (signing_key, imported_key) =
-        signing_key_for_job(req, &secrets, apple_id, &team.team_id).await?;
+    let key_request = req.clone();
+    let account = apple_id.to_owned();
+    let key_team = team.team_id.clone();
+    let (secrets, (signing_key, imported_key)) = tokio::task::spawn_blocking(move || {
+        signing_key_for_job(&key_request, &secrets, &account, &key_team).map(|pair| (secrets, pair))
+    })
+    .await
+    .map_err(join_err)??;
     let issued = dev
         .issue_development_certificate(&team.team_id, &signing_key, imported_key.is_none(), &hdrs)
         .await?;
     if req.reuse_development_p12
         && let Some(fingerprint) = &imported_key
     {
-        secrets.set_secret(
-            KEYCHAIN_SERVICE,
-            &imported_key_account(apple_id, &team.team_id, fingerprint),
-            &issued.private_key_pem,
-        )?;
+        let key_account = imported_key_account(&normalized_apple_id, &team.team_id, fingerprint);
+        let key = issued.private_key_pem.clone();
+        tokio::task::spawn_blocking(move || {
+            secrets.set_secret(KEYCHAIN_SERVICE, &key_account, &key)
+        })
+        .await
+        .map_err(join_err)??;
     }
 
     if cancel.is_cancelled() {
@@ -241,21 +287,48 @@ pub(super) async fn authenticate_and_sign_apple_id(
             .await?;
     }
 
+    // Only an explicit foreground request can change group membership.
+    let groups = if req.refresh.is_none() {
+        req.recipe.app_groups.as_slice()
+    } else {
+        &[]
+    };
     let main_prof = dev
         .ensure_app_id_and_profile(
             &team.team_id,
             &post_patch.display_name,
             &signed_bundle_id,
             &hdrs,
+            groups,
         )
         .await?;
 
     let mut remaining_app_ids = main_prof.remaining_app_ids;
     let mut plugin_profiles: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut grouped_plugins = Vec::new();
     for plugin in &post_patch.plugins {
+        if cancel.is_cancelled() {
+            return Err(QlError::new(
+                ErrorCode::JobCancelled,
+                "job cancelled",
+                false,
+            ));
+        }
         if !plugin.bundle_id.is_empty() {
+            // Requested groups also go to extensions whose original signature used
+            // App Groups, so the app and its extensions share the same containers.
+            let plugin_groups = extension_groups(groups, plugin);
+            if !plugin_groups.is_empty() {
+                grouped_plugins.push(plugin.relative_path.clone());
+            }
             let p_prof = dev
-                .ensure_app_id_and_profile(&team.team_id, &plugin.name, &plugin.bundle_id, &hdrs)
+                .ensure_app_id_and_profile(
+                    &team.team_id,
+                    &plugin.name,
+                    &plugin.bundle_id,
+                    &hdrs,
+                    plugin_groups,
+                )
                 .await?;
             remaining_app_ids = p_prof.remaining_app_ids.or(remaining_app_ids);
             plugin_profiles.insert(plugin.relative_path.clone(), p_prof.encoded_profile);
@@ -282,7 +355,22 @@ pub(super) async fn authenticate_and_sign_apple_id(
     let private_key_pem = issued.private_key_pem;
     let main_prof_bytes = main_prof.encoded_profile;
     let target_udid = req.target_udid.clone();
+    let requested_groups = req.recipe.app_groups.clone();
     let expiry = tokio::task::spawn_blocking(move || {
+        if !requested_groups.is_empty() {
+            let profile = ql_sign::provision::parse_verified_mobileprovision(&main_prof_bytes)?;
+            ql_apple::groups::check_grant(profile.entitlements_xml.as_deref(), &requested_groups)?;
+            for path in &grouped_plugins {
+                let bytes = plugin_profiles.get(path).ok_or_else(|| {
+                    QlError::new(ErrorCode::Internal, "Missing extension profile", false)
+                })?;
+                let profile = ql_sign::provision::parse_verified_mobileprovision(bytes)?;
+                ql_apple::groups::check_grant(
+                    profile.entitlements_xml.as_deref(),
+                    &requested_groups,
+                )?;
+            }
+        }
         let id = SigningIdentity::CertificateAndKey {
             cert_der: &cert_der,
             private_key_pem: &private_key_pem,
@@ -299,14 +387,30 @@ pub(super) async fn authenticate_and_sign_apple_id(
     .await
     .map_err(join_err)??;
 
+    // Keep the last count Apple reported when this response carried none.
+    let (cached_app_ids_remaining, cached_at) = match remaining_app_ids {
+        Some(remaining) => (Some(remaining), Some(Utc::now())),
+        None if team.is_paid => (None, Some(Utc::now())),
+        None => store
+            .list_accounts()
+            .ok()
+            .and_then(|accounts| {
+                accounts
+                    .into_iter()
+                    .find(|account| account.apple_id == normalized_apple_id)
+            })
+            .map_or((None, Some(Utc::now())), |account| {
+                (account.cached_app_ids_remaining, account.cached_at)
+            }),
+    };
     let _ = store.upsert_account(&AccountRecord {
-        apple_id: apple_id.to_owned(),
+        apple_id: normalized_apple_id.clone(),
         team_id: Some(team.team_id.clone()),
         team_name: Some(team.name.clone()),
         is_paid: team.is_paid,
-        anisette_origin: "mac".to_owned(),
-        cached_app_ids_remaining: remaining_app_ids,
-        cached_at: Some(Utc::now()),
+        anisette_origin: origin.as_str().to_owned(),
+        cached_app_ids_remaining,
+        cached_at,
     });
 
     let local_udid = local_mac::local_mac_udid();
@@ -335,7 +439,7 @@ pub(super) async fn authenticate_and_sign_apple_id(
         return Ok(Some(ManagedAppRecord {
             id,
             device_udid: udid.to_owned(),
-            apple_id: apple_id.to_owned(),
+            apple_id: normalized_apple_id,
             team_id: team.team_id.clone(),
             original_bundle_id: previous
                 .map_or_else(|| report.bundle_id.clone(), |old| old.original_bundle_id),

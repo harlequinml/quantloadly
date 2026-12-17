@@ -80,7 +80,7 @@ class BundleSmoke(unittest.TestCase):
 
     def invoke_probe(self, home):
         probe = self.root / "probe"
-        sources = sorted(OPTIONS.ipc_source.glob("IPC*.swift"))
+        sources = sorted(OPTIONS.ipc_source.glob("*.swift"))
         probe_source = Path(__file__).with_name("BundledDaemonProbe.swift")
         run(
             ["/usr/bin/swiftc", "-swift-version", "6", "-parse-as-library",
@@ -114,7 +114,7 @@ class BundleSmoke(unittest.TestCase):
         probe = self.root / "view-model-probe"
         run(
             ["/usr/bin/swiftc", "-swift-version", "6", "-parse-as-library",
-             *(sources / "IPCClient").glob("IPC*.swift"), *(sources / "Models").glob("AppViewModel*.swift"),
+             *(sources / "IPCClient").glob("*.swift"), *(sources / "Models").glob("AppViewModel*.swift"),
              Path(__file__).with_name("ViewModelProbe.swift"), "-o", probe],
             env=self.env,
             timeout=90,
@@ -203,8 +203,16 @@ class BundleSmoke(unittest.TestCase):
         for bundle in (self.contents, self.helper / "Contents"):
             path = bundle / "Resources/ru.lproj/Localizable.strings"
             strings = json.loads(run(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], env=self.env))
+            self.assertEqual(strings["needs_reauth"], "Войдите повторно")
+            self.assertEqual(strings["Revoke Certificate"], "Отозвать сертификат")
             self.assertEqual(strings["Update"], "Обновить")
             self.assertEqual(strings["Refresh all now"], "Обновить все сейчас")
+
+    def test_packaged_third_party_notices(self):
+        text = (self.contents / "Resources/ThirdPartyNotices.txt").read_text()
+        for dependency in ("apple-codesign", "rcgen", "option-ext", "ring"):
+            self.assertIn(f"https://static.crates.io/crates/{dependency}/", text)
+        self.assertNotIn(str(REPO), text)
 
     def test_bundle_metadata_and_nested_signatures(self):
         apps = [(self.app, "com.quantloadly.app", "Quantloadly"),
@@ -213,6 +221,7 @@ class BundleSmoke(unittest.TestCase):
             with self.subTest(identifier=identifier):
                 with (app / "Contents/Info.plist").open("rb") as stream:
                     info = plistlib.load(stream)
+                self.assertTrue(info["NSLocalNetworkUsageDescription"].strip())
                 self.assertEqual(info["CFBundleIdentifier"], identifier)
                 self.assertEqual(info["CFBundleExecutable"], executable)
                 self.assertEqual(info["CFBundleShortVersionString"], OPTIONS.version)

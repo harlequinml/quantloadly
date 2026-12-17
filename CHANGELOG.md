@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-17
+
+### Security and reliability
+
+- Provisioning profiles: verify the CMS signer chain to an Apple root, the signing certificate against its private key and validity dates, one team across all profiles, and extension Bundle ID prefixes. Choose the leaf certificate from a `.p12` that also carries its chain.
+- Installation: roll back the install journal only on a verdict from the device's installer. Any other failure after transfer starts is recorded as unknown, and automatic retries stay blocked until you confirm the result. Locks are released explicitly, which removes the spurious "device busy" refusals seen while other processes started.
+- Database: upgrade the schema from 2 to 3 after writing a checked backup (`state.db.schema2-<time>.bak`, newest three kept). A failed backup leaves the database unchanged. See [Restore the database](docs/usage.md#restore-the-database).
+- Vault: an unreadable vault reports `VAULT_UNREADABLE`, Auto-Refresh pauses affected apps for sign-in, and `quantloadlyd cli vault-recover --confirm` renames the files instead of deleting them.
+- Tweak packages: the outer `.deb` container is read by a bounded parser (a damaged header could stop the daemon), links inside frameworks and bundles are kept only when they stay inside the bundle, hard links and name conflicts are refused, an existing library that differs is never replaced, and libraries without arm64 code are refused.
+- Protocol profile: builds can pin up to four keys for rotation, imports can carry `expires_at`, a damaged stored profile no longer stops the daemon, and `quantloadlyd cli profile-reset --confirm` returns to the built-in profile. Official builds pin no key.
+
+### Changed
+
+- App Groups: show the groups found in the IPA signature, pass requested groups only to extensions that used groups, and check each extension profile's grant.
+- Signing in again keeps a recent free-team App ID count from Apple instead of resetting it to 10.
+- Russian interface: about 130 more strings, localized explanations for all 45 daemon error codes and job stages, and checks that keep new interface text in the catalog. Daemon diagnostics stay in English under **Details**.
+- VoiceOver skips decorative app icons next to app names.
+- Dependencies updated within Rust 1.89 compatibility, including `serde` 1.0.230 (1.0.229 was yanked).
+
+### Development
+
+- `cargo-fuzz` targets for IPA, provisioning profiles, `.deb`, Mach-O, IPC and signed protocol profiles. CI checks Rust 1.89 for all targets, translation coverage and license-version drift.
+
 ## [1.0.1] - 2026-12-13
 
 - Reuse app and extension identifiers on Apple ID updates, including custom IDs retained without Auto-Refresh. Reject conflicting teams and identifiers before provisioning.
@@ -35,5 +58,6 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0
 [1.0.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1
 [1.0.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0

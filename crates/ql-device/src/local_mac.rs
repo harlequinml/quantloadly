@@ -20,6 +20,7 @@ pub fn local_mac_udid() -> Option<String> {
 fn query_local_mac_udid() -> Option<String> {
     const UTF8: u32 = 0x0800_0100;
 
+    #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFStringCreateWithCString(
             alloc: *const c_void,

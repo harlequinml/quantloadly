@@ -103,7 +103,7 @@ public struct LogConsoleView: View {
                 .textFieldStyle(.plain)
                 .font(QLType.caption)
             if !filterText.isEmpty {
-                QLIconButton(icon: .close, dimension: 20, help: "Clear filter") {
+                QLIconButton(icon: .close, dimension: 20, help: String(localized: "Clear filter")) {
                     filterText = ""
                 }
             }

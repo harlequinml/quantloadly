@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 enum DaemonLauncher {
     static let daemonBundleId = "com.quantloadly.app.daemon"
+    private static var relaunchTask: Task<Void, Never>?
 
     static var daemonBundleURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/QuantloadlyDaemon.app")
@@ -15,18 +16,35 @@ enum DaemonLauncher {
         let targetPath = url.standardizedFileURL.path
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: daemonBundleId)
         var alreadyRunningCurrent = false
+        var obsolete: [NSRunningApplication] = []
         for app in running {
-            if app.bundleURL?.standardizedFileURL.path == targetPath {
+            if app.bundleURL?.standardizedFileURL.path == targetPath, !app.isTerminated {
                 alreadyRunningCurrent = true
-            } else {
+            } else if !app.isTerminated {
                 app.terminate()
+                obsolete.append(app)
             }
         }
         guard !alreadyRunningCurrent else { return }
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.activates = false
-        cfg.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+        relaunchTask?.cancel()
+        relaunchTask = Task { @MainActor in
+            await waitForTermination(obsolete)
+            guard !Task.isCancelled else { return }
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = false
+            cfg.createsNewApplicationInstance = false
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+        }
+    }
+
+    private static func waitForTermination(_ obsolete: [NSRunningApplication]) async {
+        for _ in 0..<20 {
+            if Task.isCancelled || obsolete.allSatisfy(\.isTerminated) { return }
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        for app in obsolete where !app.isTerminated {
+            _ = app.forceTerminate()
+        }
     }
 
     static var running: [NSRunningApplication] {
@@ -62,11 +80,12 @@ final class QuantloadlyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard shouldConfirmQuit?() == true else { return .terminateNow }
         let confirmation = NSAlert()
-        confirmation.messageText = "Keep the current job running?"
-        confirmation.informativeText = "Quitting stops the local daemon. "
-            + "Quantloadly will check the job status the next time it opens."
-        confirmation.addButton(withTitle: "Keep Running")
-        confirmation.addButton(withTitle: "Quit")
+        confirmation.messageText = String(localized: "Keep the current job running?")
+        confirmation.informativeText = String(
+            localized: "Quitting stops the local daemon. Quantloadly will check the job status the next time it opens."
+        )
+        confirmation.addButton(withTitle: String(localized: "Keep Running"))
+        confirmation.addButton(withTitle: String(localized: "Quit"))
         confirmation.buttons.first?.keyEquivalent = "\r"
         guard confirmation.runModal() == .alertSecondButtonReturn else {
             Task { @MainActor in

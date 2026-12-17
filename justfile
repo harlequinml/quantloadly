@@ -31,7 +31,7 @@ test-swift:
     QUANTLOADLYD_BIN="{{justfile_directory()}}/target/debug/quantloadlyd" swift test --package-path macos/Quantloadly
 
 lint-swift:
-    swiftlint lint --config .swiftlint.yml
+    swiftlint lint --strict --config .swiftlint.yml
 
 build-app: build-rust
     cd macos/Quantloadly && xcodegen generate --spec project.yml

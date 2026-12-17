@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import Observation
+import os
 
 public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
     case appleIdSideload = "apple_id_sideload"
@@ -81,6 +82,7 @@ public final class AppViewModel {
     public var installedDeviceApps: [InstalledAppDTO] = []
     public var isLoadingDeviceApps: Bool = false
     var settingsLoaded = false
+    var settingsRevision: UInt64 = 0
     public var settings: AppSettingsDTO = AppSettingsDTO()
     public var profileStatus: ProfileStatusDTO?
     public var pending2FASessionId: String?
@@ -95,6 +97,7 @@ public final class AppViewModel {
     // Advanced options (§7.4)
     public var customName: String = ""
     public var customVersion: String = ""
+    var appGroupList = ""
     public var customBundleId: String = ""
     public var enableFileSharing: Bool = false
     public var removeDeviceLimitations: Bool = false
@@ -103,16 +106,28 @@ public final class AppViewModel {
     public var tweakPaths: [String] = []
     public var hookingRuntime: String = "ElleKit"
     public var hookingRuntimePath: String = UserDefaults.standard.string(forKey: "ql.hookingRuntimePath") ?? ""
-    public var p12Path: String = ""
+    public var p12Path: String = "" {
+        didSet {
+            if p12Path.isEmpty { p12Password = "" }
+        }
+    }
     public var p12Password: String = ""
     public var reuseDevelopmentP12 = false
     public var mobileprovisionPath: String = ""
+
+    // Certificates
+    public var developmentCertificates: [DevelopmentCertificateDTO] = []
+    public var isLoadingCertificates = false
+    var certificateOwner: (account: String, team: String?)?
+    public var showCertificateManagerSheet = false
 
     // Job & Logs
     public internal(set) var activeJobId: String?
     public internal(set) var recoveryJobId: String?
     public internal(set) var failedJob: JobProgressNotification?
     public var recoveredJobResult: String?
+    /// Whether `recoveredJobResult` reports an Auto-Refresh run.
+    public var recoveredJobIsRefresh = false
     public internal(set) var canCheckInstallation = false
     public var progressStage: String = ""
     public var progressPercent: Int = 0
@@ -126,7 +141,7 @@ public final class AppViewModel {
 
     var client: IPCClient?
     private let daemonBin: String
-    private var inspectionID = UUID()
+    var inspectionID = UUID()
     var jobStartID: UUID?
     var pendingProgress: [JobProgressNotification] = []
     var notificationTask: Task<Void, Never>?
@@ -135,7 +150,7 @@ public final class AppViewModel {
     let pendingJobFile: URL
     private var usesStdio = false
     private var hasBootstrapped: Bool = false
-    private var knownDeviceNames: [String: String] = UserDefaults.standard
+    var knownDeviceNames: [String: String] = UserDefaults.standard
         .dictionary(forKey: "ql.knownDeviceNames") as? [String: String] ?? [:]
 
     public var hasConnectedIOSDevice: Bool {
@@ -166,12 +181,54 @@ public final class AppViewModel {
         let sockPath = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Quantloadly/run/d.sock")
             .path
-        if FileManager.default.fileExists(atPath: sockPath) {
+        if let launchdSocket = Self.resolveLaunchdSocketPath(),
+           FileManager.default.fileExists(atPath: launchdSocket) {
+            self.client = IPCClient(mode: .unixSocket(path: launchdSocket))
+        } else if FileManager.default.fileExists(atPath: sockPath) {
             self.client = IPCClient(mode: .unixSocket(path: sockPath))
         } else {
             self.client = IPCClient(mode: .stdio(executablePath: daemonBin))
             usesStdio = true
         }
+    }
+
+    private static func resolveLaunchdSocketPath() -> String? {
+        guard Bundle.main.bundleIdentifier == "com.quantloadly.app" else { return nil }
+        if let env = ProcessInfo.processInfo.environment["QUANTLOADLY_LAUNCHD_SOCKET"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return env
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["getenv", "QUANTLOADLY_LAUNCHD_SOCKET"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let pid = process.processIdentifier
+        let finished = OSAllocatedUnfairLock(initialState: false)
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            if semaphore.wait(timeout: .now() + .seconds(2)) == .timedOut {
+                let alreadyDone = finished.withLock { $0 }
+                if !alreadyDone && pid > 0 {
+                    Darwin.kill(pid, SIGTERM)
+                }
+            }
+        }
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+        finished.withLock { $0 = true }
+        semaphore.signal()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        let value = String(bytes: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty == false) ? value : nil
     }
 
     public func bootstrap() async {
@@ -187,17 +244,20 @@ public final class AppViewModel {
                     await client.disconnect()
                     try await connectBundledDaemon()
                 }
-            } catch IPCClientError.connectFailed {
+            } catch is CancellationError {
+                return
+            } catch IPCClientError.protocolVersionMismatch(let version) {
+                self.client = nil
+                errorBanner = IPCClientError.protocolVersionMismatch(version).localizedDescription
+                return
+            } catch {
+                await client.disconnect()
                 do {
                     try await connectBundledDaemon()
                 } catch {
                     errorBanner = error.localizedDescription
                     return
                 }
-            } catch {
-                if case IPCClientError.protocolVersionMismatch = error { self.client = nil }
-                errorBanner = error.localizedDescription
-                return
             }
             hasBootstrapped = true
         }
@@ -253,6 +313,7 @@ public final class AppViewModel {
             }
             self.settings = loadedSettings
             settingsLoaded = true
+            settingsRevision &+= 1
             self.isPrivacyMode = loadedSettings.privacyMode
             await updateDeviceList(client)
             self.accounts = try await client.listAccounts()
@@ -282,9 +343,12 @@ public final class AppViewModel {
                 case "DEVICE_UNTRUSTED": hint = String(localized: "Unlock the iPhone and confirm Trust This Computer.")
                 case "DEVICE_LOCKED": hint = String(localized: "Unlock the device and refresh the device list.")
                 case "DEVICE_WIFI_ASLEEP": hint = String(localized: "Wake the iPhone and check Wi-Fi or connect it by USB.")
-                default: hint = "The iPhone device service is unavailable. Reconnect the device and confirm it appears in Finder."
+                default:
+                    hint = String(
+                        localized: "The iPhone device service is unavailable. Reconnect the device and confirm it appears in Finder."
+                    )
                 }
-                deviceDiscoveryError = "\(hint) \(error.message)"
+                deviceDiscoveryError = String(localized: "\(hint)\nDetails: \(error.message)")
             } else {
                 deviceDiscoveryError = nil
                 lastDeviceCheck = Date()
@@ -305,145 +369,4 @@ public final class AppViewModel {
         signingMode == .appleIdSideload || (signingMode == .exportIpa && exportSigned && exportSigning == .appleID)
     }
 
-    public var signingSummary: String {
-        if usesAppleID && reuseDevelopmentP12 { return "Apple ID with imported development key" }
-        guard signingMode == .exportIpa else { return signingMode.label }
-        return exportSigned ? "Export with \(exportSigning.rawValue) signing" : "Unsigned export"
-    }
-
-    public var anisetteProviderTitle: String {
-        switch settings.anisetteMode {
-        case "sidestore": return "SideStore"
-        case "jkcoxson": return "jkcoxson"
-        case "iloader": return "iLoader"
-        default: return "Automatic"
-        }
-    }
-
-    public var anisetteProviderHosts: String {
-        let servers = settings.anisetteServerLists?[settings.anisetteMode] ?? []
-        return servers.compactMap { URL(string: $0)?.host }.joined(separator: ", ")
-    }
-
-    public func allowRemoteAnisette() async {
-        settings.remoteConsentAccepted = true
-        if !(await saveSettings()) {
-            settings.remoteConsentAccepted = false
-            authError = errorBanner
-        }
-    }
-
-    public func loadDeveloperTeams() async {
-        guard let client, let account = selectedAppleId else { return }
-        guard settings.remoteConsentAccepted else {
-            errorBanner = String(localized: "Allow Remote Anisette in Settings to check Apple Developer teams")
-            return
-        }
-        do {
-            let teams = try await client.listDeveloperTeams(appleId: account)
-            guard account == selectedAppleId else { return }
-            developerTeams = teams
-            if !teams.contains(where: { $0.id == selectedTeamID }) {
-                selectedTeamID = teams.count == 1 ? teams.first?.id : nil
-            }
-            if let old = updateIdentity?.teamId, teams.contains(where: { $0.id == old }) { selectedTeamID = old }
-            if teams.isEmpty { errorBanner = String(localized: "No Apple Developer team is available for this account") }
-        } catch {
-            guard account == selectedAppleId else { return }
-            developerTeams = []
-            selectedTeamID = nil
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    public func deviceDisplayName(for udid: String) -> String {
-        if let dev = devices.first(where: { $0.udid == udid }) {
-            return dev.name
-        }
-        if let cached = knownDeviceNames[udid] {
-            return cached
-        }
-        return "iPhone"
-    }
-
-    public func iconForApp(bundleId: String) -> NSImage? {
-        if let img = cachedIcons[bundleId] {
-            return img
-        }
-        let sanitized = bundleId.map { ch -> Character in
-            (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "." || ch == "-" || ch == "_")) ? ch : "_"
-        }
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Quantloadly/icons/\(String(sanitized)).png")
-        if let data = try? Data(contentsOf: path), let img = NSImage(data: data) {
-            cachedIcons[bundleId] = img
-            return img
-        }
-        return nil
-    }
-
-    func clearIPASelection() {
-        inspectionID = UUID()
-        clearPackageEdits()
-        selectedIPAPath = nil
-        preflight = nil
-        currentAppIcon = nil
-    }
-
-    public func inspectIPA(url: URL, replacing app: ManagedAppDTO? = nil) async {
-        guard let client else { return }
-        let requestID = UUID()
-        inspectionID = requestID
-        clearPackageEdits()
-        selectedIPAPath = url.path
-        preflight = nil
-        removedPluginPaths = []
-        currentAppIcon = nil
-        errorBanner = nil
-        do {
-            let report = try await client.inspectIPA(
-                path: url.path,
-                ignorePreflight: settings.ignorePreflightErrors
-            )
-            guard inspectionID == requestID else { return }
-            if let app {
-                guard report.bundleId == (app.originalBundleId ?? app.signedBundleId) else {
-                    errorBanner = String(localized: "Choose an IPA with the same original Bundle ID.")
-                    selectedIPAPath = nil
-                    return
-                }
-                selectedDeviceUDID = app.deviceUdid
-                signingMode = .appleIdSideload
-                selectedAppleId = app.appleId
-                autoRefresh = true
-                navigateToInstall = true
-            }
-            self.preflight = report
-            showReuseEdits = previousEdits?.source == report.bundleId
-            if !showReuseEdits { previousEdits = nil }
-            if let team = updateIdentity?.teamId, developerTeams.contains(where: { $0.id == team }) {
-                selectedTeamID = team
-            }
-            if let b64 = report.iconBase64,
-               let data = Data(base64Encoded: b64),
-               let img = NSImage(data: data) {
-                self.currentAppIcon = img
-                self.cachedIcons[report.bundleId] = img
-            }
-            appendLog("Inspected \(report.displayName) (\(report.bundleId))")
-        } catch {
-            guard inspectionID == requestID else { return }
-            self.errorBanner = error.localizedDescription
-            appendLog("IPA inspection failed: \(error.localizedDescription)")
-        }
-    }
-
-    public func setHookingRuntimePath(_ path: String) {
-        hookingRuntimePath = path
-        if path.isEmpty {
-            UserDefaults.standard.removeObject(forKey: "ql.hookingRuntimePath")
-        } else {
-            UserDefaults.standard.set(path, forKey: "ql.hookingRuntimePath")
-        }
-    }
 }

@@ -5,13 +5,18 @@ import Foundation
 extension AppViewModel {
     @discardableResult
     public func saveSettings() async -> Bool {
-        guard let client else { return false }
+        guard settingsLoaded, let client else { return false }
+        settingsRevision &+= 1
+        let expectedRevision = settingsRevision
         settings.privacyMode = isPrivacyMode
+        let snapshot = settings
         do {
-            try await client.setSettings(settings)
+            try await client.setSettings(snapshot)
         } catch {
             errorBanner = error.localizedDescription
-            if let restored = try? await client.getSettings() {
+            if settingsRevision == expectedRevision,
+               let restored = try? await client.getSettings(),
+               settingsRevision == expectedRevision {
                 settings = restored
                 isPrivacyMode = restored.privacyMode
             }
@@ -26,20 +31,6 @@ extension AppViewModel {
         return true
     }
 
-    public func addAccount(appleId: String, isPaid: Bool) async {
-        guard let client, !appleId.isEmpty else { return }
-        let rec = AccountRecordDTO(
-            appleId: appleId,
-            teamId: nil,
-            teamName: nil,
-            isPaid: isPaid,
-            anisetteOrigin: "mac",
-            cachedAppIdsRemaining: isPaid ? nil : 10
-        )
-        do { try await client.addAccount(rec) } catch { errorBanner = error.localizedDescription }
-        await refreshAll()
-    }
-
     public func removeAccount(_ appleId: String, keepSigningKeys: Bool) async {
         guard let client, !isJobBusy else { return }
         do {
@@ -52,13 +43,18 @@ extension AppViewModel {
         }
     }
 
-    public func checkAnisetteServer() async -> String {
-        guard let client else { return "Daemon unavailable" }
+    public func checkAnisetteServer() async -> AnisetteCheckResult {
+        guard let client else {
+            return AnisetteCheckResult(text: String(localized: "Daemon unavailable"), outcome: .failed)
+        }
         do {
             let url = try await client.checkAnisetteServer()
-            return "OK (\(url))"
+            return AnisetteCheckResult(text: String(localized: "Reachable: \(url)"), outcome: .succeeded)
         } catch {
-            return "Failed: \(error.localizedDescription)"
+            return AnisetteCheckResult(
+                text: String(localized: "Check failed: \(error.localizedDescription)"),
+                outcome: .failed
+            )
         }
     }
 
@@ -74,11 +70,12 @@ extension AppViewModel {
     public func exportPairingForSelectedDevice() async {
         guard let client, let udid = selectedDeviceUDID else { return }
         let warning = NSAlert()
-        warning.messageText = "Export device pairing file?"
-        warning.informativeText = "This file contains credentials that let another app connect as a trusted computer. "
-            + "Only share it with apps and people you trust."
-        warning.addButton(withTitle: "Export")
-        warning.addButton(withTitle: "Cancel")
+        warning.messageText = String(localized: "Export device pairing file?")
+        warning.informativeText = String(
+            localized: "This file contains credentials that let another app connect as a trusted computer."
+        ) + " " + String(localized: "Only share it with apps and people you trust.")
+        warning.addButton(withTitle: String(localized: "Export"))
+        warning.addButton(withTitle: String(localized: "Cancel"))
         guard warning.runModal() == .alertFirstButtonReturn else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "pairing.mobiledevicepairing"
@@ -137,5 +134,22 @@ extension AppViewModel {
         guard let client else { return }
         do { try await client.removeManagedApp(id: id) } catch { errorBanner = error.localizedDescription }
         await refreshAll()
+    }
+}
+
+/// Outcome of an Anisette server test, shown in Settings. The view picks the colour.
+public struct AnisetteCheckResult: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case succeeded
+        case failed
+        case informational
+    }
+
+    public let text: String
+    public let outcome: Outcome
+
+    public init(text: String, outcome: Outcome) {
+        self.text = text
+        self.outcome = outcome
     }
 }

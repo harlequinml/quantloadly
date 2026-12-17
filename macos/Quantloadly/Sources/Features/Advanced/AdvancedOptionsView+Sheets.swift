@@ -129,8 +129,8 @@ extension AdvancedOptionsView {
                 VStack(alignment: .leading, spacing: 0) {
                     plistHeaderRow
                     QLSettingsDivider()
-                    ForEach(Array($vm.infoPlistEntries.enumerated()), id: \.element.id) { idx, $entry in
-                        if idx > 0 { QLSettingsDivider() }
+                    ForEach($vm.infoPlistEntries) { $entry in
+                        if entry.id != vm.infoPlistEntries.first?.id { QLSettingsDivider() }
                         plistEntryRow($entry)
                     }
                 }
@@ -176,7 +176,7 @@ extension AdvancedOptionsView {
                 }
             }
             plistValueField(entry)
-            QLIconButton(icon: .trash, isDestructive: true, help: "Remove field") {
+            QLIconButton(icon: .trash, isDestructive: true, help: String(localized: "Remove field")) {
                 let targetId = entry.wrappedValue.id
                 vm.infoPlistEntries.removeAll { $0.id == targetId }
             }

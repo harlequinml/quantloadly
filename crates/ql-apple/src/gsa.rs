@@ -1,7 +1,5 @@
 //! Clean-room Apple GrandSlam SRP-6a, 2FA (trusted device + SMS), and `com.apple.gs.xcode.auth` client.
 
-use std::time::Duration;
-
 use aes::Aes256;
 use aes::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 use aes_gcm::{AeadInOut, AesGcm, KeyInit, Nonce};
@@ -13,22 +11,20 @@ use rand::Rng;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use srp::ClientVerifier;
 use srp::groups::G2048;
 use tracing::{debug, info, warn};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::errors::{map_apple_error, map_apple_http_error};
-use crate::profile::{ProtocolProfile, apple_http_builder, read_response_text, validate_apple_url};
+use crate::profile::{
+    ProtocolProfile, apple_http_builder, read_response_text, service_retry_delay,
+    validate_apple_url,
+};
 
 const URL_BAG_ENDPOINT: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
 const GSA_AUTH_URL: &str = "https://gsa.apple.com/auth";
 const GSA_VERIFY_PHONE_URL: &str = "https://gsa.apple.com/auth/verify/phone";
 const GSA_VERIFY_PHONE_CODE_URL: &str = "https://gsa.apple.com/auth/verify/phone/securitycode";
-
-fn service_retry_delay(attempt: usize, jitter_ms: u64) -> Duration {
-    Duration::from_millis(250 * (1 << attempt.min(2)) + jitter_ms.min(100))
-}
 
 /// Trusted phone number registered on an Apple Account for SMS/voice 2FA.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +111,7 @@ pub struct GrandSlamClient {
 
 impl GrandSlamClient {
     pub async fn connect(client_info: String, user_agent: String) -> Result<Self, QlError> {
-        let profile = ProtocolProfile::compiled_default()?;
+        let profile = ProtocolProfile::active()?;
         let http = apple_http_builder()
             .retry(reqwest::retry::never())
             .build()
@@ -192,21 +188,20 @@ impl GrandSlamClient {
             })
     }
 
-    fn plist_headers(&self, extra_headers: Option<HeaderMap>) -> HeaderMap {
+    fn plist_headers(&self, extra_headers: Option<HeaderMap>) -> Result<HeaderMap, QlError> {
         let mut headers = HeaderMap::new();
-        let mime = crate::claim_for(crate::RequestClass::GsaLoginSrp, crate::AnisetteOrigin::Mac)
-            .content_type;
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
-        headers.insert("Accept", HeaderValue::from_static(mime));
-        if let Ok(v) = HeaderValue::from_str(&self.client_info) {
-            headers.insert("X-Mme-Client-Info", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.user_agent) {
-            headers.insert("User-Agent", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.profile.xcode_version) {
-            headers.insert("X-Xcode-Version", v);
-        }
+        let mime = header_value(&self.profile.plist_content_type, "Content-Type")?;
+        headers.insert(CONTENT_TYPE, mime.clone());
+        headers.insert("Accept", mime);
+        headers.insert(
+            "X-Mme-Client-Info",
+            header_value(&self.client_info, "X-Mme-Client-Info")?,
+        );
+        headers.insert("User-Agent", header_value(&self.user_agent, "User-Agent")?);
+        headers.insert(
+            "X-Xcode-Version",
+            header_value(&self.profile.xcode_version, "X-Xcode-Version")?,
+        );
         headers.insert(
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
@@ -220,7 +215,7 @@ impl GrandSlamClient {
             }
         }
 
-        headers
+        Ok(headers)
     }
 
     pub async fn post_plist(
@@ -239,7 +234,7 @@ impl GrandSlamClient {
             )
         })?;
 
-        let headers = self.plist_headers(extra_headers);
+        let headers = self.plist_headers(extra_headers)?;
 
         let max_attempts = usize::from(self.profile.max_503_retries.min(3)) + 1;
         for attempt in 0..max_attempts {
@@ -307,7 +302,7 @@ impl GrandSlamClient {
     ) -> Result<LoginOutcome, QlError> {
         let gs_url = self.url("gsService")?;
         let srp_client = srp::Client::<G2048, Sha256>::new_with_options(false);
-        let mut a: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
+        let a = Zeroizing::new((0..32).map(|_| rand::random::<u8>()).collect::<Vec<u8>>());
         let a_pub = srp_client.compute_public_ephemeral(&a);
 
         // Step 1: init
@@ -347,7 +342,15 @@ impl GrandSlamClient {
             })?;
         let cookie = get_str(&resp1, "c")?;
         let sp = get_str(&resp1, "sp")?;
+        if sp != "s2k" && sp != "s2k_fo" {
+            return Err(QlError::new(
+                ErrorCode::AppleGrandSlamUnavailable,
+                format!("unsupported Apple SRP password protocol '{sp}'"),
+                false,
+            ));
+        }
 
+        let b_pub = normalize_srp_server_ephemeral(b_pub)?;
         let iters = bounded_srp_iterations(iters)?;
         let mut hashed_pw = Zeroizing::new(Sha256::digest(password.expose().as_bytes()).to_vec());
         let pw_input = Zeroizing::new(if sp == "s2k_fo" {
@@ -381,7 +384,7 @@ impl GrandSlamClient {
                     false,
                 )
             })?;
-        a.zeroize();
+        drop(a);
         drop(pbkdf2_key);
 
         // Step 2: complete
@@ -399,7 +402,7 @@ impl GrandSlamClient {
         check_gsa_status(&resp2)?;
 
         let m2 = get_data(&resp2, "M2")?;
-        verifier.verify_server(m2).map_err(|e| {
+        let session_key = verifier.verify_server(m2).map_err(|e| {
             QlError::new(
                 ErrorCode::AppleInvalidCredentials,
                 format!("Apple server proof M2 mismatch: {e}"),
@@ -408,7 +411,7 @@ impl GrandSlamClient {
         })?;
 
         let spd_enc = get_data(&resp2, "spd")?;
-        let spd_dec = Zeroizing::new(decrypt_spd_cbc(&verifier, spd_enc)?);
+        let spd_dec = Zeroizing::new(decrypt_spd_cbc(session_key, spd_enc)?);
         let spd: Dictionary = plist::from_bytes(&spd_dec).map_err(|e| {
             QlError::new(
                 ErrorCode::AppleGrandSlamUnavailable,
@@ -442,7 +445,18 @@ impl GrandSlamClient {
                 method: if sms_required {
                     TwoFactorMethod::Sms
                 } else {
-                    delivery.unwrap_or(TwoFactorMethod::TrustedDevice)
+                    delivery.unwrap_or_else(|| {
+                        if self
+                            .profile
+                            .two_factor_order
+                            .first()
+                            .is_some_and(|m| m == "sms")
+                        {
+                            TwoFactorMethod::Sms
+                        } else {
+                            TwoFactorMethod::TrustedDevice
+                        }
+                    })
                 },
                 trusted_phones: Vec::new(),
                 selected_phone_id: None,
@@ -508,58 +522,46 @@ impl GrandSlamClient {
         apple_session_id: Option<&str>,
         anisette_http_headers: &HeaderMap,
         include_content_type: bool,
-    ) -> HeaderMap {
-        let identity =
-            base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{gs_idms_token}"));
+    ) -> Result<HeaderMap, QlError> {
+        let identity = Zeroizing::new(
+            base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{gs_idms_token}")),
+        );
         let mut headers = anisette_http_headers.clone();
-        if let Ok(v) = HeaderValue::from_str(&identity) {
-            headers.insert("X-Apple-Identity-Token", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.client_info) {
-            headers.insert("X-Mme-Client-Info", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.user_agent) {
-            headers.insert("User-Agent", v);
-        }
+        headers.insert(
+            "X-Apple-Identity-Token",
+            header_value(&identity, "X-Apple-Identity-Token")?,
+        );
+        headers.insert(
+            "X-Mme-Client-Info",
+            header_value(&self.client_info, "X-Mme-Client-Info")?,
+        );
+        headers.insert("User-Agent", header_value(&self.user_agent, "User-Agent")?);
         headers.insert(
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
         headers.insert(
             "Accept",
-            HeaderValue::from_static(
-                crate::claim_for(
-                    crate::RequestClass::GsaTwoFactorSms,
-                    crate::AnisetteOrigin::Mac,
-                )
-                .content_type,
-            ),
+            header_value(&self.profile.sms_content_type, "Content-Type")?,
         );
         headers.insert("Accept-Language", HeaderValue::from_static("en-us"));
         if include_content_type {
             headers.insert(
                 CONTENT_TYPE,
-                HeaderValue::from_static(
-                    crate::claim_for(
-                        crate::RequestClass::GsaTwoFactorSms,
-                        crate::AnisetteOrigin::Mac,
-                    )
-                    .content_type,
-                ),
+                header_value(&self.profile.sms_content_type, "Content-Type")?,
             );
         }
         headers.insert("Connection", HeaderValue::from_static("close"));
-        if let Some(s) = scnt
-            && let Ok(v) = HeaderValue::from_str(s)
-        {
-            headers.insert("scnt", v);
+        if let Some(s) = scnt {
+            headers.insert("scnt", header_value(s, "scnt")?);
         }
-        if let Some(sid) = apple_session_id
-            && let Ok(v) = HeaderValue::from_str(sid)
-        {
-            headers.insert("X-Apple-ID-Session-Id", v);
+        if let Some(sid) = apple_session_id {
+            headers.insert(
+                "X-Apple-ID-Session-Id",
+                header_value(sid, "X-Apple-ID-Session-Id")?,
+            );
         }
-        headers
+        Ok(headers)
     }
 
     /// Opens the phone challenge. Apple can send a code during this request (HTTP 201).
@@ -576,7 +578,7 @@ impl GrandSlamClient {
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
             false,
-        );
+        )?;
         let resp = self
             .http
             .get(endpoint)
@@ -670,7 +672,7 @@ impl GrandSlamClient {
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
             true,
-        );
+        )?;
         let payload = serde_json::json!({
             "phoneNumber": { "id": used_id },
             "mode": used_mode,
@@ -730,11 +732,27 @@ impl GrandSlamClient {
     /// Validates a 6-digit SMS/voice 2FA code via `POST https://gsa.apple.com/auth/verify/phone/securitycode`.
     pub async fn validate_sms_2fa_code(
         &self,
-        pending: &PendingTwoFactor,
+        pending: &mut PendingTwoFactor,
         code: &str,
         anisette_http_headers: &HeaderMap,
     ) -> Result<(), QlError> {
         let _ = validate_apple_url(GSA_VERIFY_PHONE_CODE_URL)?;
+        self.validate_sms_2fa_code_at(
+            GSA_VERIFY_PHONE_CODE_URL,
+            pending,
+            code,
+            anisette_http_headers,
+        )
+        .await
+    }
+
+    async fn validate_sms_2fa_code_at(
+        &self,
+        endpoint: &str,
+        pending: &mut PendingTwoFactor,
+        code: &str,
+        anisette_http_headers: &HeaderMap,
+    ) -> Result<(), QlError> {
         let phone_id = pending.selected_phone_id.ok_or_else(|| {
             QlError::new(
                 ErrorCode::AppleSmsUnavailable,
@@ -754,7 +772,7 @@ impl GrandSlamClient {
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
             true,
-        );
+        )?;
         let payload = serde_json::json!({
             "phoneNumber": { "id": phone_id },
             "mode": mode,
@@ -762,7 +780,7 @@ impl GrandSlamClient {
         });
         let resp = self
             .http
-            .post(GSA_VERIFY_PHONE_CODE_URL)
+            .post(endpoint)
             .headers(headers)
             .json(&payload)
             .send()
@@ -774,6 +792,7 @@ impl GrandSlamClient {
                     false,
                 )
             })?;
+        capture_session_headers(resp.headers(), pending);
         let status = resp.status();
         let body = read_response_text(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
         if !status.is_success() {
@@ -781,6 +800,9 @@ impl GrandSlamClient {
                 format!("SMS 2FA verification rejected (HTTP {})", status.as_u16())
             });
             return Err(QlError::new(ErrorCode::AppleTwoFactorFailed, detail, false));
+        }
+        if let Some((ec, em)) = extract_plist_error(&body) {
+            return Err(map_apple_error(ec, &em));
         }
         debug!("SMS 2FA verification code accepted by Apple");
         Ok(())
@@ -795,22 +817,48 @@ impl GrandSlamClient {
         security_code: Option<&str>,
     ) -> Result<(), QlError> {
         let _ = validate_apple_url(url)?;
-        let identity =
-            base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{gs_idms_token}"));
+        self.send_2fa_get_at(
+            url,
+            adsid,
+            gs_idms_token,
+            anisette_http_headers,
+            security_code,
+        )
+        .await
+    }
+
+    async fn send_2fa_get_at(
+        &self,
+        url: &str,
+        adsid: &str,
+        gs_idms_token: &str,
+        anisette_http_headers: &HeaderMap,
+        security_code: Option<&str>,
+    ) -> Result<(), QlError> {
+        let raw_identity = Zeroizing::new(format!("{adsid}:{gs_idms_token}"));
+        let identity = Zeroizing::new(
+            base64::engine::general_purpose::STANDARD.encode(raw_identity.as_bytes()),
+        );
         let mut headers = anisette_http_headers.clone();
-        if let Ok(v) = HeaderValue::from_str(&identity) {
-            headers.insert("X-Apple-Identity-Token", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.client_info) {
-            headers.insert("X-Mme-Client-Info", v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&self.user_agent) {
-            headers.insert("User-Agent", v);
-        }
-        if let Some(c) = security_code
-            && let Ok(v) = HeaderValue::from_str(c)
-        {
-            headers.insert("security-code", v);
+        headers.insert(
+            "X-Apple-Identity-Token",
+            header_value(&identity, "X-Apple-Identity-Token")?,
+        );
+        headers.insert(
+            "X-Mme-Client-Info",
+            header_value(&self.client_info, "X-Mme-Client-Info")?,
+        );
+        headers.insert("User-Agent", header_value(&self.user_agent, "User-Agent")?);
+        if let Some(c) = security_code {
+            let trimmed = c.trim();
+            if trimmed.is_empty() {
+                return Err(QlError::new(
+                    ErrorCode::AppleTwoFactorFailed,
+                    "2FA verification code cannot be empty",
+                    false,
+                ));
+            }
+            headers.insert("security-code", header_value(trimmed, "security-code")?);
         }
         headers.insert("Connection", HeaderValue::from_static("close"));
 
@@ -828,14 +876,17 @@ impl GrandSlamClient {
                 )
             })?;
         let status = resp.status();
+        let body = read_response_text(resp, ErrorCode::AppleTwoFactorFailed).await?;
         if !status.is_success() {
-            let body = read_response_text(resp, ErrorCode::AppleTwoFactorFailed).await?;
             return Err(QlError::new(
                 ErrorCode::AppleTwoFactorFailed,
                 extract_apple_service_error(&body)
                     .unwrap_or_else(|| format!("Apple rejected the 2FA request (HTTP {status})")),
                 false,
             ));
+        }
+        if let Some((ec, em)) = extract_plist_error(&body) {
+            return Err(map_apple_error(ec, &em));
         }
         debug!("2FA request accepted by Apple");
         Ok(())
@@ -885,7 +936,16 @@ impl GrandSlamClient {
         req.insert("Request".to_owned(), Value::Dictionary(req_inner));
 
         let gs_url = self.url("gsService")?;
-        let resp = self.post_plist(&gs_url, &req, None).await?;
+        let (info, agent) = self
+            .profile
+            .xcode_identity(&self.client_info, &self.user_agent);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "X-Mme-Client-Info",
+            header_value(info, "X-Mme-Client-Info")?,
+        );
+        headers.insert("User-Agent", header_value(agent, "User-Agent")?);
+        let resp = self.post_plist(&gs_url, &req, Some(headers)).await?;
         check_gsa_status(&resp)?;
 
         let et = get_data(&resp, "et")?;
@@ -928,7 +988,7 @@ fn bounded_srp_iterations(iterations: i64) -> Result<u32, QlError> {
         })
 }
 
-fn check_gsa_status(resp: &Dictionary) -> Result<(), QlError> {
+pub fn check_gsa_status(resp: &Dictionary) -> Result<(), QlError> {
     if let Some(status) = resp.get("Status").and_then(Value::as_dictionary)
         && let Some(ec) = status.get("ec").and_then(Value::as_signed_integer)
         && ec != 0
@@ -962,16 +1022,16 @@ fn get_data<'a>(d: &'a Dictionary, key: &str) -> Result<&'a [u8], QlError> {
     })
 }
 
-fn hmac_session_key(verifier: &ClientVerifier<Sha256>, label: &[u8]) -> Result<Vec<u8>, QlError> {
-    let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(verifier.key())
+fn hmac_session_key(session_key: &[u8], label: &[u8]) -> Result<Zeroizing<Vec<u8>>, QlError> {
+    let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(session_key)
         .map_err(|e| QlError::new(ErrorCode::Internal, format!("HMAC error: {e}"), false))?;
     mac.update(label);
-    Ok(mac.finalize().into_bytes().to_vec())
+    Ok(Zeroizing::new(mac.finalize().into_bytes().to_vec()))
 }
 
-fn decrypt_spd_cbc(verifier: &ClientVerifier<Sha256>, data: &[u8]) -> Result<Vec<u8>, QlError> {
-    let mut key = hmac_session_key(verifier, b"extra data key:")?;
-    let mut iv_full = hmac_session_key(verifier, b"extra data iv:")?;
+fn decrypt_spd_cbc(session_key: &[u8], data: &[u8]) -> Result<Vec<u8>, QlError> {
+    let key = hmac_session_key(session_key, b"extra data key:")?;
+    let iv_full = hmac_session_key(session_key, b"extra data iv:")?;
     let dec = cbc::Decryptor::<Aes256>::new_from_slices(&key, &iv_full[..16]).map_err(|e| {
         QlError::new(
             ErrorCode::Internal,
@@ -979,16 +1039,72 @@ fn decrypt_spd_cbc(verifier: &ClientVerifier<Sha256>, data: &[u8]) -> Result<Vec
             false,
         )
     })?;
-    let out = dec.decrypt_padded_vec::<Pkcs7>(data).map_err(|e| {
+    dec.decrypt_padded_vec::<Pkcs7>(data).map_err(|e| {
         QlError::new(
             ErrorCode::AppleGrandSlamUnavailable,
             format!("SPD AES-CBC decrypt failed: {e}"),
             false,
         )
-    })?;
-    key.zeroize();
-    iv_full.zeroize();
-    Ok(out)
+    })
+}
+
+fn normalize_srp_server_ephemeral(b_pub: &[u8]) -> Result<&[u8], QlError> {
+    let trimmed = if b_pub.len() == 257 && b_pub[0] == 0 {
+        &b_pub[1..]
+    } else {
+        b_pub
+    };
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return Err(QlError::new(
+            ErrorCode::AppleGrandSlamUnavailable,
+            format!(
+                "Apple SRP server ephemeral B has invalid length {}",
+                b_pub.len()
+            ),
+            false,
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn header_value(raw: &str, name: &str) -> Result<HeaderValue, QlError> {
+    HeaderValue::from_str(raw).map_err(|_| {
+        QlError::new(
+            ErrorCode::AppleTwoFactorFailed,
+            format!("Invalid HTTP header value for {name}"),
+            false,
+        )
+    })
+}
+
+fn extract_plist_error(body: &str) -> Option<(i64, String)> {
+    let trimmed = body.trim_start();
+    if !trimmed.starts_with('<') {
+        return None;
+    }
+    let dict: Dictionary = plist::from_bytes(body.as_bytes()).ok()?;
+    let target = dict
+        .get("Response")
+        .and_then(Value::as_dictionary)
+        .unwrap_or(&dict);
+    let status = target
+        .get("Status")
+        .and_then(Value::as_dictionary)
+        .unwrap_or(target);
+    let ec = status
+        .get("ec")
+        .or_else(|| status.get("statusCode"))
+        .and_then(Value::as_signed_integer)?;
+    if ec == 0 {
+        return None;
+    }
+    let em = status
+        .get("em")
+        .or_else(|| status.get("statusMessage"))
+        .and_then(Value::as_string)
+        .unwrap_or("Apple rejected the 2FA request")
+        .to_owned();
+    Some((ec, em))
 }
 
 fn decrypt_apptoken_gcm(data: &[u8], session_key: &[u8]) -> Result<Vec<u8>, QlError> {
@@ -1123,6 +1239,7 @@ fn extract_apple_service_error(body: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -1136,15 +1253,17 @@ mod tests {
             user_agent: "fixture-agent".into(),
             url_bag: Dictionary::new(),
         };
-        let headers = client.plist_headers(None);
+        let headers = client.plist_headers(None).unwrap();
         assert_eq!(headers[CONTENT_TYPE], client.profile.plist_content_type);
         assert_eq!(headers["Accept"], headers[CONTENT_TYPE]);
         assert_eq!(headers["X-Mme-Client-Info"], "fixture-mac");
-        let sms =
-            client.build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), true);
+        let sms = client
+            .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), true)
+            .unwrap();
         assert_eq!(sms[CONTENT_TYPE], client.profile.sms_content_type);
-        let get =
-            client.build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), false);
+        let get = client
+            .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), false)
+            .unwrap();
         assert!(!get.contains_key(CONTENT_TYPE));
         assert_eq!(get["Accept"], sms[CONTENT_TYPE]);
     }
@@ -1422,9 +1541,18 @@ mod tests {
     }
     #[test]
     fn service_retry_delay_grows_and_is_bounded() {
-        assert_eq!(service_retry_delay(0, 0), Duration::from_millis(250));
-        assert_eq!(service_retry_delay(1, 50), Duration::from_millis(550));
-        assert_eq!(service_retry_delay(10, 1_000), Duration::from_millis(1_100));
+        assert_eq!(
+            service_retry_delay(0, 0),
+            std::time::Duration::from_millis(250)
+        );
+        assert_eq!(
+            service_retry_delay(1, 50),
+            std::time::Duration::from_millis(550)
+        );
+        assert_eq!(
+            service_retry_delay(10, 1_000),
+            std::time::Duration::from_millis(1_100)
+        );
     }
 
     #[test]
@@ -1434,5 +1562,115 @@ mod tests {
         assert!(bounded_srp_iterations(500_001).is_err());
         assert!(bounded_srp_iterations(0).is_err());
         assert!(bounded_srp_iterations(-1).is_err());
+    }
+
+    #[test]
+    fn validates_srp_server_ephemeral_length() {
+        assert!(normalize_srp_server_ephemeral(&[]).is_err());
+        assert_eq!(
+            normalize_srp_server_ephemeral(&[1; 256]).unwrap().len(),
+            256
+        );
+        let mut padded = vec![0u8];
+        padded.extend_from_slice(&[2u8; 256]);
+        assert_eq!(normalize_srp_server_ephemeral(&padded).unwrap().len(), 256);
+        assert!(normalize_srp_server_ephemeral(&[1u8; 257]).is_err());
+    }
+
+    #[tokio::test]
+    async fn send_2fa_get_rejects_http_200_error_plist_and_invalid_code_header()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (client, mut pending) = sms_fixture()?;
+        let empty_err = client
+            .send_2fa_get_at(
+                "http://127.0.0.1:1/validate",
+                "1",
+                "tok",
+                &HeaderMap::new(),
+                Some("   "),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(empty_err.code, ErrorCode::AppleTwoFactorFailed);
+        let bad_err = client
+            .send_2fa_get_at(
+                "http://127.0.0.1:1/validate",
+                "1",
+                "tok",
+                &HeaderMap::new(),
+                Some("bad\r\ncode"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_err.code, ErrorCode::AppleTwoFactorFailed);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/validate", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await? > 0 {
+                if line == "\r\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let plist = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Status</key><dict><key>ec</key><integer>-21669</integer><key>em</key><string>Incorrect code</string></dict></dict></plist>"#;
+            reader
+                .get_mut()
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{plist}",
+                        plist.len()
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            Ok::<_, std::io::Error>(())
+        });
+        let err = client
+            .send_2fa_get_at(&url, "1", "tok", &HeaderMap::new(), Some("123456"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::AppleTwoFactorFailed);
+        server.await??;
+
+        let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url2 = format!("http://{}/sms", listener2.local_addr()?);
+        let server2 = tokio::spawn(async move {
+            let (stream, _) = listener2.accept().await?;
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await? > 0 {
+                if line == "\r\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let body = r#"{"serviceErrors":[{"code":"-21669","message":"Wrong code"}]}"#;
+            reader
+                .get_mut()
+                .write_all(
+                    format!(
+                        "HTTP/1.1 400 Bad Request\r\nscnt: rotated-scnt\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            Ok::<_, std::io::Error>(())
+        });
+        pending.selected_phone_id = Some(1);
+        let err2 = client
+            .validate_sms_2fa_code_at(&url2, &mut pending, "000000", &HeaderMap::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err2.code, ErrorCode::AppleTwoFactorFailed);
+        assert_eq!(pending.scnt.as_deref(), Some("rotated-scnt"));
+        server2.await??;
+        Ok(())
     }
 }

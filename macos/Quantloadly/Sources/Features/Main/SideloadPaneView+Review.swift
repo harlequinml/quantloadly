@@ -11,19 +11,19 @@ extension SideloadPaneView {
             }
             if vm.signingMode != .exportIpa, let device = vm.devices.first(where: { $0.udid == vm.selectedDeviceUDID }) {
                 QLSettingsDivider()
-                QLSettingsRow("Target device") {
+                QLSettingsRow(String(localized: "Target device")) {
                     Text(vm.redactDeviceName(device.name, productType: device.productType, connection: device.connection))
                 }
             }
             if vm.usesAppleID, let team = vm.developerTeams.first(where: { $0.id == vm.selectedTeamID }) {
                 QLSettingsDivider()
-                QLSettingsRow("Apple Developer team") {
+                QLSettingsRow(String(localized: "Apple Developer team")) {
                     Text(vm.redactTeamName(team.name, isPaid: team.isPaid))
                 }
             }
             if vm.updateIdentity != nil {
                 QLSettingsDivider()
-                QLSettingsRow("Auto-Refresh") {
+                QLSettingsRow(String(localized: "Auto-Refresh")) {
                     if vm.signingMode == .appleIdSideload && vm.autoRefresh {
                         Text("Use the new IPA").font(QLType.caption)
                     } else {
@@ -33,7 +33,7 @@ extension SideloadPaneView {
             }
             if vm.signingMode != .normalInstall {
                 QLSettingsDivider()
-                QLSettingsRow("Modifications", subtitle: vm.signingSummary) {
+                QLSettingsRow(String(localized: "Modifications"), subtitle: vm.signingSummary) {
                     Text("\(vm.modificationCount)").monospacedDigit()
                 }
             }

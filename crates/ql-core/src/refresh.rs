@@ -9,6 +9,33 @@ pub(super) struct RefreshRetry {
     pub(super) retry_at: DateTime<Utc>,
 }
 
+/// How a failed refresh is recorded: `needs_reauth` pauses the account until
+/// the user signs in again, `fatal_error` waits for the user, and `active`
+/// schedules a bounded retry.
+pub(super) fn refresh_failure_status(error: &QlError) -> &'static str {
+    match error.code {
+        // An unreadable vault lost the saved session; after recovery the user
+        // signs in again, which resumes these apps.
+        ErrorCode::AppleSessionExpired
+        | ErrorCode::AppleInvalidCredentials
+        | ErrorCode::AppleTwoFactorFailed
+        | ErrorCode::AppleAccountLocked
+        | ErrorCode::AppleClientInfoMismatch
+        | ErrorCode::AppleTokenPlatformRejected
+        | ErrorCode::VaultUnreadable => "needs_reauth",
+        ErrorCode::IpaCorruptArchive
+        | ErrorCode::IpaInvalidPlist
+        | ErrorCode::IpaUnsupportedBundle
+        | ErrorCode::IpaEncryptedBinary
+        | ErrorCode::IpaPathTraversalBlocked
+        | ErrorCode::SigningCertificateInvalid
+        | ErrorCode::SigningProfileInvalid
+        | ErrorCode::AppleSigningIdentityChanged => "fatal_error",
+        _ if !error.retryable => "fatal_error",
+        _ => "active",
+    }
+}
+
 pub(super) fn retry_key(id: &str) -> String {
     format!("refresh_retry:{id}")
 }
@@ -240,7 +267,8 @@ pub async fn execute_refresh(
         {
             break;
         }
-        if paused_accounts.contains(&app.apple_id.to_ascii_lowercase()) {
+        if paused_accounts.contains(&normalize_apple_id(&app.apple_id)) {
+            failed += 1;
             store.set_refresh_failure(
                 &app.id,
                 &revision,
@@ -345,25 +373,10 @@ pub async fn execute_refresh(
         }
 
         failed += 1;
-        let status = match error.code {
-            ErrorCode::AppleSessionExpired
-            | ErrorCode::AppleInvalidCredentials
-            | ErrorCode::AppleTwoFactorFailed
-            | ErrorCode::AppleAccountLocked
-            | ErrorCode::AppleClientInfoMismatch
-            | ErrorCode::AppleTokenPlatformRejected => {
-                paused_accounts.insert(app.apple_id.to_ascii_lowercase());
-                "needs_reauth"
-            }
-            ErrorCode::IpaCorruptArchive
-            | ErrorCode::IpaInvalidPlist
-            | ErrorCode::IpaUnsupportedBundle
-            | ErrorCode::IpaEncryptedBinary
-            | ErrorCode::IpaPathTraversalBlocked
-            | ErrorCode::AppleSigningIdentityChanged => "fatal_error",
-            _ if !error.retryable => "fatal_error",
-            _ => "active",
-        };
+        let status = refresh_failure_status(&error);
+        if status == "needs_reauth" {
+            paused_accounts.insert(app.apple_id.to_ascii_lowercase());
+        }
         if store.set_refresh_failure(&app.id, &revision, status, &error.message)?
             && status == "active"
         {

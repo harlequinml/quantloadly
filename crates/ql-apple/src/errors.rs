@@ -11,9 +11,11 @@ pub fn map_apple_error(ec: i64, em: &str) -> QlError {
         -20101 => (ErrorCode::AppleInvalidCredentials, false),
         -22411 => (ErrorCode::AppleTwoFactorFailed, false),
         -20209 => (ErrorCode::AppleAccountLocked, false),
-        -80009 | -45061 => (ErrorCode::EnvAnisetteUnavailable, true),
-        7460 => (ErrorCode::AppleAppIdLimitReached, false),
-        9401 => (ErrorCode::AppleActiveAppLimitReached, false),
+        -80009 | -45061 | -22421 => (ErrorCode::EnvAnisetteUnavailable, true),
+        -21669 => (ErrorCode::AppleTwoFactorFailed, false),
+        1100 | -22406 => (ErrorCode::AppleSessionExpired, false),
+        7460 => (ErrorCode::AppleDevelopmentCertificateUnavailable, false),
+        9400 | 9401 => (ErrorCode::AppleAppIdLimitReached, false),
         _ => (ErrorCode::AppleGrandSlamUnavailable, false),
     };
     QlError::new(code, em, retryable).with_raw_code(ec.to_string())

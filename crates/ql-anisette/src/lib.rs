@@ -11,18 +11,21 @@ use chrono::{DateTime, SubsecRound, Utc};
 use futures::{SinkExt, StreamExt};
 use plist::{Dictionary, Value};
 use ql_apple::AnisetteOrigin;
+use ql_apple::gsa::check_gsa_status;
 use ql_apple::profile::{
     apple_http_builder, read_response_body, read_response_text, validate_apple_url,
 };
 use ql_types::{ErrorCode, QlError};
-use remote_url::{PublicDns, endpoint, public_addresses, validate_remote_url};
+use remote_url::{PublicDns, endpoint_with_policy, resolve_addresses, validate_url_with_policy};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio_tungstenite::client_async_tls_with_config;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
+use tokio_tungstenite::{WebSocketStream, client_async_tls_with_config, client_async_with_config};
 use tracing::warn;
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Default curated public Remote Anisette v3 servers (Mac ADI, verified live in M0 Spike 2).
 pub const DEFAULT_REMOTE_SERVERS: &[&str] = &[
@@ -50,7 +53,7 @@ pub enum AnisetteMode {
 pub struct AnisetteStatus {
     pub active_mode: AnisetteMode,
     pub active_provider: String,
-    pub origin: AnisetteOrigin,
+    pub origin: Option<AnisetteOrigin>,
     pub available: bool,
     pub remote_consent_accepted: bool,
 }
@@ -63,11 +66,21 @@ pub struct RemoteClientInfo {
 }
 
 /// Persistent Remote Anisette v3 machine provisioning state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct AnisetteV3State {
     pub keychain_identifier: Vec<u8>,
     pub device_id: String,
     pub adi_pb: Option<String>,
+}
+
+impl std::fmt::Debug for AnisetteV3State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnisetteV3State")
+            .field("keychain_identifier", &"[redacted]")
+            .field("device_id", &ql_types::redact_identifier(&self.device_id))
+            .field("adi_pb", &self.adi_pb.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 impl AnisetteV3State {
@@ -97,17 +110,38 @@ impl AnisetteV3State {
 }
 
 /// Fresh Anisette headers returned by a provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct AnisetteHeaders {
     pub machine_id: String,
     pub one_time_password: String,
     pub routing_info: String,
     pub device_id: String,
     pub local_user_id: String,
+    #[zeroize(skip)]
     pub client_time: DateTime<Utc>,
     pub client_info: String,
     pub user_agent: String,
+    #[zeroize(skip)]
     pub origin: AnisetteOrigin,
+}
+
+impl std::fmt::Debug for AnisetteHeaders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnisetteHeaders")
+            .field("machine_id", &"[redacted]")
+            .field("one_time_password", &"[redacted]")
+            .field("routing_info", &self.routing_info)
+            .field("device_id", &ql_types::redact_identifier(&self.device_id))
+            .field(
+                "local_user_id",
+                &ql_types::redact_identifier(&self.local_user_id),
+            )
+            .field("client_time", &self.client_time)
+            .field("client_info", &self.client_info)
+            .field("user_agent", &self.user_agent)
+            .field("origin", &self.origin)
+            .finish()
+    }
 }
 
 impl AnisetteHeaders {
@@ -201,7 +235,7 @@ impl AnisetteHeaders {
 #[async_trait]
 pub trait AnisetteProvider: Send + Sync {
     fn name(&self) -> &str;
-    fn origin(&self) -> AnisetteOrigin;
+
     async fn fetch_client_info(&self) -> Result<RemoteClientInfo, QlError>;
 }
 
@@ -241,31 +275,42 @@ enum GetHeadersResp {
 pub struct RemoteV3AnisetteProvider {
     servers: Vec<String>,
     consent_accepted: bool,
+    allow_custom_local: bool,
     client: reqwest::Client,
     apple_client: reqwest::Client,
 }
 
 impl RemoteV3AnisetteProvider {
     pub fn new(servers: Vec<String>, consent_accepted: bool) -> Result<Self, QlError> {
+        Self::new_with_options(servers, consent_accepted, false)
+    }
+
+    pub fn new_with_options(
+        servers: Vec<String>,
+        consent_accepted: bool,
+        allow_custom_local: bool,
+    ) -> Result<Self, QlError> {
         for server in &servers {
-            validate_remote_url(server).map_err(remote_policy_error)?;
+            validate_url_with_policy(server, allow_custom_local).map_err(remote_policy_error)?;
         }
-        let client = reqwest::Client::builder()
-            .https_only(true)
+        let mut builder = reqwest::Client::builder()
             .no_proxy()
-            .dns_resolver(std::sync::Arc::new(PublicDns))
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(15))
-            .http1_title_case_headers()
-            .build()
-            .map_err(|e| {
-                QlError::new(
-                    ErrorCode::EnvAnisetteUnavailable,
-                    format!("failed to build HTTP client: {e}"),
-                    true,
-                )
-            })?;
+            .http1_title_case_headers();
+        if !allow_custom_local {
+            builder = builder
+                .https_only(true)
+                .dns_resolver(std::sync::Arc::new(PublicDns));
+        }
+        let client = builder.build().map_err(|e| {
+            QlError::new(
+                ErrorCode::EnvAnisetteUnavailable,
+                format!("failed to build HTTP client: {e}"),
+                true,
+            )
+        })?;
         let apple_client = apple_http_builder().build().map_err(|e| {
             QlError::new(
                 ErrorCode::AppleGrandSlamUnavailable,
@@ -276,6 +321,7 @@ impl RemoteV3AnisetteProvider {
         Ok(Self {
             servers,
             consent_accepted,
+            allow_custom_local,
             client,
             apple_client,
         })
@@ -304,7 +350,8 @@ impl RemoteV3AnisetteProvider {
     /// Probes a specific Remote Anisette v3 server `/v3/client_info` endpoint.
     pub async fn check_server_health(&self, base_url: &str) -> Result<RemoteClientInfo, QlError> {
         self.require_consent()?;
-        let url = endpoint(base_url, "client_info").map_err(remote_policy_error)?;
+        let url = endpoint_with_policy(base_url, "client_info", self.allow_custom_local)
+            .map_err(remote_policy_error)?;
         let resp = self
             .client
             .get(url)
@@ -327,13 +374,34 @@ impl RemoteV3AnisetteProvider {
             })?;
 
         let body = read_response_body(resp, ErrorCode::EnvAnisetteUnavailable).await?;
-        serde_json::from_slice::<RemoteClientInfo>(&body).map_err(|e| {
+        let mut info = serde_json::from_slice::<RemoteClientInfo>(&body).map_err(|e| {
             QlError::new(
                 ErrorCode::EnvAnisetteUnavailable,
                 format!("invalid /v3/client_info JSON from {base_url}: {e}"),
                 true,
             )
-        })
+        })?;
+        // Preserve advertised values. Fill only missing fields when the other
+        // field identifies the provider platform.
+        if info.client_info.trim().is_empty() && info.user_agent.trim().is_empty() {
+            return Err(remote_policy_error(
+                "Anisette provider omitted the client identity",
+            ));
+        }
+        let profile = ql_apple::profile::ProtocolProfile::active()?;
+        let (client, agent) = match AnisetteOrigin::advertised(&info.client_info, &info.user_agent)
+        {
+            AnisetteOrigin::Android => (profile.android_client_info, profile.android_user_agent),
+            AnisetteOrigin::Mac => (profile.mac_client_info, profile.mac_user_agent),
+            AnisetteOrigin::Windows => return Ok(info),
+        };
+        if info.client_info.trim().is_empty() {
+            info.client_info = client;
+        }
+        if info.user_agent.trim().is_empty() {
+            info.user_agent = agent;
+        }
+        Ok(info)
     }
 
     /// Picks the first reachable remote Anisette v3 server and returns `(base_url, client_info)`.
@@ -369,18 +437,25 @@ impl RemoteV3AnisetteProvider {
         self.require_consent()?;
         let _ = validate_apple_url(start_url)?;
         let _ = validate_apple_url(finish_url)?;
-        let mut ws_url = endpoint(base_url, "provisioning_session").map_err(remote_policy_error)?;
+        let mut ws_url =
+            endpoint_with_policy(base_url, "provisioning_session", self.allow_custom_local)
+                .map_err(remote_policy_error)?;
+        let use_tls = ws_url.scheme() == "https";
+        let port = ws_url
+            .port_or_known_default()
+            .unwrap_or(if use_tls { 443 } else { 80 });
         ws_url
-            .set_scheme("wss")
+            .set_scheme(if use_tls { "wss" } else { "ws" })
             .map_err(|_| remote_policy_error("invalid Anisette WebSocket URL"))?;
 
         tokio::time::timeout(Duration::from_secs(45), async {
             let host = ws_url
                 .host_str()
                 .ok_or_else(|| remote_policy_error("missing Anisette host"))?;
-            let addresses = public_addresses(host.trim_matches(['[', ']']), 443)
-                .await
-                .map_err(remote_policy_error)?;
+            let addresses =
+                resolve_addresses(host.trim_matches(['[', ']']), port, self.allow_custom_local)
+                    .await
+                    .map_err(remote_policy_error)?;
             let stream = tokio::net::TcpStream::connect(addresses.as_slice())
                 .await
                 .map_err(|e| {
@@ -393,8 +468,21 @@ impl RemoteV3AnisetteProvider {
             let mut config = WebSocketConfig::default();
             config.max_frame_size = Some(64 * 1024);
             config.max_message_size = Some(64 * 1024);
-            let (mut ws, _) =
-                client_async_tls_with_config(ws_url.as_str(), stream, Some(config), None)
+            if use_tls {
+                let (ws, _) =
+                    client_async_tls_with_config(ws_url.as_str(), stream, Some(config), None)
+                        .await
+                        .map_err(|e| {
+                            QlError::new(
+                                ErrorCode::EnvAnisetteUnavailable,
+                                format!("Anisette WebSocket handshake failed: {e}"),
+                                true,
+                            )
+                        })?;
+                self.drive_provisioning_ws(ws, client_info, start_url, finish_url, state)
+                    .await
+            } else {
+                let (ws, _) = client_async_with_config(ws_url.as_str(), stream, Some(config))
                     .await
                     .map_err(|e| {
                         QlError::new(
@@ -403,121 +491,9 @@ impl RemoteV3AnisetteProvider {
                             true,
                         )
                     })?;
-
-            let mut next = ProvisioningStep::Identifier;
-            for _ in 0..12 {
-                let Some(frame) = ws.next().await else { break };
-                let msg = frame.map_err(|e| {
-                    QlError::new(
-                        ErrorCode::EnvAnisetteUnavailable,
-                        format!("Anisette WebSocket error: {e}"),
-                        true,
-                    )
-                })?;
-                let text = match msg {
-                    Message::Text(t) => t.to_string(),
-                    Message::Close(_) => {
-                        return Err(QlError::new(
-                            ErrorCode::EnvAnisetteUnavailable,
-                            "Anisette provisioning WebSocket closed unexpectedly",
-                            true,
-                        ));
-                    }
-                    _ => continue,
-                };
-
-                let parsed: ProvisioningMsg = serde_json::from_str(&text).map_err(|e| {
-                    QlError::new(
-                        ErrorCode::EnvAnisetteUnavailable,
-                        format!("invalid Anisette provisioning message: {e}"),
-                        false,
-                    )
-                })?;
-
-                if matches!(parsed, ProvisioningMsg::Other) {
-                    continue;
-                }
-                next = next.advance(&parsed)?;
-                match parsed {
-                    ProvisioningMsg::GiveIdentifier => {
-                        let b64 = base64::engine::general_purpose::STANDARD
-                            .encode(&state.keychain_identifier);
-                        let reply = serde_json::json!({ "identifier": b64 }).to_string();
-                        ws.send(Message::Text(reply.into())).await.map_err(|e| {
-                            QlError::new(
-                                ErrorCode::EnvAnisetteUnavailable,
-                                format!("failed sending identifier: {e}"),
-                                true,
-                            )
-                        })?;
-                    }
-                    ProvisioningMsg::GiveStartProvisioningData => {
-                        let mut root = Dictionary::new();
-                        root.insert("Header".to_owned(), Value::Dictionary(Dictionary::new()));
-                        root.insert("Request".to_owned(), Value::Dictionary(Dictionary::new()));
-                        let resp = self
-                            .post_apple_provisioning_plist(start_url, client_info, state, &root)
-                            .await?;
-                        let spim =
-                            resp.get("spim").and_then(Value::as_string).ok_or_else(|| {
-                                QlError::new(
-                                    ErrorCode::EnvAnisetteUnavailable,
-                                    "Apple startMachineProvisioning response missing spim",
-                                    true,
-                                )
-                            })?;
-                        let reply = serde_json::json!({ "spim": spim }).to_string();
-                        ws.send(Message::Text(reply.into())).await.map_err(|e| {
-                            QlError::new(
-                                ErrorCode::EnvAnisetteUnavailable,
-                                format!("failed sending spim: {e}"),
-                                true,
-                            )
-                        })?;
-                    }
-                    ProvisioningMsg::GiveEndProvisioningData { cpim } => {
-                        let mut req_dict = Dictionary::new();
-                        req_dict.insert("cpim".to_owned(), Value::String(cpim));
-                        let mut root = Dictionary::new();
-                        root.insert("Header".to_owned(), Value::Dictionary(Dictionary::new()));
-                        root.insert("Request".to_owned(), Value::Dictionary(req_dict));
-                        let resp = self
-                            .post_apple_provisioning_plist(finish_url, client_info, state, &root)
-                            .await?;
-                        let ptm = resp.get("ptm").and_then(Value::as_string).ok_or_else(|| {
-                            QlError::new(
-                                ErrorCode::EnvAnisetteUnavailable,
-                                "Apple endMachineProvisioning response missing ptm",
-                                true,
-                            )
-                        })?;
-                        let tk = resp.get("tk").and_then(Value::as_string).ok_or_else(|| {
-                            QlError::new(
-                                ErrorCode::EnvAnisetteUnavailable,
-                                "Apple endMachineProvisioning response missing tk",
-                                true,
-                            )
-                        })?;
-                        let reply = serde_json::json!({ "ptm": ptm, "tk": tk }).to_string();
-                        ws.send(Message::Text(reply.into())).await.map_err(|e| {
-                            QlError::new(
-                                ErrorCode::EnvAnisetteUnavailable,
-                                format!("failed sending ptm/tk: {e}"),
-                                true,
-                            )
-                        })?;
-                    }
-                    ProvisioningMsg::ProvisioningSuccess { adi_pb } => {
-                        state.adi_pb = Some(adi_pb);
-                        return Ok(());
-                    }
-                    ProvisioningMsg::Other => {}
-                }
+                self.drive_provisioning_ws(ws, client_info, start_url, finish_url, state)
+                    .await
             }
-
-            Err(remote_policy_error(
-                "Anisette provisioning stopped before completion",
-            ))
         })
         .await
         .map_err(|_| {
@@ -529,7 +505,160 @@ impl RemoteV3AnisetteProvider {
         })?
     }
 
+    async fn drive_provisioning_ws<S>(
+        &self,
+        mut ws: WebSocketStream<S>,
+        client_info: &RemoteClientInfo,
+        start_url: &str,
+        finish_url: &str,
+        state: &mut AnisetteV3State,
+    ) -> Result<(), QlError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let mut next = ProvisioningStep::Identifier;
+        let mut protocol_messages = 0usize;
+        let mut total_frames = 0usize;
+        while protocol_messages < 12 && total_frames < 64 {
+            let Some(frame) = ws.next().await else { break };
+            total_frames += 1;
+            let msg = frame.map_err(|e| {
+                QlError::new(
+                    ErrorCode::EnvAnisetteUnavailable,
+                    format!("Anisette WebSocket error: {e}"),
+                    true,
+                )
+            })?;
+            let text = match msg {
+                Message::Text(t) => t.to_string(),
+                Message::Ping(payload) => {
+                    ws.send(Message::Pong(payload)).await.map_err(|e| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            format!("failed responding to Anisette ping: {e}"),
+                            true,
+                        )
+                    })?;
+                    continue;
+                }
+                Message::Pong(_) => continue,
+                Message::Close(_) => {
+                    return Err(QlError::new(
+                        ErrorCode::EnvAnisetteUnavailable,
+                        "Anisette provisioning WebSocket closed unexpectedly",
+                        true,
+                    ));
+                }
+                _ => continue,
+            };
+            protocol_messages += 1;
+
+            let parsed: ProvisioningMsg = serde_json::from_str(&text).map_err(|e| {
+                QlError::new(
+                    ErrorCode::EnvAnisetteUnavailable,
+                    format!("invalid Anisette provisioning message: {e}"),
+                    false,
+                )
+            })?;
+
+            if matches!(parsed, ProvisioningMsg::Other) {
+                continue;
+            }
+            next = next.advance(&parsed)?;
+            match parsed {
+                ProvisioningMsg::GiveIdentifier => {
+                    let b64 = base64::engine::general_purpose::STANDARD
+                        .encode(&state.keychain_identifier);
+                    let reply = serde_json::json!({ "identifier": b64 }).to_string();
+                    ws.send(Message::Text(reply.into())).await.map_err(|e| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            format!("failed sending identifier: {e}"),
+                            true,
+                        )
+                    })?;
+                }
+                ProvisioningMsg::GiveStartProvisioningData => {
+                    let mut root = Dictionary::new();
+                    root.insert("Header".to_owned(), Value::Dictionary(Dictionary::new()));
+                    root.insert("Request".to_owned(), Value::Dictionary(Dictionary::new()));
+                    let resp = self
+                        .post_apple_provisioning_plist(start_url, client_info, state, &root)
+                        .await?;
+                    let spim = resp.get("spim").and_then(Value::as_string).ok_or_else(|| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            "Apple startMachineProvisioning response missing spim",
+                            true,
+                        )
+                    })?;
+                    let reply = serde_json::json!({ "spim": spim }).to_string();
+                    ws.send(Message::Text(reply.into())).await.map_err(|e| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            format!("failed sending spim: {e}"),
+                            true,
+                        )
+                    })?;
+                }
+                ProvisioningMsg::GiveEndProvisioningData { cpim } => {
+                    let mut req_dict = Dictionary::new();
+                    req_dict.insert("cpim".to_owned(), Value::String(cpim));
+                    let mut root = Dictionary::new();
+                    root.insert("Header".to_owned(), Value::Dictionary(Dictionary::new()));
+                    root.insert("Request".to_owned(), Value::Dictionary(req_dict));
+                    let resp = self
+                        .post_apple_provisioning_plist(finish_url, client_info, state, &root)
+                        .await?;
+                    let ptm = resp.get("ptm").and_then(Value::as_string).ok_or_else(|| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            "Apple endMachineProvisioning response missing ptm",
+                            true,
+                        )
+                    })?;
+                    let tk = resp.get("tk").and_then(Value::as_string).ok_or_else(|| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            "Apple endMachineProvisioning response missing tk",
+                            true,
+                        )
+                    })?;
+                    let reply = serde_json::json!({ "ptm": ptm, "tk": tk }).to_string();
+                    ws.send(Message::Text(reply.into())).await.map_err(|e| {
+                        QlError::new(
+                            ErrorCode::EnvAnisetteUnavailable,
+                            format!("failed sending ptm/tk: {e}"),
+                            true,
+                        )
+                    })?;
+                }
+                ProvisioningMsg::ProvisioningSuccess { adi_pb } => {
+                    state.adi_pb = Some(adi_pb);
+                    return Ok(());
+                }
+                ProvisioningMsg::Other => {}
+            }
+        }
+
+        Err(remote_policy_error(
+            "Anisette provisioning stopped before completion",
+        ))
+    }
+
     async fn post_apple_provisioning_plist(
+        &self,
+        url: &str,
+        client_info: &RemoteClientInfo,
+        state: &AnisetteV3State,
+        body: &Dictionary,
+    ) -> Result<Dictionary, QlError> {
+        let _ = validate_apple_url(url)?;
+        self.post_apple_provisioning_plist_at(url, client_info, state, body)
+            .await
+    }
+
+    async fn post_apple_provisioning_plist_at(
         &self,
         url: &str,
         client_info: &RemoteClientInfo,
@@ -547,7 +676,7 @@ impl RemoteV3AnisetteProvider {
 
         let resp = self
             .apple_client
-            .post(validate_apple_url(url)?)
+            .post(url)
             .header(CONTENT_TYPE, "text/xml")
             .header("Accept", "text/xml")
             .header("X-Mme-Client-Info", &client_info.client_info)
@@ -568,11 +697,18 @@ impl RemoteV3AnisetteProvider {
 
         let status = resp.status();
         let text = read_response_text(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
+        if status.is_server_error() {
+            return Err(QlError::new(
+                ErrorCode::EnvAnisetteUnavailable,
+                format!("Apple provisioning returned HTTP {}", status.as_u16()),
+                true,
+            ));
+        }
         if !status.is_success() {
             return Err(QlError::new(
                 ErrorCode::AppleEdgeRejected,
                 format!("Apple provisioning returned HTTP {}", status.as_u16()),
-                status.as_u16() == 503,
+                false,
             ));
         }
 
@@ -583,7 +719,7 @@ impl RemoteV3AnisetteProvider {
                 false,
             )
         })?;
-        parsed
+        let response = parsed
             .get("Response")
             .and_then(Value::as_dictionary)
             .cloned()
@@ -593,7 +729,9 @@ impl RemoteV3AnisetteProvider {
                     "Apple provisioning plist missing Response dictionary",
                     false,
                 )
-            })
+            })?;
+        check_gsa_status(&response)?;
+        Ok(response)
     }
 
     /// Fetches fresh OTP Anisette headers from `/v3/get_headers`.
@@ -605,7 +743,19 @@ impl RemoteV3AnisetteProvider {
         sim_resync: Option<&str>,
     ) -> Result<AnisetteHeaders, QlError> {
         self.require_consent()?;
-        let url = endpoint(base_url, "get_headers").map_err(remote_policy_error)?;
+        let url = endpoint_with_policy(base_url, "get_headers", self.allow_custom_local)
+            .map_err(remote_policy_error)?;
+        self.fetch_headers_at(url.as_str(), client_info, state, sim_resync)
+            .await
+    }
+
+    async fn fetch_headers_at(
+        &self,
+        url: &str,
+        client_info: &RemoteClientInfo,
+        state: &AnisetteV3State,
+        sim_resync: Option<&str>,
+    ) -> Result<AnisetteHeaders, QlError> {
         let Some(adi_pb) = state.adi_pb.as_deref() else {
             return Err(QlError::new(
                 ErrorCode::EnvAnisetteUnavailable,
@@ -637,29 +787,16 @@ impl RemoteV3AnisetteProvider {
                     format!("Anisette /v3/get_headers failed: {e}"),
                     true,
                 )
-            })?
-            .error_for_status()
-            .map_err(|e| {
-                QlError::new(
-                    ErrorCode::EnvAnisetteUnavailable,
-                    format!("Anisette /v3/get_headers HTTP error: {e}"),
-                    true,
-                )
             })?;
 
+        let status = resp.status();
         let body = read_response_body(resp, ErrorCode::EnvAnisetteUnavailable).await?;
-        match serde_json::from_slice::<GetHeadersResp>(&body).map_err(|e| {
-            QlError::new(
-                ErrorCode::EnvAnisetteUnavailable,
-                format!("invalid /v3/get_headers JSON: {e}"),
-                true,
-            )
-        })? {
-            GetHeadersResp::Ok {
+        match serde_json::from_slice::<GetHeadersResp>(&body) {
+            Ok(GetHeadersResp::Ok {
                 machine_id,
                 one_time_password,
                 routing_info,
-            } => Ok(AnisetteHeaders {
+            }) if status.is_success() => Ok(AnisetteHeaders {
                 machine_id,
                 one_time_password,
                 routing_info,
@@ -668,9 +805,31 @@ impl RemoteV3AnisetteProvider {
                 client_time: Utc::now(),
                 client_info: client_info.client_info.clone(),
                 user_agent: client_info.user_agent.clone(),
-                origin: AnisetteOrigin::Mac,
+                origin: AnisetteOrigin::advertised(
+                    &client_info.client_info,
+                    &client_info.user_agent,
+                ),
             }),
-            GetHeadersResp::Err { message } => Err(anisette_service_error(&message)),
+            Ok(GetHeadersResp::Err { message }) => Err(anisette_service_error(&message)),
+            Ok(GetHeadersResp::Ok { .. }) => Err(QlError::new(
+                ErrorCode::EnvAnisetteUnavailable,
+                format!("Anisette /v3/get_headers HTTP error {}", status.as_u16()),
+                true,
+            )),
+            Err(e) => {
+                if !status.is_success() {
+                    return Err(QlError::new(
+                        ErrorCode::EnvAnisetteUnavailable,
+                        format!("Anisette /v3/get_headers HTTP error {}", status.as_u16()),
+                        true,
+                    ));
+                }
+                Err(QlError::new(
+                    ErrorCode::EnvAnisetteUnavailable,
+                    format!("invalid /v3/get_headers JSON: {e}"),
+                    true,
+                ))
+            }
         }
     }
 }
@@ -726,10 +885,6 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
         "Remote Anisette v3"
     }
 
-    fn origin(&self) -> AnisetteOrigin {
-        AnisetteOrigin::Mac
-    }
-
     async fn fetch_client_info(&self) -> Result<RemoteClientInfo, QlError> {
         let (_, info) = self.pick_working_server().await?;
         Ok(info)
@@ -761,6 +916,44 @@ mod tests {
         assert_eq!(anisette_service_error("status -450612").raw_code, None);
     }
 
+    #[tokio::test]
+    async fn loopback_ws_rejects_repeated_identifier_before_apple_requests() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let request = Message::Text(r#"{"result":"GiveIdentifier"}"#.into());
+            ws.send(request.clone()).await.unwrap();
+            let response = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let json: serde_json::Value = serde_json::from_str(&response).unwrap();
+            assert!(json["identifier"].is_string());
+            ws.send(request).await.unwrap();
+        });
+        let provider = RemoteV3AnisetteProvider::with_defaults(true).unwrap();
+        let mut state = AnisetteV3State::generate();
+        let info = RemoteClientInfo {
+            client_info: "fixture".into(),
+            user_agent: "test".into(),
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let (ws, _) = client_async_with_config(format!("ws://{addr}/"), stream, None)
+                .await
+                .unwrap();
+            assert!(
+                provider
+                    .drive_provisioning_ws(ws, &info, "", "", &mut state)
+                    .await
+                    .is_err()
+            );
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+        assert!(!state.is_provisioned());
+    }
+
     #[test]
     fn provisioning_accepts_each_step_once_in_order() {
         let id = ProvisioningMsg::GiveIdentifier;
@@ -788,5 +981,135 @@ mod tests {
         assert_eq!(state.keychain_identifier.len(), 16);
         assert_eq!(state.md_lu_hex().len(), 64);
         assert!(!state.is_provisioned());
+
+        let state_debug = format!("{state:?}");
+        assert!(!state_debug.contains(&hex::encode(&state.keychain_identifier)));
+
+        let headers = AnisetteHeaders {
+            machine_id: "secret-machine".to_owned(),
+            one_time_password: "secret-otp".to_owned(),
+            routing_info: "1".to_owned(),
+            device_id: "DEVICE-1234-5678".to_owned(),
+            local_user_id: "0123456789abcdef".to_owned(),
+            client_time: Utc::now(),
+            client_info: "ci".to_owned(),
+            user_agent: "ua".to_owned(),
+            origin: AnisetteOrigin::Mac,
+        };
+        let hdr_debug = format!("{headers:?}");
+        assert!(!hdr_debug.contains("secret-machine"));
+        assert!(!hdr_debug.contains("secret-otp"));
+    }
+
+    #[tokio::test]
+    async fn fetch_headers_parses_45061_on_http_400_and_provisioning_checks_status() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // 1. /v3/get_headers returning HTTP 400 with -45061
+            {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let body = r#"{"message":"Provisioning error (-45061)"}"#;
+                let resp = format!(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                reader.get_mut().write_all(resp.as_bytes()).await.unwrap();
+            }
+            // 2. provisioning plist returning Status.ec = -22421
+            {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let body = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Response</key><dict><key>Status</key><dict><key>ec</key><integer>-22421</integer><key>em</key><string>Anisette error</string></dict></dict></dict></plist>"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                reader.get_mut().write_all(resp.as_bytes()).await.unwrap();
+            }
+            // 3. provisioning plist HTTP 500 -> EnvAnisetteUnavailable retryable
+            {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                reader.get_mut().write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let provider = RemoteV3AnisetteProvider {
+            servers: vec![],
+            consent_accepted: true,
+            allow_custom_local: false,
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            apple_client: apple_http_builder()
+                .https_only(false)
+                .no_proxy()
+                .build()
+                .unwrap(),
+        };
+        let mut state = AnisetteV3State::generate();
+        state.adi_pb = Some("stub".to_owned());
+        let ci = RemoteClientInfo {
+            client_info: "ci".to_owned(),
+            user_agent: "ua".to_owned(),
+        };
+
+        let err = provider
+            .fetch_headers_at(&format!("http://{addr}/v3/get_headers"), &ci, &state, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::EnvAnisetteUnavailable);
+        assert_eq!(err.raw_code.as_deref(), Some("-45061"));
+        assert!(err.retryable);
+
+        let prov_err = provider
+            .post_apple_provisioning_plist_at(
+                &format!("http://{addr}/start"),
+                &ci,
+                &state,
+                &Dictionary::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(prov_err.code, ErrorCode::EnvAnisetteUnavailable);
+        assert!(prov_err.retryable);
+
+        let http500_err = provider
+            .post_apple_provisioning_plist_at(
+                &format!("http://{addr}/start"),
+                &ci,
+                &state,
+                &Dictionary::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(http500_err.code, ErrorCode::EnvAnisetteUnavailable);
+        assert!(http500_err.retryable);
+
+        server.await.unwrap();
     }
 }

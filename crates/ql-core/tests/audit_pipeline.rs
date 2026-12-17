@@ -476,7 +476,9 @@ async fn p12_export_rejects_wrong_password_then_signs_with_explicit_identity() {
     req.export_path = Some(output.clone());
     req.export_signed = true;
     req.p12_path = Some(p12);
-    req.p12_password = Some("wrong fixture password".to_owned());
+    req.p12_password = Some(ql_types::SecretString::new(
+        "wrong fixture password".to_owned(),
+    ));
     let run = |req| {
         tokio::time::timeout(
             Duration::from_secs(15),
@@ -491,7 +493,7 @@ async fn p12_export_rejects_wrong_password_then_signs_with_explicit_identity() {
     };
     assert!(run(req.clone()).await.unwrap().is_err());
     assert!(!output.exists());
-    req.p12_password = Some("synthetic-fixture".to_owned());
+    req.p12_password = Some(ql_types::SecretString::new("synthetic-fixture".to_owned()));
     run(req).await.unwrap().unwrap();
     let app = unpack_ipa_safe(&output, &fixture.0.join("certificate-signed")).unwrap();
     let identity = Command::new("/usr/bin/codesign")
@@ -603,6 +605,64 @@ async fn disabled_auto_refresh_does_not_discover_devices_or_touch_due_apps() {
     );
     assert!(device.state.lock().unwrap().events.is_empty());
     assert_eq!(store.managed_app(&app.id).unwrap(), Some(app));
+}
+
+#[tokio::test]
+async fn refresh_losing_phone_after_discovery_never_starts_signing_either_app() {
+    let fixture = Fixture::new();
+    let store = StateStore::open(&fixture.0.join("state.db")).unwrap();
+    let path = fixture.0.join("unused.ipa");
+    std::fs::write(&path, b"must not unpack").unwrap();
+    let app = managed(&path, Utc::now());
+    store.upsert_managed_app(&app).unwrap();
+    let mut other = app.clone();
+    other.id.push_str(".second");
+    other.original_bundle_id.push_str(".second");
+    other.signed_bundle_id.push_str(".second");
+    store.upsert_managed_app(&other).unwrap();
+    let device = Device::default();
+    device.state.lock().unwrap().transport = Some(ConnectionKind::Wifi);
+    let settings = AppSettings::default();
+    let plan = ql_core::plan_refresh(&store, &settings, &device, true, None)
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+    device.state.lock().unwrap().transport = None;
+    let summary = ql_core::execute_refresh(
+        &store,
+        &settings,
+        &device,
+        Arc::new(|p| {
+            assert!(
+                matches!(
+                    p.stage.as_str(),
+                    "connecting" | "refreshing" | "refresh_incomplete"
+                ),
+                "unexpected stage {}",
+                p.stage
+            );
+        }),
+        CancellationToken::new(),
+        plan,
+    )
+    .await
+    .unwrap();
+    assert_eq!((summary.refreshed, summary.failed), (0, 2));
+    assert_eq!(
+        device.state.lock().unwrap().events,
+        ["discover", "discover", "discover"]
+    );
+    for saved in store.list_managed_apps().unwrap() {
+        assert_eq!(saved.status, "active");
+        assert_eq!(saved.last_refreshed_at, app.last_refreshed_at);
+        assert!(!store.install_pending(&saved).unwrap());
+        assert!(saved.last_error.unwrap().contains("disconnected"));
+    }
+    assert!(
+        AutoRefreshScheduler::apps_due_for_refresh(&store, Utc::now(), 24)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

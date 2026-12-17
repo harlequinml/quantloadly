@@ -2,144 +2,6 @@ import Darwin
 import Foundation
 import os
 
-public struct DaemonHello: Sendable, Decodable, Equatable {
-    public let protocolVersion: Int
-    public let version: String
-    public let pid: Int
-    public let transport: String
-    public let supportsInstallIdentity: Bool?
-    public let supportsJobStatus: Bool?
-    public let supportsAnisetteServerLists: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case protocolVersion = "protocol"
-        case version
-        case pid
-        case transport
-        case supportsInstallIdentity = "supports_install_identity"
-        case supportsJobStatus = "supports_job_status"
-        case supportsAnisetteServerLists = "supports_anisette_server_lists"
-    }
-}
-
-public struct JobProgressNotification: Sendable, Decodable, Equatable {
-    public let jobId: String
-    public let stage: String
-    public let percent: Int
-    public let message: String
-    public let terminal: Bool
-    public let installationStarted: Bool?
-    public let errorCode: String?
-
-    enum CodingKeys: String, CodingKey {
-        case jobId = "job_id"
-        case stage
-        case percent
-        case message
-        case terminal
-        case installationStarted = "installation_started"
-        case errorCode = "error_code"
-    }
-}
-
-public enum IPCTransportMode: Sendable {
-    case unixSocket(path: String)
-    case stdio(executablePath: String)
-}
-
-public struct IPCFailureDetails: Decodable, Sendable {
-    public let code: String
-    public let rawCode: String?
-    public let message: String
-    public let retryable: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case code, message, retryable
-        case rawCode = "raw_code"
-    }
-}
-
-public enum IPCClientError: LocalizedError, Sendable {
-    case notConnected
-    case socketPathTooLong
-    case connectFailed(Int32)
-    case writeFailed
-    case requestTimedOut
-    case frameTooLarge
-    case tooManyRequests
-    case invalidResponse
-    case protocolVersionMismatch(Int)
-    case remoteError(code: Int, message: String)
-    case remoteFailure(code: Int, details: IPCFailureDetails)
-    case disconnected
-
-    public var errorDescription: String? {
-        switch self {
-        case .notConnected:
-            return "Not connected to Quantloadly daemon."
-        case .socketPathTooLong:
-            return "IPC socket path exceeds macOS 104-byte limit."
-        case .connectFailed(let code):
-            return "Failed connecting to Quantloadly daemon (errno \(code))."
-        case .writeFailed:
-            return "Failed sending request to Quantloadly daemon."
-        case .requestTimedOut:
-            return "The Quantloadly daemon did not respond in time."
-        case .frameTooLarge:
-            return "The IPC request exceeds the supported size."
-        case .tooManyRequests:
-            return "The Quantloadly daemon already has too many pending requests."
-        case .invalidResponse:
-            return "Received an invalid response from Quantloadly daemon."
-        case .protocolVersionMismatch(let version):
-            return "The Quantloadly daemon uses unsupported IPC protocol \(version)."
-        case .remoteError(_, let message):
-            return message
-        case .remoteFailure(_, let details):
-            return details.message
-        case .disconnected:
-            return "Disconnected from Quantloadly daemon."
-        }
-    }
-}
-
-private struct RPCErrorEnvelope: Decodable {
-    let code: Int
-    let message: String
-    let data: IPCFailureDetails?
-
-    enum CodingKeys: String, CodingKey { case code, message, data }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        code = try fields.decode(Int.self, forKey: .code)
-        message = try fields.decode(String.self, forKey: .message)
-        data = try? fields.decode(IPCFailureDetails.self, forKey: .data)
-    }
-}
-
-private struct RPCGenericEnvelope: Decodable {
-    let id: Int?
-    let method: String?
-    let error: RPCErrorEnvelope?
-}
-
-private struct JobProgressEnvelope: Decodable {
-    let params: JobProgressNotification
-}
-
-private struct CancelJobResult: Decodable {
-    let cancelled: Bool
-}
-
-private struct CancelJobResponse: Decodable {
-    let result: CancelJobResult
-}
-
-private struct DaemonHelloResponse: Decodable {
-    let result: DaemonHello
-}
-
 /// Swift 6 strict-concurrency JSON-RPC 2.0 client over Unix Domain Socket or `--stdio`.
 public actor IPCClient {
     private struct PendingRequest {
@@ -179,8 +41,12 @@ public actor IPCClient {
     }
 
     deinit {
-        if let writer = writeHandle, case .unixSocket = mode {
-            _ = Darwin.shutdown(writer.fileDescriptor, SHUT_RDWR)
+        if let writer = writeHandle {
+            if case .unixSocket = mode {
+                _ = Darwin.shutdown(writer.fileDescriptor, SHUT_RDWR)
+            } else {
+                try? writer.close()
+            }
         }
         for subscriber in notificationContinuations.values {
             subscriber.finish()
@@ -235,8 +101,12 @@ public actor IPCClient {
     public func disconnect() {
         connectionID &+= 1
         appleChallengeDeadline = nil
-        if let writer = writeHandle, case .unixSocket = mode {
-            _ = Darwin.shutdown(writer.fileDescriptor, SHUT_RDWR)
+        if let writer = writeHandle {
+            if case .unixSocket = mode {
+                _ = Darwin.shutdown(writer.fileDescriptor, SHUT_RDWR)
+            } else {
+                try? writer.close()
+            }
         }
         writeHandle = nil
         writerQueue = nil
@@ -421,7 +291,11 @@ public actor IPCClient {
     private static func drainStderr(_ reader: FileHandle) {
         DispatchQueue.global(qos: .utility).async {
             var raw = [UInt8](repeating: 0, count: 4096)
-            while Darwin.read(reader.fileDescriptor, &raw, raw.count) > 0 {}
+            while true {
+                let count = Darwin.read(reader.fileDescriptor, &raw, raw.count)
+                if count < 0 && errno == EINTR { continue }
+                if count <= 0 { break }
+            }
         }
     }
 
@@ -502,49 +376,4 @@ public actor IPCClient {
         request.continuation.resume(throwing: error)
     }
 
-    private static func openUnixSocket(path: String) throws -> Int32 {
-        let utf8 = Array(path.utf8)
-        guard utf8.count < 104 else {
-            throw IPCClientError.socketPathTooLong
-        }
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw IPCClientError.connectFailed(errno)
-        }
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &addr.sun_path) { rawBuf in
-            for (idx, byte) in utf8.enumerated() {
-                rawBuf[idx] = byte
-            }
-            rawBuf[utf8.count] = 0
-        }
-
-        let result = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        if result != 0 {
-            let err = errno
-            Darwin.close(fd)
-            throw IPCClientError.connectFailed(err)
-        }
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        guard Darwin.getpeereid(fd, &uid, &gid) == 0, uid == Darwin.geteuid() else {
-            Darwin.close(fd)
-            throw IPCClientError.connectFailed(EACCES)
-        }
-        var enabled: Int32 = 1
-        guard Darwin.setsockopt(
-            fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)
-        ) == 0 else {
-            let err = errno
-            Darwin.close(fd)
-            throw IPCClientError.connectFailed(err)
-        }
-        return fd
-    }
 }

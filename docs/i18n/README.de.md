@@ -17,7 +17,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Download
 
-**Öffentliche Version `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
+**Version `1.1.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
 
 ## Schnellstart
 
@@ -26,7 +26,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 3. Melde dich mit einer Apple-ID an und bestätige die Zwei-Faktor-Authentifizierung bei Bedarf über ein vertrauenswürdiges Gerät oder per SMS. Bei Neuinstallationen ist Remote Anisette standardmäßig aktiviert und kann in den Einstellungen deaktiviert werden. Du kannst auch ein `.p12`-Zertifikat mit einem passenden `.mobileprovision`-Profil verwenden.
 4. Starte die Installation. Für die Nutzung über WLAN aktiviere nach dem Koppeln per USB die WLAN-Verbindung für das Gerät im Finder.
 
-Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe Team auswählen. Die signierte Bundle ID vor dem Update prüfen. Neue Erweiterungen können zusätzliche App IDs erfordern. [v1.0.1](../release-notes/v1.0.1.md)
+Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe Team auswählen. Die signierte Bundle ID vor dem Update prüfen. Neue Erweiterungen können zusätzliche App IDs erfordern. [v1.1.0](../release-notes/v1.1.0.md)
 
 ## Funktionen
 
@@ -35,7 +35,7 @@ Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe 
 | **IPA vorbereiten** | Architekturen, FairPlay-Verschlüsselung, Erweiterungen und App-IDs prüfen. Bundle-Metadaten bearbeiten, nicht unterstützte Erweiterungen entfernen und eigene Tweaks einbinden. |
 | **Signieren und exportieren** | Eingebettete Erweiterungen, Frameworks und Bibliotheken vor der Haupt-App signieren. Mit Apple-ID oder P12 signieren und installieren oder eine IPA wahlweise mit neuer Signatur exportieren. |
 | **Installieren und erneut signieren** | Per USB oder WLAN auf dem iPhone oder iPad installieren. Ein optionales Anmeldeobjekt plant die automatische Neusignierung geeigneter Apps auch bei geschlossenem Hauptfenster. |
-| **Lokal arbeiten** | Mit **Local Mac** eine kompatible iOS-App für Apple Silicon verpacken, einen Kopplungsdatensatz exportieren oder eine IPA in der Kommandozeile prüfen. |
+| **Lokal arbeiten** | Mit **Local Mac (experimentell)** eine kompatible iOS-App für Apple Silicon verpacken, einen Kopplungsdatensatz exportieren oder eine IPA in der Kommandozeile prüfen. |
 
 ## Prüfungen einer früheren Version
 

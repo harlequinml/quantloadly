@@ -61,4 +61,8 @@ if printf '%s\n' "$tracked_files" | grep -E "$FORBIDDEN_REGEX"; then
 fi
 echo "OK: no forbidden binaries or signing artifacts in git tree"
 
+python3 tests/audit/check_catalog.py
+python3 tests/audit/check_swift_strings.py
+python3 tests/audit/check_error_codes.py
+python3 tests/audit/check_license_versions.py
 echo "=== Hygiene Check PASSED ==="

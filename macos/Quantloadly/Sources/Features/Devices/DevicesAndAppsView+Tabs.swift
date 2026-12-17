@@ -45,7 +45,7 @@ extension DevicesAndAppsView {
                 .textFieldStyle(.plain)
                 .font(QLType.body)
             if !searchText.isEmpty {
-                QLIconButton(icon: .close, help: "Clear filter") {
+                QLIconButton(icon: .close, help: String(localized: "Clear filter")) {
                     searchText = ""
                 }
             }
@@ -118,18 +118,18 @@ extension DevicesAndAppsView {
     var pairingTab: some View {
         let pairingDeviceSubtitle = isSelectedIOS
             ? currentDeviceLabel
-            : "Select a connected iPhone or iPad to export its pairing record"
+            : String(localized: "Select a connected iPhone or iPad to export its pairing record")
 
         return ScrollView {
             QLSettingsContainer {
                 QLSettingsSection("Pairing file (.mobiledevicepairing)") {
-                    QLSettingsRow("Target device", subtitle: pairingDeviceSubtitle) {
+                    QLSettingsRow(String(localized: "Target device"), subtitle: pairingDeviceSubtitle) {
                         QLStatusDot(active: isSelectedIOS)
                     }
                     QLSettingsDivider()
                     QLSettingsRow(
-                        "On-device JIT pairing",
-                        subtitle: "Export pairing record for StikDebug or SideStore on iOS 26 and later"
+                        String(localized: "On-device JIT pairing"),
+                        subtitle: String(localized: "Export pairing record for StikDebug or SideStore on iOS 26 and later")
                     ) {
                         Button("Export pairing file…") {
                             Task { await vm.exportPairingForSelectedDevice() }

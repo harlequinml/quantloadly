@@ -40,23 +40,29 @@ quantloadlyd cli inspect APP.ipa
 quantloadlyd cli install-signed APP.ipa --udid DEVICE_UDID
 quantloadlyd cli status
 quantloadlyd cli profile-status
+quantloadlyd cli vault-recover --confirm
+quantloadlyd cli profile-reset --confirm
 ```
 
 - `devices` lists USB and Wi-Fi devices. `status` reports Auto-Refresh settings, connected devices, and managed apps. Both accept `--json`.
 - `inspect` reports architectures, FairPlay encryption, extensions, and App IDs.
 - `install-signed` uses the IPA's existing signature. Provide the target UDID to select a specific device.
-- `profile-status` reports the compiled-in Apple protocol profile.
+- `profile-status` reports the active Apple protocol profile. See [signed imports](protocol-profile.md).
+- `vault-recover --confirm` renames a vault that this Mac cannot decrypt with an `.unreadable-*` suffix, so you can sign in again. It changes nothing when the vault opens.
+- `profile-reset --confirm` removes an imported protocol profile. The daemon uses its built-in profile after the next start.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
 | Device missing | Unlock it, confirm the trust prompt and USB cable, and check Finder. For Wi-Fi, verify prior USB pairing and the Finder setting. |
-| Sign-in stalls or fails | Check the Remote Anisette provider and consent in Settings. Review which data the provider receives and complete any 2FA prompt. See the [security policy](../SECURITY.md). |
-| Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise review the existing certificate or request in your Apple Developer account or Xcode before retrying. |
+| Sign-in stalls or fails | Check the Remote Anisette provider and consent in Settings. If using a self-hosted localhost or LAN server, opt in to **Allow custom local Anisette** and enter its URL in Settings. Review which data the provider receives and complete any 2FA prompt. See the [security policy](../SECURITY.md). |
+| Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise use **Manage…** in Settings (or **Manage Certificates** on the error notice) to inspect and revoke an unused Apple Development certificate, or review pending requests in your Apple Developer account or Xcode before retrying. |
+| Device disconnected before upload | Auto-Refresh checks connectivity for up to 8 seconds before preparing each app. When opening the upload connection, it allows up to 30 seconds to reconnect. Unlock the device and connect it over USB. If the timeout expires before transfer, wait for the device to appear and choose **Refresh all**. |
 | Auto-Refresh is inactive | Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
 | macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. Verify the SHA-256 digest published on the release page and use a [source build](../CONTRIBUTING.md#build-and-test) if needed. |
-| Vault fails after moving to another Mac | Its key is tied to the original Mac. Keep the original state and set up a fresh profile on the new Mac. |
+| Vault fails after moving to another Mac | Its key is tied to the original Mac. Auto-Refresh pauses affected apps and asks you to sign in. Quit Quantloadly, run `quantloadlyd cli vault-recover --confirm`, then sign in again. The old files stay in place under a new name. |
+| Quantloadly fails after an update with a database error | Before a schema upgrade Quantloadly saves `state.db.schema<N>-<time>.bak` next to `state.db` and keeps the three newest copies. See [Restore the database](#restore-the-database). |
 
 ## Data and uninstall
 
@@ -65,3 +71,20 @@ Quantloadly keeps its SQLite database, vault, managed app inputs, logs, and sock
 1. Open Quantloadly Settings and select **Unregister** to remove the socket agent and scheduling helper. They are registered through `SMAppService` or as per-user plists in `~/Library/LaunchAgents`.
 2. Quit Quantloadly and remove `Quantloadly.app` from its installation location.
 3. If you also want to delete local accounts, preferences in the database, and managed app files, remove `~/Library/Application Support/Quantloadly`.
+
+## Restore the database
+
+Version 1.1.0 upgrades the database schema from 2 to 3 on first start. Before the upgrade it writes a checked copy, `state.db.schema2-<time>.bak`, in `~/Library/Application Support/Quantloadly`. If the upgrade fails, the database is left unchanged and the error is shown.
+
+To go back to the saved copy, for example before reinstalling 1.0.1:
+
+1. In Settings, select **Unregister**, then quit Quantloadly. Check that no `quantloadlyd` process is running.
+2. In `~/Library/Application Support/Quantloadly`, move `state.db`, `state.db-wal` and `state.db-shm` to a separate folder. Do not delete them until the restored state works.
+3. Copy the chosen `.bak` file to `state.db`.
+4. Start the version that matches the copy. 1.0.1 opens a schema 2 copy; 1.1.0 upgrades it again.
+
+Earlier versions refuse a schema 3 database instead of changing it.
+
+## App Groups in the development build
+
+For Apple ID signing enter the complete comma-separated set of groups for the main App ID. Leave the field empty to avoid changing group membership. A foreground job reuses matching team groups, creates missing groups and submits the complete list. Include previously required groups. Apple-side changes may survive a failed installation. Extensions need their own grants. Background refresh checks the profile without registering groups.

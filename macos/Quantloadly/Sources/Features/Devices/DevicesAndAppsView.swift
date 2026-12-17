@@ -31,9 +31,9 @@ public struct DevicesAndAppsView: View {
         }
         if let iosDev = vm.devices.first(where: { $0.connection != "local_mac" }) {
             let name = vm.redactDeviceName(iosDev.name, productType: iosDev.productType, connection: iosDev.connection)
-            return "\(name) · Connected"
+            return String(localized: "\(name) · Connected")
         }
-        return "No iPhone or iPad connected"
+        return String(localized: "No iPhone or iPad connected")
     }
 
     var filteredDeviceApps: [InstalledAppDTO] {
@@ -364,7 +364,7 @@ public struct DevicesAndAppsView: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(app.status.capitalized)
+                    Text(LocalizedStringKey(app.status))
                         .font(QLType.mono)
                         .foregroundStyle(.secondary)
                 }
@@ -381,52 +381,10 @@ public struct DevicesAndAppsView: View {
             .disabled(["replaced", "pending"].contains(app.status) || vm.isJobBusy)
             .help("Enable Auto-Refresh for \(app.appName)")
 
-            QLIconButton(icon: .trash, isDestructive: true, help: "Remove from Auto-Refresh") {
+            QLIconButton(icon: .trash, isDestructive: true, help: String(localized: "Remove from Auto-Refresh")) {
                 removal = app
             }
         }
     }
 
-    private func appIconView(for app: ManagedAppDTO) -> some View {
-        let shape = RoundedRectangle(cornerRadius: QLRadius.control, style: .continuous)
-        return Group {
-            if let icon = vm.iconForApp(bundleId: app.originalBundleId ?? app.signedBundleId) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: 36, height: 36)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
-            } else {
-                ZStack {
-                    shape
-                        .fill(QLPalette.raisedSurface(for: colorScheme))
-                        .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
-                    QLIconView(.package, size: QLIconSize.regular)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 36, height: 36)
-            }
-        }
-    }
-
-    struct HoverRow<Content: View>: View {
-        @Environment(\.colorScheme) private var colorScheme
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var isHovered = false
-        let content: Content
-
-        init(@ViewBuilder content: () -> Content) {
-            self.content = content()
-        }
-
-        var body: some View {
-            content
-                .background(isHovered ? QLPalette.hoverSurface(for: colorScheme) : Color.clear)
-                .contentShape(Rectangle())
-                .onHover { isHovered = $0 }
-                .animation(reduceMotion ? nil : QLMotion.quick, value: isHovered)
-        }
-    }
 }

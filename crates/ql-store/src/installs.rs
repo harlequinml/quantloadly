@@ -1,5 +1,5 @@
 //! Lightweight installation identities survive removing a refresh cache.
-//! Use the existing settings table so version 2 databases need no destructive migration.
+
 use super::*;
 use std::collections::BTreeMap;
 
@@ -59,18 +59,47 @@ impl StateStore {
     pub fn installations(&self) -> Result<Vec<Installation>, QlError> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare("SELECT value_json FROM settings WHERE key GLOB 'install:*'")
+            .prepare("SELECT value_json FROM installations")
             .map_err(map_sql_err)?;
         stmt.query_map([], |row| row.get::<_, String>(0))
             .map_err(map_sql_err)?
-            .map(|value| serde_json::from_str(&value.map_err(map_sql_err)?).map_err(state_io_error))
+            .filter_map(|value| match value {
+                Ok(json) => serde_json::from_str(&json).ok().map(Ok),
+                Err(err) => Some(Err(map_sql_err(err))),
+            })
             .collect()
     }
 
+    pub fn matching_installations(
+        &self,
+        device: &str,
+        source: &str,
+    ) -> Result<Vec<Installation>, QlError> {
+        let conn = self.lock()?;
+        // Fail closed if an unreadable identity on this device might
+        // otherwise cause us to register a replacement App ID.
+        let mut stmt = conn
+            .prepare(
+                "SELECT value_json FROM installations
+            WHERE (device=?1 AND (original=?2 OR signed=?2 OR original IS NULL OR signed IS NULL))
+            OR (device IS NULL AND instr(key, ?3)=1)",
+            )
+            .map_err(map_sql_err)?;
+        stmt.query_map(params![device, source, key(device, "")], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(map_sql_err)?
+        .map(|value| serde_json::from_str(&value.map_err(map_sql_err)?).map_err(state_io_error))
+        .collect()
+    }
+
     pub fn install_pending(&self, app: &ManagedAppRecord) -> Result<bool, QlError> {
-        Ok(self
-            .get_setting::<Installation>(&key(&app.device_udid, &app.signed_bundle_id))?
-            .is_some_and(|i| i.pending))
+        match self.get_setting::<Installation>(&key(&app.device_udid, &app.signed_bundle_id)) {
+            Ok(value) => Ok(value.is_some_and(|i| i.pending)),
+            // Keep the damaged record and prevent refresh until it is recovered.
+            Err(err) if err.code == ErrorCode::ConfigInvalid => Ok(true),
+            Err(err) => Err(err),
+        }
     }
 
     // The device lock is held until either commit or rollback. A process crash
@@ -110,7 +139,7 @@ impl StateStore {
         let mut saved = install.clone();
         saved.pending = false;
         tx.execute(
-            "INSERT OR REPLACE INTO settings(key,value_json) VALUES (?1,?2)",
+            "INSERT OR REPLACE INTO installations(key,value_json) VALUES (?1,?2)",
             params![
                 key(&install.device_udid, &install.signed_bundle_id),
                 serde_json::to_string(&saved).map_err(state_io_error)?

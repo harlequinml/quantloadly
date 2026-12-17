@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use ql_ipc::{ServerConfig, TransportMode, run_server};
+use ql_ipc::{ServerConfig, TransportMode, run_server_with_shutdown};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -40,7 +40,7 @@ enum Command {
     /// One-shot background refresh wakeup.
     Refresh {
         /// Demote process to macOS background E-core QoS (`PRIO_DARWIN_BG`).
-        #[arg(long, default_value_t = true)]
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         background_qos: bool,
 
         /// Refresh all auto-refresh apps on connected iOS devices even if not yet due.
@@ -80,8 +80,23 @@ enum CliCommand {
         #[arg(long)]
         ignore_preflight: bool,
     },
-    /// Print compiled-in Apple protocol-profile status.
+    /// Import a signed Apple protocol profile for subsequent daemon launches.
+    ProfileImport { path: PathBuf },
+    /// Print active Apple protocol-profile status.
     ProfileStatus,
+    /// Forget the imported protocol profile and return to the built-in one.
+    ProfileReset {
+        /// Confirm that the imported profile and its version history are removed.
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// Move a vault that this Mac cannot decrypt aside so sign-in can start over.
+    /// The previous files are renamed, never deleted.
+    VaultRecover {
+        /// Confirm that saved Apple sessions and development keys must be entered again.
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Print current Auto-Refresh settings, connected iOS devices, and managed apps.
     Status {
         /// Output JSON instead of human-readable text.
@@ -112,6 +127,56 @@ struct RefreshAppStatus {
     effective_expiry: chrono::DateTime<chrono::Utc>,
 }
 
+fn sweep_orphaned_daemon_temp_files() {
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(Duration::from_secs(24 * 3600))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let is_job_dir = name_str.starts_with("ql-job-");
+        let is_signed_ipa = name_str.starts_with("ql-signed-") && name_str.ends_with(".ipa");
+        if !is_job_dir && !is_signed_ipa {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let is_stale = meta.modified().is_ok_and(|mtime| mtime <= cutoff);
+        if !is_stale {
+            continue;
+        }
+        if is_job_dir && meta.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else if is_signed_ipa && meta.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+fn spawn_shutdown_signal_watcher(
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    Ok(tokio::spawn(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        cancel.cancel();
+    }))
+}
+
 #[allow(unsafe_code)]
 fn apply_background_qos() {
     #[cfg(target_os = "macos")]
@@ -121,8 +186,19 @@ fn apply_background_qos() {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let res = rt.block_on(async_main());
+    // tokio::io::stdin uses a blocking thread that stays parked if a parent closes after SIGTERM;
+    // cap shutdown wait after sockets/jobs/SQLite have cleaned up so exit is always prompt.
+    rt.shutdown_timeout(Duration::from_millis(200));
+    res
+}
+
+async fn async_main() -> Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -131,6 +207,45 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    use ql_apple::profile::{MAX_PROFILE_BYTES, ProtocolProfile};
+    if option_env!("QUANTLOADLY_PROFILE_PUBLIC_KEY").is_some() {
+        let store = ql_store::StateStore::open_default()?;
+        // A damaged, expired or no longer trusted record must not stop the
+        // daemon: it keeps the compiled-in profile. The stored version still
+        // guards against rollback for later imports.
+        match store.get_setting::<(u64, Vec<u8>)>("protocol_profile") {
+            Ok(Some((_, bytes))) => match ProtocolProfile::activate_envelope(&bytes) {
+                Ok(profile) => {
+                    tracing::info!(
+                        version = profile.profile_version,
+                        "Using stored protocol profile"
+                    );
+                }
+                Err(error) => tracing::warn!(%error, "Ignoring unusable stored protocol profile"),
+            },
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "Ignoring unreadable stored protocol profile"),
+        }
+        if matches!(&cli.command, Command::Serve { .. })
+            && option_env!("QUANTLOADLY_PROFILE_URL").is_some()
+        {
+            tokio::spawn(async move {
+                match ProtocolProfile::download_update().await {
+                    Ok(Some((version, bytes))) => {
+                        let saved = tokio::task::spawn_blocking(move || {
+                            store.save_profile_if_newer(version, &bytes)
+                        })
+                        .await;
+                        if !matches!(saved, Ok(Ok(_))) {
+                            tracing::warn!("Cannot save protocol update");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error,"Retaining current protocol profile"),
+                }
+            });
+        }
+    }
     match cli.command {
         Command::Serve {
             stdio,
@@ -138,6 +253,7 @@ async fn main() -> Result<()> {
             launchd_socket,
             idle_timeout_secs,
         } => {
+            sweep_orphaned_daemon_temp_files();
             let transport = if stdio {
                 TransportMode::Stdio
             } else if let Some(name) = launchd_socket {
@@ -153,7 +269,11 @@ async fn main() -> Result<()> {
                 idle_timeout: Duration::from_secs(idle_timeout_secs),
                 daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
             };
-            run_server(cfg).await?;
+            let shutdown = tokio_util::sync::CancellationToken::new();
+            let signal_task = spawn_shutdown_signal_watcher(shutdown.clone())?;
+            let res = run_server_with_shutdown(cfg, shutdown).await;
+            signal_task.abort();
+            res?;
         }
         Command::Refresh {
             background_qos,
@@ -162,6 +282,7 @@ async fn main() -> Result<()> {
             if background_qos {
                 apply_background_qos();
             }
+            sweep_orphaned_daemon_temp_files();
             let store = ql_store::StateStore::open_default()?;
             let settings: ql_core::AppSettings =
                 store.get_setting("app_settings")?.unwrap_or_default();
@@ -175,14 +296,7 @@ async fn main() -> Result<()> {
                 info!(stage = %p.stage, percent = p.percent, "{}", p.message);
             });
             let cancel = tokio_util::sync::CancellationToken::new();
-            let mut terminate =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-            let on_terminate = cancel.clone();
-            let signal_task = tokio::spawn(async move {
-                if terminate.recv().await.is_some() {
-                    on_terminate.cancel();
-                }
-            });
+            let signal_task = spawn_shutdown_signal_watcher(cancel.clone())?;
             let plan = ql_core::plan_refresh(&store, &settings, &svc, force, None).await?;
             let result = ql_core::execute_refresh(&store, &settings, &svc, cb, cancel, plan).await;
             signal_task.abort();
@@ -195,7 +309,7 @@ async fn main() -> Result<()> {
                     eprintln!("No eligible apps to refresh.");
                 }
             }
-            if summary.failed > 0 || summary.skipped > 0 {
+            if summary.failed > 0 {
                 anyhow::bail!("Refresh incomplete");
             }
         }
@@ -265,9 +379,58 @@ async fn main() -> Result<()> {
                     let report = ql_core::inspect_ipa(ipa, ignore_preflight).await?;
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 }
+                CliCommand::ProfileImport { path } => {
+                    use std::io::Read;
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(path)?
+                        .take((MAX_PROFILE_BYTES + 65) as u64)
+                        .read_to_end(&mut bytes)?;
+                    let p = ProtocolProfile::verify_envelope(
+                        &bytes,
+                        ProtocolProfile::active()?.profile_version,
+                    )?;
+                    if !ql_store::StateStore::open_default()?
+                        .save_profile_if_newer(p.profile_version, &bytes)?
+                    {
+                        anyhow::bail!("A newer or equal profile is already installed");
+                    }
+                    println!(
+                        "Imported profile {}. Restart the daemon to activate it.",
+                        p.profile_version
+                    );
+                }
                 CliCommand::ProfileStatus => {
-                    let p = ql_apple::profile::ProtocolProfile::compiled_default()?;
+                    let p = ProtocolProfile::active()?;
                     println!("{}", serde_json::to_string_pretty(&p)?);
+                }
+                CliCommand::ProfileReset { confirm } => {
+                    if !confirm {
+                        anyhow::bail!(
+                            "Pass --confirm. The built-in profile is used after the next daemon start."
+                        );
+                    }
+                    if ql_store::StateStore::open_default()?.clear_stored_profile()? {
+                        println!(
+                            "Removed the imported profile. Restart the daemon to use the built-in profile."
+                        );
+                    } else {
+                        println!("No imported profile was stored; nothing was changed.");
+                    }
+                }
+                CliCommand::VaultRecover { confirm } => {
+                    if !confirm {
+                        anyhow::bail!(
+                            "Pass --confirm. Saved Apple sessions and keys in an unreadable vault must be entered again."
+                        );
+                    }
+                    let vault = ql_store::LocalVaultSecretStore::default_location()?;
+                    if vault.quarantine_unreadable()? {
+                        println!(
+                            "Moved the unreadable vault aside with an .unreadable-* suffix. Sign in again."
+                        );
+                    } else {
+                        println!("The vault opens on this Mac. Nothing was changed.");
+                    }
                 }
                 CliCommand::Status { json } => {
                     let store = ql_store::StateStore::open_default()?;

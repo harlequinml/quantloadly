@@ -26,11 +26,44 @@ pub(super) struct JobStatus {
     installation_started: bool,
     pid: u32,
     #[serde(default)]
+    pid_started_at: Option<(u64, u64)>,
+    #[serde(default)]
     error_code: Option<ErrorCode>,
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn process_start_time(pid: u32) -> Option<(u64, u64)> {
+    let pid = i32::try_from(pid).ok().filter(|p| *p > 0)?;
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info` when it returns `size`.
+    let ret = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast::<libc::c_void>(),
+            size,
+        )
+    };
+    if ret == size {
+        // SAFETY: `ret == size` guarantees the kernel fully initialized `info`.
+        let info = unsafe { info.assume_init() };
+        Some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_start_time(_pid: u32) -> Option<(u64, u64)> {
+    None
 }
 
 impl JobStatus {
     pub(super) fn queued() -> Self {
+        let pid = std::process::id();
         Self {
             progress: StageProgress {
                 stage: "queued".to_owned(),
@@ -39,7 +72,8 @@ impl JobStatus {
                 terminal: false,
             },
             installation_started: false,
-            pid: std::process::id(),
+            pid,
+            pid_started_at: process_start_time(pid),
             error_code: None,
         }
     }
@@ -64,7 +98,14 @@ impl JobStatus {
                 .filter(|pid| *pid > 0)
                 .is_some_and(|pid| {
                     // Signal zero checks existence and does not stop or signal the process.
-                    unsafe { libc::kill(pid, 0) == 0 }
+                    let alive = unsafe { libc::kill(pid, 0) == 0 };
+                    if !alive {
+                        return false;
+                    }
+                    match self.pid_started_at {
+                        Some(expected) => process_start_time(self.pid) == Some(expected),
+                        None => true,
+                    }
                 });
         if !self.progress.terminal && !active_here && !alive_elsewhere {
             self.progress.terminal = true;
@@ -125,6 +166,9 @@ impl JobProgress {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let persist = progress.terminal || status.progress.stage != progress.stage;
+        if progress.stage == "unpacking" {
+            status.installation_started = false;
+        }
         status.installation_started |= progress.stage == "installing";
         status.progress = progress;
         status.error_code = error_code;
@@ -264,5 +308,56 @@ mod tests {
             "APPLE_DEVELOPMENT_CERTIFICATE_UNAVAILABLE"
         );
         assert_eq!(response["installation_started"], false);
+    }
+
+    #[test]
+    fn pid_reuse_with_different_start_time_marks_job_interrupted() {
+        struct ChildGuard(std::process::Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let child = ChildGuard(
+            std::process::Command::new("/bin/sleep")
+                .arg("10")
+                .spawn()
+                .unwrap(),
+        );
+        let pid = child.0.id();
+        let actual_start = process_start_time(pid);
+
+        let reused = JobStatus {
+            progress: StageProgress {
+                stage: "running".into(),
+                percent: 40,
+                message: "In progress".into(),
+                terminal: false,
+            },
+            installation_started: false,
+            pid,
+            pid_started_at: Some((1, 1)),
+            error_code: None,
+        };
+        let reused_resp = reused.response("reused-job", false);
+        assert_eq!(reused_resp["terminal"], true);
+        assert_eq!(reused_resp["stage"], "interrupted");
+
+        let still_alive = JobStatus {
+            progress: StageProgress {
+                stage: "running".into(),
+                percent: 40,
+                message: "In progress".into(),
+                terminal: false,
+            },
+            installation_started: false,
+            pid,
+            pid_started_at: actual_start,
+            error_code: None,
+        };
+        let alive_resp = still_alive.response("alive-job", false);
+        assert_eq!(alive_resp["terminal"], false);
+        assert_eq!(alive_resp["stage"], "running");
     }
 }

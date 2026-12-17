@@ -2,6 +2,13 @@ import AppKit
 import Foundation
 
 extension AppViewModel {
+    /// Groups typed by the user. Blank items between commas are ignored.
+    var requestedAppGroups: [String] {
+        appGroupList.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
     private func packageRecipe() -> [String: Any] {
         var overrides: [String: Any] = [:]
         for entry in infoPlistEntries where !entry.key.isEmpty {
@@ -13,6 +20,7 @@ extension AppViewModel {
         }
 
         return [
+            "app_groups": usesAppleID ? requestedAppGroups : [],
             "custom_name": customName.isEmpty ? NSNull() : customName,
             "custom_version": customVersion.isEmpty ? NSNull() : customVersion,
             "custom_bundle_id": customBundleId.isEmpty ? NSNull() : customBundleId,
@@ -86,7 +94,7 @@ extension AppViewModel {
         await startListening(client: client)
         guard selectedIPAPath == ipaPath, preflight != nil, signingMode == mode,
               mode == .exportIpa || (selectedDeviceUDID == target && devices.contains { $0.udid == target }) else {
-            errorBanner = "The selected IPA, device, or signing mode changed. Review the selection and start again."
+            errorBanner = String(localized: "The selected IPA, device, or signing mode changed. Review the selection and start again.")
             return
         }
         let requestedJobID = requestID.uuidString.lowercased()
@@ -112,6 +120,7 @@ extension AppViewModel {
 
     private func validateSigningPrerequisites(for ipaPath: String) async -> Bool {
         let startingMode = signingMode
+        guard await checkTweakInputs() else { return false }
         let startingAccount = selectedAppleId
         let startingExport = exportSigning
         if usesAppleID {
@@ -122,7 +131,7 @@ extension AppViewModel {
             if developerTeams.isEmpty { await loadDeveloperTeams() }
             guard selectedIPAPath == ipaPath && startingMode == signingMode
                 && startingAccount == selectedAppleId && startingExport == exportSigning else {
-                errorBanner = "The selected IPA or signing options changed. Review them and start again."
+                errorBanner = String(localized: "The selected IPA or signing options changed. Review them and start again.")
                 return false
             }
             guard selectedTeamID != nil else {
@@ -193,6 +202,7 @@ extension AppViewModel {
         jobStartID = nil
         submittedJobId = nil
         pendingProgress.removeAll()
+        p12Password = ""
     }
 
     private func acceptJob(_ id: String) {
@@ -263,6 +273,7 @@ extension AppViewModel {
     }
 
     private func handleJobRequestFailure(_ error: any Error) {
+        p12Password = ""
         if recoveryJobId != nil { return }
         if let id = submittedJobId {
             switch error as? IPCClientError {
@@ -320,6 +331,12 @@ extension AppViewModel {
         canCheckInstallation = false
     }
 
+    /// The current job step in the app's language. The daemon's own text is
+    /// kept in the log.
+    public var localizedProgress: String {
+        QLStageText.activity(for: progressStage) ?? redactDiagnostic(progressMessage)
+    }
+
     private func updateProgress(_ note: JobProgressNotification) {
         progressStage = note.stage
         progressPercent = note.percent
@@ -333,11 +350,12 @@ extension AppViewModel {
             errorBanner = nil
         } else if ["installed_with_warning", "refresh_incomplete", "outcome_unknown", "interrupted"]
             .contains(note.stage) {
-            errorBanner = note.message
+            errorBanner = QLStageText.describeOutcome(stage: note.stage, detail: note.message)
         } else {
             errorBanner = nil
             if recoveryJobId != nil || note.message.hasPrefix("Refreshed ") {
-                recoveredJobResult = note.message
+                recoveredJobIsRefresh = note.message.hasPrefix("Refreshed ")
+                recoveredJobResult = QLStageText.describeOutcome(stage: note.stage, detail: note.message)
             }
         }
         canCheckInstallation = ["outcome_unknown", "interrupted"].contains(note.stage)

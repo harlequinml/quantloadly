@@ -34,6 +34,7 @@ extension AppViewModel {
         }
         customName = ""
         customVersion = ""
+        appGroupList = ""
         customBundleId = ""
         enableFileSharing = false
         removeDeviceLimitations = false
@@ -134,9 +135,6 @@ extension AppViewModel {
         if infoPlistEntries.contains(where: { !$0.key.isEmpty && $0.valueType == "Int" && Int($0.value) == nil }) {
             return String(localized: "Enter a valid integer in Info.plist.")
         }
-        if tweakPaths.contains(where: { !FileManager.default.fileExists(atPath: $0) }) {
-            return String(localized: "A selected tweak is missing. Choose it again.")
-        }
         return nil
     }
 
@@ -181,5 +179,19 @@ extension AppViewModel {
         do {
             try (summary + rows.joined(separator: "\n")).write(to: url, atomically: true, encoding: .utf8)
         } catch { errorBanner = error.localizedDescription }
+    }
+}
+
+extension AppViewModel {
+    func checkTweakInputs() async -> Bool {
+        let paths = tweakPaths
+        let missing = await Task.detached(priority: .utility) {
+            paths.contains { !FileManager.default.fileExists(atPath: $0) }
+        }.value
+        if missing || paths != tweakPaths {
+            errorBanner = String(localized: "A selected tweak is missing. Choose it again.")
+            return false
+        }
+        return true
     }
 }

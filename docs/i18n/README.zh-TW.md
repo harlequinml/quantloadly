@@ -17,7 +17,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 
 ## 下載
 
-**公開發行版 `1.0.1`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1) · arm64 DMG · PKG · SHA-256. App 採用 ad-hoc 簽署。DMG 和 PKG 容器未簽署，也未經 Apple 公證。
+**版本 `1.1.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. App 採用 ad-hoc 簽署。DMG 和 PKG 容器未簽署，也未經 Apple 公證。
 
 ## 快速入門
 
@@ -26,7 +26,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 3. 使用 Apple ID 登入，並依提示透過受信任裝置或簡訊完成雙重認證。全新安裝時，Remote Anisette 預設開啟，可在設定中關閉。也可以使用 `.p12` 憑證和相符的 `.mobileprovision` 描述檔。
 4. 開始安裝。若要使用 Wi-Fi，請先透過 USB 配對，再於 Finder 為裝置啟用 Wi-Fi 連線。
 
-更新時，請選擇原始 Bundle ID 相同的 IPA、同一部裝置與原來的開發團隊，並確認簽署後的 Bundle ID。新增的延伸功能可能需要額外的 App ID。 [v1.0.1](../release-notes/v1.0.1.md)
+更新時，請選擇原始 Bundle ID 相同的 IPA、同一部裝置與原來的開發團隊，並確認簽署後的 Bundle ID。新增的延伸功能可能需要額外的 App ID。 [v1.1.0](../release-notes/v1.1.0.md)
 
 ## 主要功能
 
@@ -35,7 +35,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 | **準備 IPA** | 檢查架構、FairPlay 加密、延伸功能及 App ID。編輯套件中繼資料、移除不支援的延伸功能，並注入使用者提供的 tweak。 |
 | **簽署與匯出** | 先簽署巢狀延伸功能、框架和程式庫，再簽署主 App。可使用 Apple ID 或 P12 簽署後安裝，也可匯出 IPA 並選擇是否簽署。 |
 | **安裝與續簽** | 透過 USB 或 Wi-Fi 安裝到 iPhone 或 iPad。選用的登入項目輔助程式可在關閉介面後，為符合條件的 App 排程自動續簽。 |
-| **在本機使用** | 使用 **Local Mac** 在 Apple 晶片 Mac 上封裝相容的 iOS App，也可匯出裝置配對記錄，或透過命令列檢查 IPA。 |
+| **在本機使用** | 使用 **Local Mac (實驗性功能)** 在 Apple 晶片 Mac 上封裝相容的 iOS App，也可匯出裝置配對記錄，或透過命令列檢查 IPA。 |
 
 ## 先前版本的驗證紀錄
 

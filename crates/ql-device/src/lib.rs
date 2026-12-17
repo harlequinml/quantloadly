@@ -2,6 +2,7 @@
 
 pub mod local_mac;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -151,6 +152,28 @@ pub type ProgressCallback = Arc<dyn Fn(InstallProgress) + Send + Sync>;
 pub trait DeviceService: Send + Sync {
     async fn list_devices(&self) -> Result<Vec<DeviceSummary>, QlError>;
 
+    /// Recheck the exact target for each refresh, independently of batch discovery.
+    async fn prepare_refresh(
+        &self,
+        udid: &str,
+        _cancel: &CancellationToken,
+    ) -> Result<(), QlError> {
+        if self
+            .list_devices()
+            .await?
+            .iter()
+            .any(|device| device.udid == udid)
+        {
+            Ok(())
+        } else {
+            Err(QlError::new(
+                ErrorCode::DeviceTransportError,
+                "Device disconnected before refresh",
+                true,
+            ))
+        }
+    }
+
     async fn install_signed_ipa(
         &self,
         udid: &str,
@@ -213,9 +236,7 @@ impl IdeviceService {
         tx: mpsc::Sender<DeviceEvent>,
         cancel: CancellationToken,
     ) -> Result<(), QlError> {
-        let mut conn = UsbmuxdConnection::default()
-            .await
-            .map_err(map_idevice_error)?;
+        let mut conn = connect_usbmuxd().await?;
         let mut stream = conn.listen().await.map_err(map_idevice_error)?;
 
         loop {
@@ -224,6 +245,7 @@ impl IdeviceService {
                 item = stream.next() => {
                     match item {
                         Some(Ok(UsbmuxdListenEvent::Connected(dev))) => {
+                            invalidate_cache();
                             let connection = match dev.connection_type {
                                 Connection::Usb => ConnectionKind::Usb,
                                 Connection::Network(_) => ConnectionKind::Wifi,
@@ -239,6 +261,7 @@ impl IdeviceService {
                             }
                         }
                         Some(Ok(UsbmuxdListenEvent::Disconnected(device_id))) => {
+                            invalidate_cache();
                             if tx.send(DeviceEvent::Disconnected { device_id }).await.is_err() {
                                 return Ok(());
                             }
@@ -296,76 +319,88 @@ impl DeviceService for IdeviceService {
         if let Some(cached) = cached_devices() {
             return Ok((*cached).clone());
         }
-        let mut conn = UsbmuxdConnection::default()
-            .await
-            .map_err(map_idevice_error)?;
+        let mut conn = connect_usbmuxd().await?;
         let raw_devices = conn.get_devices().await.map_err(map_idevice_error)?;
-        let mut out = Vec::with_capacity(raw_devices.len());
+        let mut pair_records = HashMap::with_capacity(raw_devices.len());
+        for dev in &raw_devices {
+            if !pair_records.contains_key(&dev.udid) {
+                pair_records.insert(dev.udid.clone(), conn.get_pair_record(&dev.udid).await.ok());
+            }
+        }
+        drop(conn);
 
-        for dev in raw_devices {
+        let addr = UsbmuxdAddr::from_env_var().unwrap_or_default();
+        let queries = raw_devices.into_iter().map(|dev| {
+            let pair = pair_records.get(&dev.udid).and_then(Clone::clone);
+            let provider = dev.to_provider(addr.clone(), LABEL);
             let connection = match dev.connection_type {
                 Connection::Usb => ConnectionKind::Usb,
                 Connection::Network(_) => ConnectionKind::Wifi,
                 Connection::Unknown(_) => ConnectionKind::Usb,
             };
-
-            let provider = dev.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), LABEL);
-            let mut summary = DeviceSummary {
-                udid: dev.udid.clone(),
-                name: "iOS Device".to_owned(),
-                product_type: None,
-                ios_version: None,
-                architecture: None,
-                connection,
-                paired: false,
-                developer_mode_enabled: None,
-            };
-
-            let _ = tokio::time::timeout(Duration::from_secs(4), async {
-                if let Ok(mut lockdown) = LockdownClient::connect(&provider).await {
-                    if let Ok(val) = lockdown.get_value(Some("DeviceName"), None).await
-                        && let Some(s) = val.as_string()
-                    {
-                        summary.name = s.to_owned();
-                    }
-                    if let Ok(val) = lockdown.get_value(Some("ProductType"), None).await
-                        && let Some(s) = val.as_string()
-                    {
-                        summary.product_type = Some(s.to_owned());
-                    }
-                    if let Ok(val) = lockdown.get_value(Some("ProductVersion"), None).await
-                        && let Some(s) = val.as_string()
-                    {
-                        summary.ios_version = Some(s.to_owned());
-                    }
-                    if let Ok(val) = lockdown.get_value(Some("CPUArchitecture"), None).await
-                        && let Some(s) = val.as_string()
-                    {
-                        summary.architecture = Some(s.to_owned());
-                    }
-                    if let Ok(pair) = conn.get_pair_record(&dev.udid).await
-                        && lockdown.start_session(&pair).await.is_ok()
-                    {
-                        summary.paired = true;
-                        if let Ok(val) = lockdown
-                            .get_value(
-                                Some("DeveloperModeStatus"),
-                                Some("com.apple.security.mac.amfi"),
-                            )
-                            .await
+            async move {
+                let mut summary = DeviceSummary {
+                    udid: dev.udid,
+                    name: "iOS Device".to_owned(),
+                    product_type: None,
+                    ios_version: None,
+                    architecture: None,
+                    connection,
+                    paired: false,
+                    developer_mode_enabled: None,
+                };
+                let _ = tokio::time::timeout(Duration::from_secs(4), async {
+                    if let Ok(mut lockdown) = LockdownClient::connect(&provider).await {
+                        if let Ok(val) = lockdown.get_value(Some("DeviceName"), None).await
+                            && let Some(s) = val.as_string()
                         {
-                            summary.developer_mode_enabled = val.as_boolean();
+                            summary.name = s.to_owned();
+                        }
+                        if let Ok(val) = lockdown.get_value(Some("ProductType"), None).await
+                            && let Some(s) = val.as_string()
+                        {
+                            summary.product_type = Some(s.to_owned());
+                        }
+                        if let Ok(val) = lockdown.get_value(Some("ProductVersion"), None).await
+                            && let Some(s) = val.as_string()
+                        {
+                            summary.ios_version = Some(s.to_owned());
+                        }
+                        if let Ok(val) = lockdown.get_value(Some("CPUArchitecture"), None).await
+                            && let Some(s) = val.as_string()
+                        {
+                            summary.architecture = Some(s.to_owned());
+                        }
+                        if let Some(pair) = pair
+                            && lockdown.start_session(&pair).await.is_ok()
+                        {
+                            summary.paired = true;
+                            if let Ok(val) = lockdown
+                                .get_value(
+                                    Some("DeveloperModeStatus"),
+                                    Some("com.apple.security.mac.amfi"),
+                                )
+                                .await
+                            {
+                                summary.developer_mode_enabled = val.as_boolean();
+                            }
                         }
                     }
-                }
-            })
-            .await;
-            out.push(summary);
-        }
+                })
+                .await;
+                summary
+            }
+        });
+        let out = futures::future::join_all(queries).await;
 
         let out = dedupe_devices(out);
         cache_devices(&out);
         Ok(out)
+    }
+
+    async fn prepare_refresh(&self, udid: &str, cancel: &CancellationToken) -> Result<(), QlError> {
+        // Probe the actual transfer service without touching PublicStaging.
+        open_transport(udid, cancel, None).await.map(|_| ())
     }
 
     async fn install_signed_ipa(
@@ -376,13 +411,7 @@ impl DeviceService for IdeviceService {
         progress: ProgressCallback,
         cancel: CancellationToken,
     ) -> Result<(), QlError> {
-        let provider = with_cancel_timeout(
-            &cancel,
-            AFC_OP_TIMEOUT,
-            "Timed out connecting to device over usbmuxd",
-            resolve_provider(udid),
-        )
-        .await?;
+        let (provider, mut afc) = open_transport(udid, &cancel, Some(&progress)).await?;
         let chunk_size = chunk_mb.clamp(1, 16) * 1024 * 1024;
 
         let metadata = tokio::fs::metadata(ipa_path).await.map_err(|e| {
@@ -399,7 +428,7 @@ impl DeviceService for IdeviceService {
             .unwrap_or("app.ipa");
         let remote_path = format!("PublicStaging/ql-signed-{}.ipa", uuid::Uuid::new_v4());
 
-        let mut afc = connect_staging_afc(&provider, &cancel).await?;
+        prepare_staging(&mut afc, &cancel).await;
 
         progress(InstallProgress {
             stage: "uploading".to_owned(),
@@ -506,15 +535,10 @@ impl DeviceService for IdeviceService {
         progress: ProgressCallback,
         cancel: CancellationToken,
     ) -> Result<(), QlError> {
-        let provider = with_cancel_timeout(
-            &cancel,
-            AFC_OP_TIMEOUT,
-            "Timed out connecting to device over usbmuxd",
-            resolve_provider(udid),
-        )
-        .await?;
+        validate_remote_staging_name(remote_file_name)?;
+        let (provider, mut afc) = open_transport(udid, &cancel, Some(&progress)).await?;
 
-        let mut afc = connect_staging_afc(&provider, &cancel).await?;
+        prepare_staging(&mut afc, &cancel).await;
 
         let remote_path = format!("PublicStaging/{remote_file_name}");
         let mut remote_file = open_staged_ipa(&mut afc, &remote_path, &cancel).await?;
@@ -637,9 +661,7 @@ impl DeviceService for IdeviceService {
     }
 
     async fn export_pairing_file(&self, udid: &str) -> Result<Vec<u8>, QlError> {
-        let mut conn = UsbmuxdConnection::default()
-            .await
-            .map_err(map_idevice_error)?;
+        let mut conn = connect_usbmuxd().await?;
         let pair = conn
             .get_pair_record(udid)
             .await
@@ -706,10 +728,16 @@ fn dedupe_devices(devices: Vec<DeviceSummary>) -> Vec<DeviceSummary> {
     out
 }
 
-async fn resolve_provider(udid: &str) -> Result<idevice::provider::UsbmuxdProvider, QlError> {
-    let mut conn = UsbmuxdConnection::default()
+async fn connect_usbmuxd() -> Result<UsbmuxdConnection, QlError> {
+    UsbmuxdAddr::from_env_var()
+        .unwrap_or_default()
+        .connect(0)
         .await
-        .map_err(map_idevice_error)?;
+        .map_err(map_idevice_error)
+}
+
+async fn resolve_provider(udid: &str) -> Result<idevice::provider::UsbmuxdProvider, QlError> {
+    let mut conn = connect_usbmuxd().await?;
     let devices = conn.get_devices().await.map_err(map_idevice_error)?;
     let dev = devices
         .iter()
@@ -722,32 +750,123 @@ async fn resolve_provider(udid: &str) -> Result<idevice::provider::UsbmuxdProvid
                 format!("device {} not connected", ql_types::redact_identifier(udid)),
                 true,
             )
+            .with_raw_code("NO_ROUTE")
         })?;
     Ok(dev.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), LABEL))
 }
 
-async fn connect_staging_afc(
-    provider: &idevice::provider::UsbmuxdProvider,
+// Retry only while opening the transport. No file transfer or installation
+// has started at this point. Re-enumerate on every attempt so USB can take over.
+async fn retry_transport<T, F, Fut>(
     cancel: &CancellationToken,
-) -> Result<AfcClient, QlError> {
-    let mut afc = with_cancel_timeout(
+    timeout: Duration,
+    delay: Duration,
+    mut connect: F,
+    waiting: impl FnOnce(),
+) -> Result<T, QlError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, QlError>>,
+{
+    let mut notify = Some(waiting);
+    let mut reason = "No response from the device service";
+    let result = with_cancel_timeout(
         cancel,
-        AFC_OP_TIMEOUT,
-        "Timed out opening AFC connection — check Wi-Fi or connect via USB",
+        timeout,
+        "Device unavailable. Unlock it and check Wi-Fi or reconnect via USB, then retry.",
         async {
-            AfcClient::connect(provider)
-                .await
-                .map_err(map_idevice_error)
+            loop {
+                match connect().await {
+                    Err(e)
+                        if e.retryable
+                            && matches!(
+                                e.code,
+                                ErrorCode::DeviceTransportError | ErrorCode::DeviceWifiAsleep
+                            ) =>
+                    {
+                        reason = match e.raw_code.as_deref() {
+                            Some("NO_ROUTE") => "macOS no longer lists this device in usbmuxd",
+                            Some("AFC") => {
+                                "Device found but the file transfer service (AFC) did not open"
+                            }
+                            _ => "Could not query the macOS device service (usbmuxd)",
+                        };
+                        invalidate_cache();
+                        if let Some(notify) = notify.take() {
+                            notify();
+                        }
+                        tokio::time::sleep(delay).await;
+                    }
+                    result => return result,
+                }
+            }
         },
     )
-    .await?;
+    .await;
+    result.map_err(|mut error| {
+        if error.code == ErrorCode::DeviceWifiAsleep {
+            error.message = format!(
+                "{reason} after {} s. Unlock the device or connect via USB and retry.",
+                timeout.as_secs()
+            );
+        }
+        error
+    })
+}
+
+async fn open_transport(
+    udid: &str,
+    cancel: &CancellationToken,
+    progress: Option<&ProgressCallback>,
+) -> Result<(idevice::provider::UsbmuxdProvider, AfcClient), QlError> {
+    let timeout = if progress.is_some() {
+        AFC_OP_TIMEOUT
+    } else {
+        Duration::from_secs(8)
+    };
+    retry_transport(
+        cancel,
+        timeout,
+        Duration::from_secs(1),
+        || async {
+            // macOS usbmuxd owns the Wi-Fi heartbeat. Starting another
+            // heartbeat session here can interfere with the system route.
+            let provider = resolve_provider(udid).await?;
+            let afc = AfcClient::connect(&provider).await.map_err(|err| {
+                let error = map_idevice_error(err);
+                if error.code == ErrorCode::DeviceLocked {
+                    QlError::new(
+                        ErrorCode::DeviceLocked,
+                        "Device locked. Unlock it and retry.",
+                        true,
+                    )
+                } else {
+                    error.with_raw_code("AFC")
+                }
+            })?;
+            Ok((provider, afc))
+        },
+        || {
+            if let Some(progress) = progress {
+                progress(InstallProgress {
+                    stage: "uploading".into(),
+                    percent: 0,
+                    message: "Waiting for device to reconnect. Unlock it or connect via USB."
+                        .into(),
+                });
+            }
+        },
+    )
+    .await
+}
+
+async fn prepare_staging(afc: &mut AfcClient, cancel: &CancellationToken) {
     let _ = with_cancel_timeout(cancel, AFC_OP_TIMEOUT, "AFC mkdir timed out", async {
         let _ = afc.mk_dir("PublicStaging").await;
         Ok(())
     })
     .await;
-    cleanup_stale_uploads(&mut afc).await;
-    Ok(afc)
+    cleanup_stale_uploads(afc).await;
 }
 
 async fn open_staged_ipa<'a>(
@@ -829,7 +948,7 @@ async fn install_staged_ipa(
                         progress,
                     )
                     .await
-                    .map_err(map_idevice_error)
+                    .map_err(map_install_error)
             },
         )
         .await
@@ -837,6 +956,25 @@ async fn install_staged_ipa(
     .await;
     remove_staged_ipa(afc, remote_path).await;
     outcome
+}
+
+/// Marks errors that installd reported as the outcome of an installation request.
+/// Any other failure after the request may leave the device state unknown.
+pub const INSTALLD_VERDICT: &str = "INSTALLD";
+
+fn map_install_error(err: idevice::IdeviceError) -> QlError {
+    use idevice::services::installation_proxy::InstallationProxyError;
+
+    let verdict = matches!(
+        err,
+        idevice::IdeviceError::InstallationProxy(InstallationProxyError::OperationFailed(_))
+    );
+    let error = map_idevice_error(err);
+    if verdict {
+        error.with_raw_code(INSTALLD_VERDICT)
+    } else {
+        error
+    }
 }
 
 async fn remove_staged_ipa(afc: &mut AfcClient, remote_path: &str) {
@@ -848,7 +986,7 @@ async fn cleanup_stale_uploads(afc: &mut AfcClient) {
         let Ok(entries) = afc.list_dir("PublicStaging").await else {
             return;
         };
-        let stale_before = chrono::Local::now().naive_local() - chrono::Duration::hours(24);
+        let stale_before = chrono::Utc::now().naive_utc() - chrono::Duration::hours(24);
         for name in entries {
             let Some(is_ipa) = streaming_staging_entry(&name) else {
                 continue;
@@ -874,20 +1012,66 @@ async fn cleanup_stale_uploads(afc: &mut AfcClient) {
     .await;
 }
 
+fn validate_remote_staging_name(name: &str) -> Result<(), QlError> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+        return Err(QlError::new(
+            ErrorCode::IpaPathTraversalBlocked,
+            "invalid device staging filename",
+            false,
+        ));
+    }
+    Ok(())
+}
+
 fn streaming_staging_entry(name: &str) -> Option<bool> {
-    let suffix = name.strip_prefix("ql-dyn-")?;
+    let (suffix, dir_allowed) = if let Some(rest) = name.strip_prefix("ql-dyn-") {
+        (rest, true)
+    } else {
+        (name.strip_prefix("ql-signed-")?, false)
+    };
+    let is_ipa = suffix.ends_with(".ipa");
+    if !is_ipa && !dir_allowed {
+        return None;
+    }
     let id = suffix.strip_suffix(".ipa").unwrap_or(suffix);
     let parsed = uuid::Uuid::parse_str(id).ok()?;
-    (id == parsed.hyphenated().to_string()).then(|| suffix.ends_with(".ipa"))
+    (id == parsed.hyphenated().to_string()).then_some(is_ipa)
 }
 
 /// Maps `idevice::IdeviceError` to Quantloadly's stable error taxonomy (§10).
 pub fn map_idevice_error(err: idevice::IdeviceError) -> QlError {
     let msg = err.to_string();
+    map_idevice_message(&msg)
+}
+
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word == needle)
+}
+
+fn map_idevice_message(msg: &str) -> QlError {
     let lower = msg.to_lowercase();
-    let (code, retryable) = if lower.contains("invalidhostid") || lower.contains("pair") {
+    let (code, retryable) = if lower.contains("maximumnumberofinstalledapps")
+        || lower.contains("0xe8008022")
+        || lower.contains("maximum number of installed")
+    {
+        (ErrorCode::AppleActiveAppLimitReached, false)
+    } else if lower.contains("invalidhostid")
+        || lower.contains("pairrecord")
+        || lower.contains("not paired")
+        || lower.contains("unpaired")
+        || contains_word(&lower, "pair")
+        || contains_word(&lower, "pairing")
+    {
         (ErrorCode::DeviceUntrusted, false)
-    } else if lower.contains("passwordprotected") || lower.contains("locked") {
+    } else if lower.contains("0xe800001a")
+        || lower.contains("passwordprotected")
+        || lower.contains("device locked")
+        || lower.contains("is locked")
+        || lower.contains("passcode")
+        || contains_word(&lower, "locked")
+    {
         (ErrorCode::DeviceLocked, true)
     } else if lower.contains("developer mode") || lower.contains("developermode") {
         (ErrorCode::DeviceDeveloperModeDisabled, false)
@@ -895,7 +1079,7 @@ pub fn map_idevice_error(err: idevice::IdeviceError) -> QlError {
         (ErrorCode::DeviceInstallProhibited, false)
     } else if lower.contains("incorrectarchitecture") || lower.contains("thinning") {
         (ErrorCode::DeviceUnsupportedArchitecture, false)
-    } else if lower.contains("nospace") || lower.contains("disk") {
+    } else if lower.contains("nospace") || contains_word(&lower, "disk") {
         (ErrorCode::DeviceInsufficientStorage, false)
     } else if lower.contains("ehostunreach") || lower.contains("timed out") {
         (ErrorCode::DeviceWifiAsleep, true)
@@ -910,6 +1094,126 @@ pub fn map_idevice_error(err: idevice::IdeviceError) -> QlError {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reconnect_retries_transient_routes_and_notifies_once() {
+        let mut attempts = 0;
+        let mut notified = 0;
+        let route = retry_transport(
+            &CancellationToken::new(),
+            Duration::from_secs(1),
+            Duration::ZERO,
+            || {
+                attempts += 1;
+                std::future::ready(match attempts {
+                    1 => Err(QlError::new(ErrorCode::DeviceTransportError, "gone", true)),
+                    2 => Err(QlError::new(ErrorCode::DeviceWifiAsleep, "asleep", true)),
+                    _ => Ok(ConnectionKind::Usb),
+                })
+            },
+            || notified += 1,
+        )
+        .await
+        .unwrap();
+        assert_eq!((route, attempts, notified), (ConnectionKind::Usb, 3, 1));
+    }
+
+    #[tokio::test]
+    async fn reconnect_distinguishes_lost_route_from_afc_and_locked_device() {
+        let locked = map_idevice_message("0xe800001a");
+        assert_eq!(locked.code, ErrorCode::DeviceLocked);
+        assert!(locked.retryable);
+        for (code, expected) in [
+            ("NO_ROUTE", "no longer lists"),
+            ("AFC", "file transfer service"),
+        ] {
+            let error = retry_transport(
+                &CancellationToken::new(),
+                Duration::from_millis(15),
+                Duration::from_secs(5),
+                || {
+                    std::future::ready(Err::<(), _>(
+                        QlError::new(ErrorCode::DeviceTransportError, "private details", true)
+                            .with_raw_code(code),
+                    ))
+                },
+                || {},
+            )
+            .await
+            .unwrap_err();
+            assert!(error.message.contains(expected));
+            assert!(!error.message.contains("private details"));
+        }
+    }
+
+    /// Read-only hardware check. Provide the last four UDID characters,
+    /// and keep USB disconnected to exercise the Wi-Fi route.
+    #[tokio::test]
+    #[ignore = "requires a paired Wi-Fi device and QL_WIFI_SUFFIX"]
+    async fn live_wifi_refresh_connection_survives_signing_delay() {
+        let suffix = std::env::var("QL_WIFI_SUFFIX").unwrap();
+        assert_eq!(suffix.len(), 4);
+        let service = IdeviceService::new();
+        let matches: Vec<_> = service
+            .list_devices()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.connection == ConnectionKind::Wifi && d.udid.ends_with(&suffix))
+            .collect();
+        assert_eq!(matches.len(), 1, "expected one matching Wi-Fi device");
+        let udid = &matches[0].udid;
+        let cancel = CancellationToken::new();
+        service.prepare_refresh(udid, &cancel).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        service.prepare_refresh(udid, &cancel).await.unwrap();
+        assert!(
+            service
+                .list_devices()
+                .await
+                .unwrap()
+                .iter()
+                .any(|d| d.udid == *udid && d.connection == ConnectionKind::Wifi)
+        );
+    }
+
+    #[tokio::test]
+    async fn reconnect_stops_on_cancel_timeout_or_trust_error() {
+        let cancel = CancellationToken::new();
+        let lost = || {
+            std::future::ready(Err::<(), _>(QlError::new(
+                ErrorCode::DeviceTransportError,
+                "gone",
+                true,
+            )))
+        };
+        let long = Duration::from_secs(30);
+        let error = retry_transport(
+            &cancel,
+            long,
+            long,
+            || {
+                std::future::ready(Err::<(), _>(QlError::new(
+                    ErrorCode::DeviceUntrusted,
+                    "trust",
+                    false,
+                )))
+            },
+            || panic!("unexpected retry"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DeviceUntrusted);
+        let error = retry_transport(&cancel, Duration::from_millis(10), long, lost, || {})
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DeviceWifiAsleep);
+        assert!(error.retryable);
+        let error = retry_transport(&cancel, long, long, lost, || cancel.cancel())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::JobCancelled);
+    }
 
     #[tokio::test]
     async fn with_cancel_timeout_aborts_on_cancel_and_timeout() {
@@ -970,8 +1274,17 @@ mod tests {
             streaming_staging_entry(&format!("ql-dyn-{id}")),
             Some(false)
         );
+        assert_eq!(
+            streaming_staging_entry(&format!("ql-signed-{id}.ipa")),
+            Some(true)
+        );
+        assert_eq!(streaming_staging_entry(&format!("ql-signed-{id}")), None);
         assert_eq!(streaming_staging_entry("ql-dyn-unrelated.ipa"), None);
         assert_eq!(streaming_staging_entry("another-app.ipa"), None);
+        assert!(validate_remote_staging_name("ql-dyn-ok.ipa").is_ok());
+        assert!(validate_remote_staging_name("../escape.ipa").is_err());
+        assert!(validate_remote_staging_name("dir/file.ipa").is_err());
+        assert!(validate_remote_staging_name("").is_err());
     }
 
     #[test]
@@ -1002,5 +1315,41 @@ mod tests {
         ]);
         assert_eq!(wifi_only.len(), 1);
         assert_eq!(wifi_only[0].connection, ConnectionKind::Wifi);
+    }
+
+    #[test]
+    fn only_installd_responses_are_reported_as_installation_verdicts() {
+        use idevice::services::installation_proxy::InstallationProxyError;
+
+        let verdict = map_install_error(idevice::IdeviceError::InstallationProxy(
+            InstallationProxyError::OperationFailed("ApplicationVerificationFailed".into()),
+        ));
+        assert_eq!(verdict.raw_code.as_deref(), Some(INSTALLD_VERDICT));
+        for transport in [
+            idevice::IdeviceError::DeviceLocked,
+            idevice::IdeviceError::Socket(std::io::Error::from(std::io::ErrorKind::BrokenPipe)),
+            idevice::IdeviceError::NoEstablishedConnection,
+        ] {
+            assert_eq!(map_install_error(transport).raw_code, None);
+        }
+    }
+
+    #[test]
+    fn maps_active_app_limit_and_avoids_false_pair_or_locked_substrings() {
+        let limit = map_idevice_message("InstallFailed: MaximumNumberOfInstalledApps (0xe8008022)");
+        assert_eq!(limit.code, ErrorCode::AppleActiveAppLimitReached);
+        assert!(!limit.retryable);
+
+        let repair = map_idevice_message("Could not repair connection");
+        assert_eq!(repair.code, ErrorCode::DeviceTransportError);
+
+        let unlocked = map_idevice_message("Session unlocked cleanly but transport dropped");
+        assert_eq!(unlocked.code, ErrorCode::DeviceTransportError);
+
+        let locked = map_idevice_message("Device is locked with passcode");
+        assert_eq!(locked.code, ErrorCode::DeviceLocked);
+
+        let pair = map_idevice_message("InvalidHostID: pair record rejected");
+        assert_eq!(pair.code, ErrorCode::DeviceUntrusted);
     }
 }

@@ -11,7 +11,7 @@ public struct SettingsView: View {
     @State var agentStatus = LaunchAgentManager.currentStatus()
     @State var helperStatus = LaunchAgentManager.helperStatus()
     @State var agentFeedback: String?
-    @State var anisetteCheckResult: String?
+    @State var anisetteCheckResult: AnisetteCheckResult?
     @State var isCheckingAnisette = false
     @State var isUpdatingAgent = false
     @State var showCustomCerts = false
@@ -41,6 +41,12 @@ public struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshAgentStatus()
+        }
+        .sheet(isPresented: Binding(
+            get: { !isEmbedded && vm.showCertificateManagerSheet },
+            set: { if !isEmbedded { vm.showCertificateManagerSheet = $0 } }
+        )) {
+            CertificateManagementSheet(vm: vm)
         }
     }
 
@@ -92,10 +98,10 @@ public struct SettingsView: View {
                 do {
                     if register {
                         try LaunchAgentManager.register()
-                        feedback = "Registered in Login Items"
+                        feedback = String(localized: "Registered in Login Items")
                     } else {
                         try LaunchAgentManager.unregister()
-                        feedback = "Background agents unregistered"
+                        feedback = String(localized: "Background agents unregistered")
                     }
                 } catch {
                     feedback = error.localizedDescription
@@ -128,13 +134,16 @@ public struct SettingsView: View {
             "Background services",
             footer: "Background services run as macOS Login Items so Auto-Refresh starts automatically after reboot or logout"
         ) {
-            QLSettingsRow("Socket agent", subtitle: agentStatus.detail) {
-                serviceStatusIndicator(status: agentStatus, inactiveLabel: "Fallback")
+            QLSettingsRow(String(localized: "Socket agent"), subtitle: agentStatus.detail) {
+                serviceStatusIndicator(status: agentStatus, inactiveLabel: String(localized: "Fallback"))
             }
 
             QLSettingsDivider()
 
-            QLSettingsRow("Helper process", subtitle: helperRunning ? "Running" : String(localized: "Stopped")) {
+            QLSettingsRow(
+                String(localized: "Helper process"),
+                subtitle: helperRunning ? String(localized: "Running") : String(localized: "Stopped")
+            ) {
                 Button(helperRunning ? String(localized: "Stop helper") : String(localized: "Start helper")) {
                     if helperRunning {
                         for app in DaemonLauncher.running { app.terminate() }
@@ -150,15 +159,15 @@ public struct SettingsView: View {
 
             QLSettingsDivider()
 
-            QLSettingsRow("Auto-Refresh helper", subtitle: helperStatus.detail) {
-                serviceStatusIndicator(status: helperStatus, inactiveLabel: "Inactive")
+            QLSettingsRow(String(localized: "Auto-Refresh helper"), subtitle: helperStatus.detail) {
+                serviceStatusIndicator(status: helperStatus, inactiveLabel: String(localized: "Inactive"))
             }
 
             QLSettingsDivider()
 
             QLSettingsRow(
-                "Login items",
-                subtitle: agentFeedback ?? "Start background services automatically at login"
+                String(localized: "Login items"),
+                subtitle: agentFeedback ?? String(localized: "Start background services automatically at login")
             ) {
                 HStack(spacing: QLSpacing.sm) {
                     if isUpdatingAgent {
@@ -178,7 +187,9 @@ public struct SettingsView: View {
     }
 
     private func serviceStatusIndicator(status: LaunchAgentStatus, inactiveLabel: String) -> some View {
-        let label = status.requiresApproval ? "Approval needed" : (status.isRegistered ? "Active" : inactiveLabel)
+        let label = status.requiresApproval
+            ? String(localized: "Approval needed")
+            : (status.isRegistered ? String(localized: "Active") : inactiveLabel)
         let tone: QLTone = status.requiresApproval ? .warning : (status.isRegistered ? .positive : .neutral)
         return HStack(spacing: QLSpacing.xs) {
             QLStatusDot(tone: tone)

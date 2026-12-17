@@ -17,9 +17,16 @@ let package = Package(
             name: "QuantloadlyIPC",
             path: "Sources/IPCClient"
         ),
+        .executableTarget(
+            name: "QuantloadlyDesktop",
+            dependencies: ["QuantloadlyIPC"],
+            path: "Sources",
+            exclude: ["IPCClient"]
+        ),
+        .executableTarget(name: "QuantloadlyHelper", path: "DaemonSources"),
         .testTarget(
             name: "QuantloadlyIPCTests",
-            dependencies: ["QuantloadlyIPC"],
+            dependencies: ["QuantloadlyIPC", "QuantloadlyDesktop", "QuantloadlyHelper"],
             path: "Tests/IPCClientTests"
         )
     ],

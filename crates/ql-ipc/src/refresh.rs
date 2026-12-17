@@ -52,7 +52,12 @@ pub(super) async fn start(
             json!({"due_count":0,"started":true,"job_id":job_id}),
         ))
     };
-    if matches!(state.store.job_status::<JobStatus>(&job_id), Ok(Some(_))) {
+    let store_bg = Arc::clone(&state.store);
+    let job_id_check = job_id.clone();
+    if matches!(
+        run_blocking(move || store_bg.job_status::<JobStatus>(&job_id_check)).await,
+        Ok(Some(_))
+    ) {
         return duplicate();
     }
     let force = params
@@ -71,7 +76,7 @@ pub(super) async fn start(
             ));
         }
     };
-    let settings = match load_settings(&state.store) {
+    let settings = match load_settings_async(&state.store).await {
         Ok(v) => v,
         Err(e) => return Some(domain_error_response(id, -32030, e)),
     };
@@ -97,12 +102,11 @@ pub(super) async fn start(
         json!({"due_count":ids.len(),"started":true,"job_id":job_id,"due_app_ids":ids}),
     );
     tokio::spawn(async move {
+        let _guard = JobSlotGuard::new(Arc::clone(&state), job_id.clone());
         let (progress, callback) = JobProgress::new(&job_id, &tx, Some(state.store.clone()));
         let result =
             ql_core::execute_refresh(&state.store, &settings, &svc, callback, cancel, plan).await;
         progress.finish(result.map(|_| ())).await;
-        state.jobs.lock().await.remove(&job_id);
-        state.activity_notify.notify_one();
     });
     Some(response)
 }

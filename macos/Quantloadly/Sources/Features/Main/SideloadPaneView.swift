@@ -39,7 +39,7 @@ public struct SideloadPaneView: View {
     private var accountSubtitle: String {
         guard let acct = selectedAccount else { return String(localized: "Sign in with an Apple ID to sign for iPhone or iPad") }
         if acct.isPaid { return String(localized: "Apple Developer team") }
-        if let rem = acct.cachedAppIdsRemaining { return "Free personal team · \(QLFormat.appIDsRemaining(rem))" }
+        if let rem = acct.cachedAppIdsRemaining { return String(localized: "Free personal team · \(QLFormat.appIDsRemaining(rem))") }
         return String(localized: "Free personal team · 7-day certificate")
     }
 
@@ -77,7 +77,7 @@ public struct SideloadPaneView: View {
                 Spacer(minLength: QLSpacing.md)
                 HStack(spacing: QLSpacing.sm) {
                     Button("Change…") { pickIPAFile() }.keyboardShortcut("o", modifiers: .command)
-                    QLIconButton(icon: .close, help: "Clear selected IPA") { clearSelectedIPA() }
+                    QLIconButton(icon: .close, help: String(localized: "Clear selected IPA")) { clearSelectedIPA() }
                 }
                 .fixedSize()
             }
@@ -96,6 +96,7 @@ public struct SideloadPaneView: View {
         if let icon = vm.currentAppIcon {
             Image(nsImage: icon)
                 .resizable().interpolation(.high).scaledToFill()
+                .accessibilityHidden(true) // The app name next to it is read instead.
                 .frame(width: 52, height: 52)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
@@ -123,11 +124,11 @@ public struct SideloadPaneView: View {
             QLFlowLayout(spacing: QLSpacing.sm, lineSpacing: QLSpacing.xs) {
                 Text(packageTelemetrySummary(report)).font(QLType.mono).monospacedDigit().foregroundStyle(.secondary)
                 if report.isEncrypted {
-                    QLSpecBadge("FairPlay encrypted", tone: .danger)
+                    QLSpecBadge(String(localized: "FairPlay encrypted"), tone: .danger)
                 }
                 if vm.usesAppleID, let acct = selectedAccount, !acct.isPaid,
                    let rem = acct.cachedAppIdsRemaining, vm.estimatedNewIDs > rem {
-                    QLSpecBadge("Exceeds \(rem) remaining", tone: .warning)
+                    QLSpecBadge(String(localized: "Exceeds \(rem) remaining"), tone: .warning)
                 }
             }
         }
@@ -198,7 +199,7 @@ public struct SideloadPaneView: View {
         return QLSettingsSection("Destination & signing") {
             targetDeviceRow
             QLSettingsDivider()
-            QLSettingsRow("Signing mode") {
+            QLSettingsRow(String(localized: "Signing mode")) {
                 Picker("Signing mode", selection: $vm.signingMode) {
                     ForEach(SigningModeUI.allCases) { Text($0.label).tag($0) }
                 }
@@ -208,8 +209,8 @@ public struct SideloadPaneView: View {
             if missingP12 {
                 QLSettingsDivider()
                 QLSettingsRow(
-                    "Certificate setup required",
-                    subtitle: "Select a .p12 certificate and .mobileprovision profile"
+                    String(localized: "Certificate setup required"),
+                    subtitle: String(localized: "Select a .p12 certificate and .mobileprovision profile")
                 ) {
                     Button("Configure in Settings…") { onOpenSettings() }
                 }
@@ -218,8 +219,8 @@ public struct SideloadPaneView: View {
             if vm.signingMode == .appleIdSideload && !isLocalMac {
                 QLSettingsDivider()
                 QLSettingsRow(
-                    "Auto-Refresh",
-                    subtitle: "Renew before the earliest signing deadline"
+                    String(localized: "Auto-Refresh"),
+                    subtitle: String(localized: "Renew before the earliest signing deadline")
                 ) {
                     Toggle("Auto-Refresh", isOn: $vm.autoRefresh).toggleStyle(.switch).labelsHidden()
                 }
@@ -230,12 +231,13 @@ public struct SideloadPaneView: View {
     @ViewBuilder
     private var exportSigningRows: some View {
         QLSettingsDivider()
-        QLSettingsRow("Sign exported IPA", subtitle: "Attach signing identity to the exported archive") {
+        QLSettingsRow(String(localized: "Sign exported IPA"),
+                      subtitle: String(localized: "Attach signing identity to the exported archive")) {
             Toggle("Sign exported IPA", isOn: $vm.exportSigned).toggleStyle(.switch).labelsHidden()
         }
         if vm.exportSigned {
             QLSettingsDivider()
-            QLSettingsRow("Export identity") {
+            QLSettingsRow(String(localized: "Export identity")) {
                 Picker("Export identity", selection: $vm.exportSigning) {
                     ForEach(ExportSigning.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -246,7 +248,7 @@ public struct SideloadPaneView: View {
 
     private var targetDeviceRow: some View {
         let isExport = vm.signingMode == .exportIpa
-        return QLSettingsRow("Target device", subtitle: deviceSubtitle) {
+        return QLSettingsRow(String(localized: "Target device"), subtitle: deviceSubtitle) {
             HStack(spacing: QLSpacing.sm) {
                 QLStatusDot(active: !isExport && isSelectedIOS)
                 Picker("Device", selection: $vm.selectedDeviceUDID) {
@@ -265,11 +267,13 @@ public struct SideloadPaneView: View {
     @ViewBuilder
     private var appleAccountRows: some View {
         QLSettingsDivider()
-        QLSettingsRow("Apple ID", subtitle: accountSubtitle) {
+        QLSettingsRow(String(localized: "Apple ID"), subtitle: accountSubtitle) {
             HStack(spacing: QLSpacing.sm) {
                 Picker("Apple ID", selection: $vm.selectedAppleId) {
                     if selectedAccount == nil {
-                        Text(vm.accounts.isEmpty ? "No account added" : "Choose an Apple ID").tag(vm.selectedAppleId)
+                        Text(vm.accounts.isEmpty
+                             ? String(localized: "No account added")
+                             : String(localized: "Choose an Apple ID")).tag(vm.selectedAppleId)
                     }
                     ForEach(vm.accounts) { Text(vm.redact($0.appleId)).tag(Optional($0.appleId)) }
                 }
@@ -300,7 +304,7 @@ public struct SideloadPaneView: View {
 
         if vm.selectedAppleId != nil {
             QLSettingsDivider()
-            QLSettingsRow("Apple Developer team") {
+            QLSettingsRow(String(localized: "Apple Developer team")) {
                 if vm.developerTeams.isEmpty {
                     Button("Load teams") { Task { await vm.loadDeveloperTeams() } }
                 } else {

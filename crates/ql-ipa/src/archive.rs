@@ -119,6 +119,7 @@ fn unpack_archive(
     }
 
     let mut total_written: u64 = 0;
+    let mut total_compressed: u64 = 0;
     let mut links = Vec::new();
     let mut omitted_media = false;
     let mut created_dirs = HashSet::new();
@@ -134,6 +135,7 @@ fn unpack_archive(
             )
         })?;
         validate_archive_entry(entry.compressed_size(), entry.size())?;
+        total_compressed = total_compressed.saturating_add(entry.compressed_size());
         let raw_name = entry
             .name()
             .map_err(|error| {
@@ -145,6 +147,12 @@ fn unpack_archive(
             })?
             .into_owned();
         let rel = sanitize_relative_path(&raw_name)?;
+        if rel.as_os_str().is_empty() {
+            if entry.is_dir() {
+                continue;
+            }
+            return Err(unsafe_archive_link("archive file entry has an empty path"));
+        }
         let out_path = dest_dir.join(&rel);
 
         let directory = if entry.is_dir() {
@@ -212,10 +220,13 @@ fn unpack_archive(
                 break;
             }
             total_written = total_written.saturating_add(n as u64);
-            if total_written > MAX_UNPACKED_BYTES {
+            if total_written > MAX_UNPACKED_BYTES
+                || (total_written >= MIN_RATIO_CHECK_BYTES
+                    && total_written > total_compressed.saturating_mul(MAX_COMPRESSION_RATIO))
+            {
                 return Err(QlError::new(
                     ErrorCode::IpaCorruptArchive,
-                    "IPA exceeds maximum safe unpacked size limit (possible zip bomb)",
+                    "IPA exceeds maximum safe unpacked size or compression ratio limit (possible zip bomb)",
                     false,
                 ));
             }
@@ -240,15 +251,34 @@ fn unpack_archive(
     } else {
         InspectionMedia::WithLinks
     };
+    let mut created_links: Vec<PathBuf> = Vec::with_capacity(links.len());
     for (path, target) in &links {
-        symlink(target, path).map_err(io_err)?;
+        if let Err(err) = symlink(target, path) {
+            remove_created_links(&created_links);
+            return Err(io_err(err));
+        }
+        created_links.push(path.clone());
     }
-    let unpacked = dest_dir.canonicalize().map_err(io_err)?;
-    for (path, _) in links {
-        if !path
-            .canonicalize()
-            .is_ok_and(|target| target.starts_with(&unpacked))
-        {
+    let unpacked = match dest_dir.canonicalize() {
+        Ok(dir) => dir,
+        Err(err) => {
+            remove_created_links(&created_links);
+            return Err(io_err(err));
+        }
+    };
+    for (path, target) in &links {
+        let valid = match path.canonicalize() {
+            Ok(resolved) => resolved.starts_with(&unpacked),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => path
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .is_some_and(|parent_canon| {
+                    resolve_inside_root(&unpacked, &parent_canon, target, 0).is_some()
+                }),
+            Err(_) => false,
+        };
+        if !valid {
+            remove_created_links(&created_links);
             return Err(unsafe_archive_link(
                 "archive symlink does not resolve inside the unpacked IPA",
             ));
@@ -256,6 +286,49 @@ fn unpack_archive(
     }
 
     Ok((find_app_bundle(dest_dir)?, media))
+}
+
+fn remove_created_links(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn resolve_inside_root(unpacked: &Path, base: &Path, target: &Path, depth: u8) -> Option<PathBuf> {
+    if depth > 16 || !base.starts_with(unpacked) {
+        return None;
+    }
+    let mut cur = base.to_path_buf();
+    for part in target.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if cur == unpacked || !cur.pop() || !cur.starts_with(unpacked) {
+                    return None;
+                }
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                if cur
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    if let Ok(canon) = cur.canonicalize() {
+                        if !canon.starts_with(unpacked) {
+                            return None;
+                        }
+                        cur = canon;
+                    } else {
+                        let sub_target = std::fs::read_link(&cur).ok()?;
+                        let parent = cur.parent()?;
+                        cur = resolve_inside_root(unpacked, parent, &sub_target, depth + 1)?;
+                    }
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    cur.starts_with(unpacked).then_some(cur)
 }
 
 fn confined_link_target(link: &Path, target: &Path) -> Result<(), QlError> {
@@ -292,10 +365,17 @@ fn write_zip_symlink<W: Write + Seek>(
     let target = std::fs::read_link(link).map_err(io_err)?;
     confined_link_target(relative, &target)?;
     let canonical_root = root.canonicalize().map_err(io_err)?;
-    if !link
-        .canonicalize()
-        .is_ok_and(|dest| dest.starts_with(canonical_root))
-    {
+    let link_ok = match link.canonicalize() {
+        Ok(dest) => dest.starts_with(&canonical_root),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => link
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .is_some_and(|parent_canon| {
+                resolve_inside_root(&canonical_root, &parent_canon, &target, 0).is_some()
+            }),
+        Err(_) => false,
+    };
+    if !link_ok {
         return Err(unsafe_archive_link("cannot pack a symlink outside the IPA"));
     }
     let target = target
@@ -592,6 +672,7 @@ impl StreamingIpaWriter {
             .ok()
             .and_then(|f| ZipArchive::new(f).ok());
         let mut count = 0usize;
+        let mut disk_fallbacks = Vec::new();
 
         for rel in static_rel_files {
             let local_path = app_dir.join(rel);
@@ -628,9 +709,17 @@ impl StreamingIpaWriter {
                 false
             };
 
-            if !copied {
-                write_disk_file(&mut self.writer, &local_path, &zip_name, Some(&meta))?;
+            if copied {
+                count += 1;
+            } else {
+                disk_fallbacks.push((local_path, zip_name, meta));
             }
+        }
+
+        // Write disk fallbacks after raw_copy_file entries so no un-finalized
+        // start_file header exists while raw_streaming triggers chunk drains.
+        for (local_path, zip_name, meta) in disk_fallbacks {
+            write_disk_file(&mut self.writer, &local_path, &zip_name, Some(&meta))?;
             count += 1;
         }
 
@@ -741,7 +830,7 @@ pub fn sanitize_relative_path(raw: &str) -> Result<PathBuf, QlError> {
             }
         }
     }
-    if clean.as_os_str().is_empty() && raw.is_empty() {
+    if clean.as_os_str().is_empty() {
         return Err(unsafe_archive_link("empty archive entry name"));
     }
     Ok(clean)
@@ -861,6 +950,9 @@ mod tests {
 
     #[test]
     fn sanitize_blocks_zip_slip_and_absolute_paths() {
+        for path in ["", ".", "./", "././"] {
+            assert!(sanitize_relative_path(path).is_err());
+        }
         assert!(sanitize_relative_path("Payload/App.app/Info.plist").is_ok());
         assert_eq!(
             sanitize_relative_path("../evil.dylib").unwrap_err().code,
@@ -995,6 +1087,89 @@ mod tests {
         let (bin_bytes, bin_mode) = read_entry("Payload/Demo.app/Demo");
         assert_eq!(bin_bytes, b"\xcf\xfa\xed\xfemacho-signed");
         assert_eq!(bin_mode.unwrap_or(0) & 0o777, 0o755);
+        drop(archive);
+
+        let streamed_ipa = base.join("streamed.ipa");
+        std::fs::write(
+            &streamed_ipa,
+            chunks
+                .lock()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c.iter().copied())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let re_unpacked = unpack_ipa_safe(&streamed_ipa, &base.join("re_unpacked")).unwrap();
+        assert_eq!(
+            std::fs::read(re_unpacked.join("Assets.car")).unwrap(),
+            big_asset
+        );
+        assert_eq!(
+            std::fs::read(re_unpacked.join("Info.plist")).unwrap(),
+            b"<plist>signed</plist>"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn streaming_ipa_writer_handles_disk_fallback_followed_by_raw_copy() {
+        let base = std::env::temp_dir().join(format!("ql-stream-mix-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src_dir = base.join("src");
+        let app = src_dir.join("Payload/Demo.app");
+        std::fs::create_dir_all(&app).unwrap();
+
+        let big_raw: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 241) as u8).collect();
+        std::fs::write(app.join("raw.car"), &big_raw).unwrap();
+        let big_modified: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 199) as u8).collect();
+        std::fs::write(app.join("mod.dat"), vec![0u8; 64]).unwrap();
+        std::fs::write(app.join("Info.plist"), b"<plist/>").unwrap();
+
+        let orig_ipa = base.join("orig.ipa");
+        pack_ipa(&src_dir, &orig_ipa).unwrap();
+
+        let unpacked = base.join("unpacked");
+        let unpacked_app = unpack_ipa_safe(&orig_ipa, &unpacked).unwrap();
+        // Change mod.dat on disk so it hits the disk fallback path before raw.car.
+        std::fs::write(unpacked_app.join("mod.dat"), &big_modified).unwrap();
+
+        let chunks = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let chunks_cb = Arc::clone(&chunks);
+        let mut stream = StreamingIpaWriter::new("Demo.app".to_owned(), 8192, move |chunk| {
+            chunks_cb.lock().unwrap().push(chunk);
+            Ok(())
+        })
+        .unwrap();
+
+        let static_files = vec![PathBuf::from("mod.dat"), PathBuf::from("raw.car")];
+        assert_eq!(
+            stream
+                .write_static_files(&orig_ipa, &unpacked_app, &static_files)
+                .unwrap(),
+            2
+        );
+        stream.write_remaining_bundle_files(&unpacked_app).unwrap();
+        stream.finish().unwrap();
+
+        let out_ipa = base.join("mixed.ipa");
+        std::fs::write(
+            &out_ipa,
+            chunks
+                .lock()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c.iter().copied())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let verified = unpack_ipa_safe(&out_ipa, &base.join("verify")).unwrap();
+        assert_eq!(
+            std::fs::read(verified.join("mod.dat")).unwrap(),
+            big_modified
+        );
+        assert_eq!(std::fs::read(verified.join("raw.car")).unwrap(), big_raw);
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1043,11 +1218,49 @@ mod tests {
         std::fs::write(framework.join("Versions/A/Fixture"), b"fixture").unwrap();
         symlink("A", framework.join("Versions/Current")).unwrap();
         symlink("Versions/Current/Fixture", framework.join("Fixture")).unwrap();
+        symlink("Versions/Current/MissingHeader", framework.join("Dangling")).unwrap();
         let path = root.path().join("bundle.ipa");
         pack_ipa(&input, &path).unwrap();
         let app = unpack_ipa_safe(&path, &root.path().join("unpacked")).unwrap();
         let link = app.join("Frameworks/Fixture.framework/Fixture");
         assert!(link.symlink_metadata().unwrap().is_symlink());
         assert_eq!(std::fs::read(link).unwrap(), b"fixture");
+        let dangling = app.join("Frameworks/Fixture.framework/Dangling");
+        assert!(dangling.symlink_metadata().unwrap().is_symlink());
+    }
+
+    #[test]
+    fn unpack_rejects_cumulative_zip_bomb_split_across_small_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let ipa = root.path().join("bomb.ipa");
+        let mut writer = ZipWriter::new(File::create(&ipa).unwrap());
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(9));
+        let chunk = vec![0u8; 400 * 1024];
+        for idx in 0..4 {
+            writer
+                .start_file(format!("Payload/Demo.app/zero-{idx}.bin"), opts)
+                .unwrap();
+            writer.write_all(&chunk).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let err = unpack_ipa_safe(&ipa, &root.path().join("out")).unwrap_err();
+        assert_eq!(err.code, ErrorCode::IpaCorruptArchive);
+    }
+
+    #[test]
+    fn unpack_rejects_empty_non_dir_path_and_cleans_bad_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let ipa = root.path().join("empty.ipa");
+        let mut writer = ZipWriter::new(File::create(&ipa).unwrap());
+        writer
+            .start_file(".", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"evil").unwrap();
+        writer.finish().unwrap();
+        let err = unpack_ipa_safe(&ipa, &root.path().join("out")).unwrap_err();
+        assert_eq!(err.code, ErrorCode::IpaPathTraversalBlocked);
     }
 }

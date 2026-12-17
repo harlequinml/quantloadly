@@ -251,12 +251,12 @@ enum ViewModelProbe {
         }
 
         let wrongCode = await model.submit2FA(code: "000000")
-        guard !wrongCode, model.pending2FASessionId == "fixture-session", model.authError == "Incorrect fixture code" else {
+        guard !wrongCode, model.pending2FASessionId == "fixture-session", model.authError == QLErrorText.describe(code: "APPLE_TWO_FACTOR_FAILED", detail: "Incorrect fixture code") else {
             throw BehaviorMismatch("A wrong code should leave the challenge available for retry")
         }
         let expired = await model.submit2FA(code: "123456")
         guard !expired, model.pending2FASessionId == nil, model.selectedPhoneId == nil,
-              model.trustedPhones.isEmpty, model.authError == "Fixture challenge expired" else {
+              model.trustedPhones.isEmpty, model.authError == QLErrorText.describe(code: "APPLE_SESSION_EXPIRED", detail: "Fixture challenge expired") else {
             throw BehaviorMismatch("An expired challenge should clear the current 2FA state")
         }
         let submittedAgain = await model.submit2FA(code: "123456")

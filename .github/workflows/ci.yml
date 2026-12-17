@@ -4,11 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
 
 permissions:
   contents: read
 
 jobs:
+  msrv:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.89.0"
+      - run: cargo check --locked --workspace --all-targets
+
   verify:
     runs-on: macos-15
     timeout-minutes: 45
@@ -23,6 +36,21 @@ jobs:
           toolchain: "1.100.1"
           components: rustfmt, clippy
           targets: aarch64-apple-darwin
+
+      - name: Cache locked Cargo downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Check shell scripts and scan the checkout for secrets
+        run: |
+          brew install shellcheck gitleaks
+          shellcheck scripts/*.sh
+          gitleaks dir --redact --no-banner .
 
       - name: Install CLI tools
         env:
@@ -58,8 +86,14 @@ jobs:
       - name: Rust clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Compile parser fuzz targets
+        run: cargo check --manifest-path fuzz/Cargo.toml --locked --bins
+
       - name: Rust tests
         run: cargo test --locked --workspace
+
+      - name: Check ql-store keychain compatibility feature
+        run: cargo check --locked -p ql-store --features keychain
 
       - name: License & dependency audit (cargo-deny)
         run: cargo deny --locked check
@@ -71,7 +105,7 @@ jobs:
         run: QUANTLOADLYD_BIN="$PWD/target/debug/quantloadlyd" swift test --package-path macos/Quantloadly
 
       - name: SwiftLint
-        run: swiftlint lint --config .swiftlint.yml
+        run: swiftlint lint --strict --config .swiftlint.yml
 
       - name: Build Quantloadly.app (arm64 only)
         run: |

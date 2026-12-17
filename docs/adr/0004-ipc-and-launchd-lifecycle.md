@@ -12,7 +12,7 @@ The socket-activated Rust daemon and the Swift Auto-Refresh helper are separate 
 
 ## Decision
 1. **NDJSON JSON-RPC 2.0 (`protocol: 1`)** over:
-   - Primary: `launchd`-activated Unix domain socket (`launch_activate_socket`, `0600` permissions, path `<= 104` bytes, `getpeereid` UID verification).
+   - Primary: `launchd`-activated Unix domain socket (`launch_activate_socket`, `0600` permissions, path `<= 103` bytes (`104`-byte `sun_path` minus NUL), `getpeereid` UID verification).
    - Fallback: `quantloadlyd serve --stdio` spawned by the GUI when no LaunchAgent is registered.
 2. **Zero-idle daemon lifecycle:** `ProcessType = Background`, `LowPriorityIO = true`, `RunAtLoad = false`, `KeepAlive = false`, `PRIO_DARWIN_BG` for background refresh work on Apple Silicon E-cores, and automatic clean exit after idle timeout (default 60s).
 3. **3-tier LaunchAgent registration:** `SMAppService.agent(plistName:)` (Developer ID builds) → `~/Library/LaunchAgents` + `launchctl bootstrap` → GUI `--stdio` child process.

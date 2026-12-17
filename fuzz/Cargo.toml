@@ -1,0 +1,67 @@
+[package]
+name = "quantloadly-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+ql-ipc = { path = "../crates/ql-ipc" }
+serde_json = "1"
+libfuzzer-sys = "0.4"
+ql-ipa = { path = "../crates/ql-ipa" }
+ql-sign = { path = "../crates/ql-sign" }
+tempfile = "3"
+ql-apple = { path = "../crates/ql-apple" }
+ed25519-dalek = "2.1"
+chrono = "0.4"
+
+[[bin]]
+name = "ipa"
+path = "fuzz_targets/ipa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "profile"
+path = "fuzz_targets/profile.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "deb"
+path = "fuzz_targets/deb.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "macho"
+path = "fuzz_targets/macho.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "ipc"
+path = "fuzz_targets/ipc.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "protocol_profile"
+path = "fuzz_targets/protocol_profile.rs"
+test = false
+doc = false
+bench = false

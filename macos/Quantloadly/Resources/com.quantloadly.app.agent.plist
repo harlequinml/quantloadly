@@ -37,18 +37,5 @@
             <integer>384</integer>
         </dict>
     </dict>
-    <key>LaunchEvents</key>
-    <dict>
-        <key>com.apple.iokit.matching</key>
-        <dict>
-            <key>AppleUSBDevice</key>
-            <dict>
-                <key>IOProviderClass</key>
-                <string>IOUSBHostDevice</string>
-                <key>idVendor</key>
-                <integer>1452</integer>
-            </dict>
-        </dict>
-    </dict>
 </dict>
 </plist>

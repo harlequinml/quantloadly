@@ -23,17 +23,17 @@ public enum QLRadius {
 }
 
 public enum QLType {
-    public static let mono = Font.system(size: 11, weight: .regular, design: .monospaced)
-    public static let meta = Font.system(size: 11, weight: .regular)
-    public static let keycap = Font.system(size: 11, weight: .medium, design: .rounded)
-    public static let caption = Font.system(size: 12, weight: .regular)
-    public static let captionMedium = Font.system(size: 12, weight: .medium)
-    public static let captionMono = Font.system(size: 12, weight: .regular, design: .monospaced)
-    public static let body = Font.system(size: 13, weight: .regular)
-    public static let bodyMedium = Font.system(size: 13, weight: .medium)
-    public static let sectionTitle = Font.system(size: 14, weight: .medium)
-    public static let sheetTitle = Font.system(size: 15, weight: .semibold)
-    public static let codeInput = Font.system(size: 15, weight: .medium, design: .monospaced)
+    public static let mono = Font.system(.caption2, design: .monospaced, weight: .regular)
+    public static let meta = Font.system(.caption2, weight: .regular)
+    public static let keycap = Font.system(.caption2, design: .rounded, weight: .medium)
+    public static let caption = Font.system(.caption, weight: .regular)
+    public static let captionMedium = Font.system(.caption, weight: .medium)
+    public static let captionMono = Font.system(.caption, design: .monospaced, weight: .regular)
+    public static let body = Font.system(.body, weight: .regular)
+    public static let bodyMedium = Font.system(.body, weight: .medium)
+    public static let sectionTitle = Font.system(.headline, weight: .medium)
+    public static let sheetTitle = Font.system(.title3, weight: .semibold)
+    public static let codeInput = Font.system(.title3, design: .monospaced, weight: .medium)
 }
 
 public enum QLTone: Sendable {
@@ -200,11 +200,11 @@ public struct QLSpecBadge: View {
 
 public enum QLFormat {
     public static func appIDs(_ count: Int) -> String {
-        count == 1 ? "1 App ID" : "\(count) App IDs"
+        count == 1 ? String(localized: "1 App ID") : String(localized: "\(count) App IDs")
     }
 
     public static func appIDsRemaining(_ count: Int) -> String {
-        count == 1 ? "1 App ID remaining" : "\(count) App IDs remaining"
+        count == 1 ? String(localized: "1 App ID remaining") : String(localized: "\(count) App IDs remaining")
     }
 
     public static func connectionLabel(_ raw: String) -> String {
@@ -217,33 +217,27 @@ public enum QLFormat {
     }
 
     public static func parseISO8601(_ raw: String) -> Date? {
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFrac.date(from: raw) {
-            return date
-        }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: raw)
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            ?? (try? Date.ISO8601FormatStyle().parse(raw))
     }
 
     public static func expiryInfo(for isoString: String) -> (text: String, tone: QLTone) {
         guard let expiryDate = parseISO8601(isoString) else {
-            return ("Expires \(isoString.prefix(10))", .neutral)
+            return (String(localized: "Expires \(String(isoString.prefix(10)))"), .neutral)
         }
         let remaining = expiryDate.timeIntervalSinceNow
         if remaining <= 0 {
-            return ("Expired", .danger)
+            return (String(localized: "Expired"), .danger)
         }
         if remaining < 86_400 {
             let hours = max(1, Int(ceil(remaining / 3600)))
-            return (hours == 1 ? "Expires in 1 hour" : "Expires in \(hours) hours", .warning)
+            return (hours == 1 ? String(localized: "Expires in 1 hour") : String(localized: "Expires in \(hours) hours"), .warning)
         }
         let days = Int(ceil(remaining / 86_400))
         if days == 1 || days == 2 {
-            return (days == 1 ? "Expires in 1 day" : "Expires in 2 days", .warning)
+            return (days == 1 ? String(localized: "Expires in 1 day") : String(localized: "Expires in 2 days"), .warning)
         }
-        return ("Expires in \(days) days", .neutral)
+        return (String(localized: "Expires in \(days) days"), .neutral)
     }
 
     public static func expiryFraction(for isoString: String, from start: String? = nil) -> Double {
@@ -303,10 +297,10 @@ public struct QLSettingsRow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .center, spacing: QLSpacing.md) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(NSLocalizedString(title, comment: ""))
+                Text(verbatim: title)
                     .font(QLType.body)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(NSLocalizedString(subtitle, comment: ""))
+                    Text(verbatim: subtitle)
                         .font(QLType.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

@@ -1,7 +1,7 @@
 //! Preflight analyzer, §7.4 IPA modification pipeline, and pure-Rust Mach-O / `.deb` tweak injector.
 
 pub mod archive;
-mod deb;
+pub mod deb;
 
 use deb::extract_deb_dylibs;
 
@@ -23,6 +23,10 @@ pub struct PluginInfo {
     pub relative_path: String,
     #[serde(default)]
     pub has_embedded_profile: bool,
+    /// App Groups in the extension's original code signature. Informational
+    /// only: the account is changed solely for groups the user requests.
+    #[serde(default)]
+    pub app_groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +44,9 @@ pub struct PreflightReport {
     pub errors: Vec<String>,
     #[serde(default)]
     pub icon_base64: Option<String>,
+    /// App Groups in the main executable's original code signature.
+    #[serde(default)]
+    pub app_groups: Vec<String>,
 }
 
 /// Inspects an unpacked `.app` bundle, checking `Info.plist`, `PlugIns/*.appex`,
@@ -94,11 +101,13 @@ pub fn analyze_app_bundle(
     let mut is_encrypted = false;
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
+    let mut app_groups = Vec::new();
 
     if let Some(bin_path) = bundle_executable_path(app_dir, executable)?
         && let Ok(bytes) = std::fs::read(&bin_path)
     {
         inspect_macho_bytes(&bytes, &mut architectures, &mut is_encrypted)?;
+        app_groups = signed_app_groups(&bytes);
     }
 
     let has_arm64 = architectures.iter().any(|a| a == "arm64");
@@ -136,6 +145,7 @@ pub fn analyze_app_bundle(
         warnings,
         errors,
         icon_base64,
+        app_groups,
     })
 }
 
@@ -314,9 +324,131 @@ fn record_macho_slice(
     }
 }
 
+/// Largest extension executable read to list its signed App Groups.
+const MAX_GROUP_SCAN_BYTES: u64 = 256 * 1024 * 1024;
+const ENTITLEMENTS_KEY: &str = "com.apple.security.application-groups";
+
+fn bundle_app_groups(bundle: &Path) -> Vec<String> {
+    let executable = Value::from_file(bundle.join("Info.plist"))
+        .ok()
+        .and_then(|value| {
+            value
+                .as_dictionary()
+                .and_then(|dict| dict.get("CFBundleExecutable"))
+                .and_then(Value::as_string)
+                .map(str::to_owned)
+        });
+    let Some(path) = executable
+        .as_deref()
+        .and_then(|name| bundle_executable_path(bundle, name).ok().flatten())
+    else {
+        return Vec::new();
+    };
+    if !std::fs::symlink_metadata(&path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_GROUP_SCAN_BYTES)
+    {
+        return Vec::new();
+    }
+    std::fs::read(path)
+        .map(|bytes| signed_app_groups(&bytes))
+        .unwrap_or_default()
+}
+
+/// Lists App Groups from the entitlements blob of every Mach-O slice. Malformed
+/// or unsigned input yields an empty list; this never fails an inspection.
+pub fn signed_app_groups(bytes: &[u8]) -> Vec<String> {
+    let mut groups: Vec<String> = Vec::new();
+    let mut add_slice = |slice: &[u8]| {
+        for group in slice_app_groups(slice) {
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+    };
+    match Mach::parse(bytes) {
+        Ok(Mach::Binary(_)) => add_slice(bytes),
+        Ok(Mach::Fat(fat)) => {
+            if let Ok(arches) = fat.arches() {
+                for arch in arches {
+                    let start = arch.offset as usize;
+                    if let Some(slice) = start
+                        .checked_add(arch.size as usize)
+                        .and_then(|end| bytes.get(start..end))
+                    {
+                        add_slice(slice);
+                    }
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    groups
+}
+
+fn slice_app_groups(slice: &[u8]) -> Vec<String> {
+    const SUPERBLOB_MAGIC: u32 = 0xfade_0cc0;
+    const ENTITLEMENTS_MAGIC: u32 = 0xfade_7171;
+    let Ok(goblin::mach::MachO { load_commands, .. }) = goblin::mach::MachO::parse(slice, 0) else {
+        return Vec::new();
+    };
+    let Some((offset, size)) = load_commands.iter().find_map(|lc| match lc.command {
+        CommandVariant::CodeSignature(cs) => Some((cs.dataoff as usize, cs.datasize as usize)),
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    let Some(blob) = offset
+        .checked_add(size)
+        .and_then(|end| slice.get(offset..end))
+    else {
+        return Vec::new();
+    };
+    let read = |at: usize| -> Option<u32> {
+        let bytes: [u8; 4] = blob.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(u32::from_be_bytes(bytes))
+    };
+    if read(0) != Some(SUPERBLOB_MAGIC) {
+        return Vec::new();
+    }
+    let count = read(8).unwrap_or(0).min(64) as usize;
+    for index in 0..count {
+        let Some(entry_offset) = read(12 + index * 8 + 4).map(|v| v as usize) else {
+            break;
+        };
+        if read(entry_offset) != Some(ENTITLEMENTS_MAGIC) {
+            continue;
+        }
+        let Some(length) = read(entry_offset + 4).map(|v| v as usize) else {
+            break;
+        };
+        let Some(xml) = length
+            .checked_sub(8)
+            .and_then(|body| blob.get(entry_offset + 8..entry_offset + 8 + body))
+        else {
+            break;
+        };
+        let Ok(entitlements) = plist::from_bytes::<plist::Dictionary>(xml) else {
+            break;
+        };
+        return entitlements
+            .get(ENTITLEMENTS_KEY)
+            .and_then(Value::as_array)
+            .map(|groups| {
+                groups
+                    .iter()
+                    .filter_map(Value::as_string)
+                    .filter(|group| group.starts_with("group."))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    Vec::new()
+}
+
 fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
     let mut plugins = Vec::new();
-    for subtree in ["PlugIns", "Watch"] {
+    for subtree in ["PlugIns", "Watch", "Extensions", "AppClips"] {
         let root = app_dir.join(subtree);
         if !std::fs::symlink_metadata(&root).is_ok_and(|meta| meta.is_dir()) {
             continue;
@@ -329,7 +461,8 @@ fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
             let path = entry.path();
             if !entry.file_type().is_dir()
                 || !(path.extension().is_some_and(|ext| ext == "appex")
-                    || (subtree == "Watch" && path.extension().is_some_and(|ext| ext == "app")))
+                    || (matches!(subtree, "Watch" | "AppClips")
+                        && path.extension().is_some_and(|ext| ext == "app")))
             {
                 continue;
             }
@@ -347,6 +480,7 @@ fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_default();
+            let app_groups = bundle_app_groups(path);
             plugins.push(PluginInfo {
                 name,
                 bundle_id,
@@ -355,6 +489,7 @@ fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
                     .join("embedded.mobileprovision")
                     .symlink_metadata()
                     .is_ok_and(|m| m.is_file() && m.len() > 0),
+                app_groups,
             });
         }
     }
@@ -388,6 +523,8 @@ pub fn restore_extension_ids(app: &Path, ids: &BTreeMap<String, String>) -> Resu
 /// Complete §7.4 IPA modification recipe (persisted in SQLite for background auto-refresh).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PatchRecipe {
+    #[serde(default)]
+    pub app_groups: Vec<String>,
     pub custom_name: Option<String>,
     pub custom_version: Option<String>,
     pub custom_bundle_id: Option<String>,
@@ -495,9 +632,9 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
         )
     })?;
 
-    // Only remove paths discovered as extension or Watch bundles.
+    // Only remove paths discovered as extension, Watch, or App Clip bundles.
     if recipe.remove_all_plugins {
-        for directory in ["PlugIns", "Watch"] {
+        for directory in ["PlugIns", "Watch", "Extensions", "AppClips"] {
             let root = app_dir.join(directory);
             if std::fs::symlink_metadata(&root).is_ok_and(|meta| meta.is_dir()) {
                 std::fs::remove_dir_all(&root).map_err(macho_header_error)?;
@@ -534,7 +671,7 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
         }
     }
 
-    // Cascade Bundle ID changes to remaining PlugIns/*.appex
+    // Cascade Bundle ID changes to remaining plugins, Watch apps, and App Clips on `.` boundaries.
     if let Some(new_bid) = &recipe.custom_bundle_id
         && !old_bundle_id.is_empty()
     {
@@ -542,13 +679,26 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
             let ext_plist = app_dir.join(&plugin.relative_path).join("Info.plist");
             if let Ok(mut v) = Value::from_file(&ext_plist)
                 && let Some(d) = v.as_dictionary_mut()
-                && let Some(ext_bid) = d.get("CFBundleIdentifier").and_then(Value::as_string)
-                && let Some(suffix) = ext_bid.strip_prefix(&old_bundle_id)
             {
-                let updated = format!("{new_bid}{suffix}");
-                d.insert("CFBundleIdentifier".to_owned(), Value::String(updated));
-                v.to_file_xml(&ext_plist)
-                    .map_err(|e| QlError::new(ErrorCode::IpaInvalidPlist, e.to_string(), false))?;
+                let mut plist_dirty = false;
+                for key in [
+                    "CFBundleIdentifier",
+                    "WKCompanionAppBundleIdentifier",
+                    "WKAppBundleIdentifier",
+                ] {
+                    if let Some(existing) = d.get(key).and_then(Value::as_string)
+                        && let Some(updated) =
+                            rewrite_cascaded_bundle_id(existing, &old_bundle_id, new_bid)
+                    {
+                        d.insert(key.to_owned(), Value::String(updated));
+                        plist_dirty = true;
+                    }
+                }
+                if plist_dirty {
+                    v.to_file_xml(&ext_plist).map_err(|e| {
+                        QlError::new(ErrorCode::IpaInvalidPlist, e.to_string(), false)
+                    })?;
+                }
             }
         }
     }
@@ -585,6 +735,7 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
 
         if any_needs_runtime {
             if let Some(src) = runtime_src {
+                ensure_arm64_library(&src, &runtime_filename)?;
                 std::fs::copy(&src, frameworks_dir.join(&runtime_filename)).map_err(|e| {
                     QlError::new(
                         ErrorCode::Internal,
@@ -733,13 +884,30 @@ pub fn inject_tweak(
                 )
             })?
             .to_owned();
-        std::fs::copy(tweak_path, frameworks_dir.join(&name)).map_err(|e| {
-            QlError::new(
-                ErrorCode::Internal,
-                format!("failed to copy dylib: {e}"),
-                false,
-            )
-        })?;
+        let destination = frameworks_dir.join(&name);
+        if destination.symlink_metadata().is_ok() {
+            // Applying the same tweak twice is harmless; replacing a different
+            // library the app already ships is not.
+            let identical = std::fs::read(&destination)
+                .ok()
+                .zip(std::fs::read(tweak_path).ok())
+                .is_some_and(|(existing, tweak)| existing == tweak);
+            if !identical {
+                return Err(QlError::new(
+                    ErrorCode::IpaUnsupportedBundle,
+                    format!("'{name}' already exists in the app and differs from the tweak"),
+                    false,
+                ));
+            }
+        } else {
+            std::fs::copy(tweak_path, &destination).map_err(|e| {
+                QlError::new(
+                    ErrorCode::Internal,
+                    format!("failed to copy dylib: {e}"),
+                    false,
+                )
+            })?;
+        }
         dylib_names.push(name);
     } else if ext == "deb" {
         let extracted = extract_deb_dylibs(tweak_path, &frameworks_dir)?;
@@ -752,6 +920,10 @@ pub fn inject_tweak(
         ));
     }
 
+    for dylib in &dylib_names {
+        ensure_arm64_library(&frameworks_dir.join(dylib), dylib)?;
+    }
+
     if let Some(bin_path) = executable_path {
         for dylib in &dylib_names {
             let load_path = format!("@rpath/{dylib}");
@@ -761,16 +933,52 @@ pub fn inject_tweak(
     Ok(dylib_names)
 }
 
-fn find_arm64_slice(data: &[u8]) -> Result<(usize, usize), QlError> {
-    find_arm64_slice_in(&mut Cursor::new(data), data.len() as u64)
-        .map(|(offset, size)| (offset as usize, size as usize))
+/// A library without an arm64 slice would stop the app at launch, so it is
+/// rejected before any load command is added.
+fn ensure_arm64_library(path: &Path, name: &str) -> Result<(), QlError> {
+    let unsupported = || {
+        QlError::new(
+            ErrorCode::IpaUnsupportedBundle,
+            format!("Tweak library '{name}' has no arm64 code and cannot run on iPhone or iPad."),
+            false,
+        )
+    };
+    let mut file = std::fs::File::open(path).map_err(|_| unsupported())?;
+    let size = file.metadata().map_err(|_| unsupported())?.len();
+    match find_arm64_slices_in(&mut file, size) {
+        Ok(slices) if !slices.is_empty() => Ok(()),
+        _ => Err(unsupported()),
+    }
+}
+
+fn rewrite_cascaded_bundle_id(existing: &str, old_base: &str, new_base: &str) -> Option<String> {
+    let old_len = old_base.len();
+    if existing.len() < old_len
+        || !existing
+            .get(..old_len)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(old_base))
+    {
+        return None;
+    }
+    let suffix = &existing[old_len..];
+    (suffix.is_empty() || suffix.starts_with('.')).then(|| format!("{new_base}{suffix}"))
+}
+
+fn find_arm64_slices(data: &[u8]) -> Result<Vec<(usize, usize)>, QlError> {
+    find_arm64_slices_in(&mut Cursor::new(data), data.len() as u64)
+        .map(|slices| {
+            slices
+                .into_iter()
+                .map(|(offset, size)| (offset as usize, size as usize))
+                .collect()
+        })
         .map_err(|e| QlError::new(ErrorCode::IpaUnsupportedBundle, e.to_string(), false))
 }
 
-fn find_arm64_slice_in(
+fn find_arm64_slices_in(
     source: &mut (impl Read + Seek),
     file_size: u64,
-) -> std::io::Result<(u64, u64)> {
+) -> std::io::Result<Vec<(u64, u64)>> {
     const CPU_TYPE_ARM64: u32 = 0x0100_000c;
     const MACH_HEADER: u64 = 32;
     let invalid = || {
@@ -789,7 +997,7 @@ fn find_arm64_slice_in(
         header[..4] == 0xfeed_facfu32.to_le_bytes() && header[4..] == CPU_TYPE_ARM64.to_le_bytes()
     };
     if file_size >= MACH_HEADER && is_arm64(header) {
-        return Ok((0, file_size));
+        return Ok(vec![(0, file_size)]);
     }
 
     let arch_size = match &header[..4] {
@@ -803,6 +1011,7 @@ fn find_arm64_slice_in(
         return Err(invalid());
     }
 
+    let mut slices = Vec::new();
     let mut arch = [0; 32];
     for index in 0..count {
         source.seek(SeekFrom::Start(8 + u64::from(index) * arch_size))?;
@@ -834,11 +1043,14 @@ fn find_arm64_slice_in(
         {
             source.seek(SeekFrom::Start(offset))?;
             if is_arm64(read_header(source)?) {
-                return Ok((offset, size));
+                slices.push((offset, size));
             }
         }
     }
-    Err(invalid())
+    if slices.is_empty() {
+        return Err(invalid());
+    }
+    Ok(slices)
 }
 
 fn read_lc_cstr(cmd_bytes: &[u8], str_offset: usize) -> Option<String> {
@@ -868,73 +1080,88 @@ fn append_string_command(
     path: &str,
 ) -> Result<(), QlError> {
     let mut data = std::fs::read(binary).map_err(macho_header_error)?;
-    let (slice_start, len) = find_arm64_slice(&data)?;
-    let slice = &mut data[slice_start..slice_start + len];
-    let load_count =
-        read_u32(slice, 16).ok_or_else(|| macho_header_error("missing load command count"))?;
-    let command_bytes = read_u32(slice, 20)
-        .ok_or_else(|| macho_header_error("missing load command size"))?
-        as usize;
-    let mut cursor = 32;
-    let mut data_start = len;
-    let commands_end = cursor + command_bytes;
-    if commands_end > len || load_count as usize > command_bytes / 8 || path.contains('\0') {
-        return Err(macho_header_error("invalid load command metadata"));
+    let slices = find_arm64_slices(&data)?;
+    if path.contains('\0') {
+        return Err(macho_header_error("invalid NUL in load command path"));
     }
-    for _ in 0..load_count {
-        let kind_existing =
-            read_u32(slice, cursor).ok_or_else(|| macho_header_error("truncated load command"))?;
-        let size = read_u32(slice, cursor + 4)
-            .ok_or_else(|| macho_header_error("truncated load command size"))?
+    let mut modified_any = false;
+    for (slice_start, len) in slices {
+        let slice = &mut data[slice_start..slice_start + len];
+        let load_count =
+            read_u32(slice, 16).ok_or_else(|| macho_header_error("missing load command count"))?;
+        let command_bytes = read_u32(slice, 20)
+            .ok_or_else(|| macho_header_error("missing load command size"))?
             as usize;
-        if size < 8 || !size.is_multiple_of(8) || cursor + size > commands_end {
-            return Err(macho_header_error("invalid load command size"));
+        let mut cursor = 32;
+        let mut data_start = len;
+        let commands_end = cursor + command_bytes;
+        if commands_end > len || load_count as usize > command_bytes / 8 {
+            return Err(macho_header_error("invalid load command metadata"));
         }
-        let command = &slice[cursor..cursor + size];
-        if (kind_existing == kind || alternate == Some(kind_existing))
-            && let Some(offset) = read_u32(command, 8).map(|offset| offset as usize)
-            && offset >= string_offset
-            && read_lc_cstr(command, offset).as_deref() == Some(path)
-        {
-            return Ok(());
+        let mut already_present = false;
+        for _ in 0..load_count {
+            let kind_existing = read_u32(slice, cursor)
+                .ok_or_else(|| macho_header_error("truncated load command"))?;
+            let size = read_u32(slice, cursor + 4)
+                .ok_or_else(|| macho_header_error("truncated load command size"))?
+                as usize;
+            if size < 8 || !size.is_multiple_of(8) || cursor + size > commands_end {
+                return Err(macho_header_error("invalid load command size"));
+            }
+            let command = &slice[cursor..cursor + size];
+            if (kind_existing == kind || alternate == Some(kind_existing))
+                && let Some(offset) = read_u32(command, 8).map(|offset| offset as usize)
+                && offset >= string_offset
+                && read_lc_cstr(command, offset).as_deref() == Some(path)
+            {
+                already_present = true;
+                break;
+            }
+            if kind_existing == 0x19 {
+                data_start = data_start.min(first_segment_data(command, len)?);
+            }
+            cursor += size;
         }
-        if kind_existing == 0x19 {
-            data_start = data_start.min(first_segment_data(command, len)?);
+        if already_present {
+            continue;
         }
-        cursor += size;
-    }
-    if cursor != commands_end {
-        return Err(macho_header_error(
-            "load command count does not match its recorded size",
-        ));
-    }
+        if cursor != commands_end {
+            return Err(macho_header_error(
+                "load command count does not match its recorded size",
+            ));
+        }
 
-    let command_size = (string_offset + path.len() + 1).next_multiple_of(8);
-    let end = commands_end + command_size;
-    if end > data_start || end > len || slice[commands_end..end].iter().any(|&byte| byte != 0) {
-        return Err(macho_header_error(
-            "insufficient Mach-O header padding before section data",
-        ));
+        let command_size = (string_offset + path.len() + 1).next_multiple_of(8);
+        let end = commands_end + command_size;
+        if end > data_start || end > len || slice[commands_end..end].iter().any(|&byte| byte != 0) {
+            return Err(macho_header_error(
+                "insufficient Mach-O header padding before section data",
+            ));
+        }
+        let next_count = load_count
+            .checked_add(1)
+            .ok_or_else(|| macho_header_error("load command count overflow"))?;
+        let next_size = u32::try_from(command_bytes + command_size)
+            .map_err(|_| macho_header_error("load command size overflow"))?;
+        let command_size = u32::try_from(command_size).map_err(macho_header_error)?;
+        let command = &mut slice[commands_end..end];
+        command[0..4].copy_from_slice(&kind.to_le_bytes());
+        command[4..8].copy_from_slice(&command_size.to_le_bytes());
+        command[8..12].copy_from_slice(&(string_offset as u32).to_le_bytes());
+        if kind == 0x0c {
+            command[12..16].copy_from_slice(&2u32.to_le_bytes());
+            command[16..20].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+            command[20..24].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        }
+        command[string_offset..string_offset + path.len()].copy_from_slice(path.as_bytes());
+        slice[16..20].copy_from_slice(&next_count.to_le_bytes());
+        slice[20..24].copy_from_slice(&next_size.to_le_bytes());
+        modified_any = true;
     }
-    let next_count = load_count
-        .checked_add(1)
-        .ok_or_else(|| macho_header_error("load command count overflow"))?;
-    let next_size = u32::try_from(command_bytes + command_size)
-        .map_err(|_| macho_header_error("load command size overflow"))?;
-    let command_size = u32::try_from(command_size).map_err(macho_header_error)?;
-    let command = &mut slice[commands_end..end];
-    command[0..4].copy_from_slice(&kind.to_le_bytes());
-    command[4..8].copy_from_slice(&command_size.to_le_bytes());
-    command[8..12].copy_from_slice(&(string_offset as u32).to_le_bytes());
-    if kind == 0x0c {
-        command[12..16].copy_from_slice(&2u32.to_le_bytes());
-        command[16..20].copy_from_slice(&0x0001_0000u32.to_le_bytes());
-        command[20..24].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    if modified_any {
+        std::fs::write(binary, data).map_err(macho_header_error)?;
     }
-    command[string_offset..string_offset + path.len()].copy_from_slice(path.as_bytes());
-    slice[16..20].copy_from_slice(&next_count.to_le_bytes());
-    slice[20..24].copy_from_slice(&next_size.to_le_bytes());
-    std::fs::write(binary, data).map_err(macho_header_error)
+    Ok(())
 }
 
 fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
@@ -976,15 +1203,7 @@ fn macho_header_error(error: impl std::fmt::Display) -> QlError {
     )
 }
 
-/// Rewrites known Substrate / Substitute / ElleKit `LC_LOAD_DYLIB` paths inside an injected
-/// `.dylib` tweak in-place to `target_install_name`. Returns `Ok(true)` if any dependency matched.
-pub fn rewrite_tweak_substrate_deps(
-    dylib_path: &Path,
-    target_install_name: &str,
-) -> Result<bool, QlError> {
-    const LC_LOAD_DYLIB: u32 = 0x0000_000c;
-    const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
-    const HEADER_SIZE_64: usize = 32;
+fn is_substrate_dep_path(path: &str) -> bool {
     const SUBSTRATE_PATHS: &[&str] = &[
         "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
         "/usr/lib/libsubstrate.dylib",
@@ -998,6 +1217,28 @@ pub fn rewrite_tweak_substrate_deps(
         "@rpath/libellekit.dylib",
         "@rpath/CydiaSubstrate.dylib",
     ];
+    let normalized = path.strip_prefix("/var/jb").unwrap_or(path);
+    SUBSTRATE_PATHS.contains(&normalized)
+}
+
+/// Rewrites known Substrate / Substitute / ElleKit dylib load commands (rootful and rootless
+/// `/var/jb/...`) across every arm64/arm64e slice to `target_install_name`. Returns `Ok(true)` if
+/// any dependency matched.
+pub fn rewrite_tweak_substrate_deps(
+    dylib_path: &Path,
+    target_install_name: &str,
+) -> Result<bool, QlError> {
+    const LC_LOAD_DYLIB: u32 = 0x0000_000c;
+    const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
+    const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+    const LC_LOAD_UPWARD_DYLIB: u32 = 0x8000_0023;
+    const HEADER_SIZE_64: usize = 32;
+
+    if target_install_name.as_bytes().contains(&0) {
+        return Err(macho_header_error(
+            "invalid NUL in replacement install name",
+        ));
+    }
 
     let mut data = std::fs::read(dylib_path).map_err(|e| {
         QlError::new(
@@ -1006,75 +1247,114 @@ pub fn rewrite_tweak_substrate_deps(
             false,
         )
     })?;
-    let Ok((slice_off, slice_len)) = find_arm64_slice(&data) else {
+    let Ok(slices) = find_arm64_slices(&data) else {
         return Ok(false);
     };
-    let slice_end = slice_off + slice_len;
-
-    let ncmds = u32::from_le_bytes([
-        data[slice_off + 16],
-        data[slice_off + 17],
-        data[slice_off + 18],
-        data[slice_off + 19],
-    ]);
-    let sizeofcmds = u32::from_le_bytes([
-        data[slice_off + 20],
-        data[slice_off + 21],
-        data[slice_off + 22],
-        data[slice_off + 23],
-    ]) as usize;
 
     let mut matched = false;
     let mut modified = false;
-    let mut cursor = slice_off + HEADER_SIZE_64;
-    let cmds_end = (slice_off + HEADER_SIZE_64 + sizeofcmds).min(slice_end);
-    for _ in 0..ncmds {
-        if cursor + 8 > cmds_end {
-            break;
+    let target_bytes = target_install_name.as_bytes();
+
+    for (slice_off, slice_len) in slices {
+        let slice = &mut data[slice_off..slice_off + slice_len];
+        let Some(ncmds) = read_u32(slice, 16) else {
+            continue;
+        };
+        let Some(sizeofcmds_raw) = read_u32(slice, 20) else {
+            continue;
+        };
+        let mut sizeofcmds = sizeofcmds_raw as usize;
+        let mut cmds_end = HEADER_SIZE_64 + sizeofcmds;
+        if cmds_end > slice_len || ncmds as usize > sizeofcmds / 8 {
+            continue;
         }
-        let cmd = u32::from_le_bytes([
-            data[cursor],
-            data[cursor + 1],
-            data[cursor + 2],
-            data[cursor + 3],
-        ]);
-        let sz = u32::from_le_bytes([
-            data[cursor + 4],
-            data[cursor + 5],
-            data[cursor + 6],
-            data[cursor + 7],
-        ]) as usize;
-        if sz < 8 || cursor + sz > cmds_end {
-            break;
+
+        let mut data_start = slice_len;
+        let mut scan_cursor = HEADER_SIZE_64;
+        for _ in 0..ncmds {
+            if scan_cursor + 8 > cmds_end {
+                break;
+            }
+            let Some(cmd) = read_u32(slice, scan_cursor) else {
+                break;
+            };
+            let Some(sz_raw) = read_u32(slice, scan_cursor + 4) else {
+                break;
+            };
+            let sz = sz_raw as usize;
+            if sz < 8 || scan_cursor + sz > cmds_end {
+                break;
+            }
+            if cmd == 0x19 {
+                data_start = data_start.min(first_segment_data(
+                    &slice[scan_cursor..scan_cursor + sz],
+                    slice_len,
+                )?);
+            }
+            scan_cursor += sz;
         }
-        if (cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB) && sz >= 24 {
-            let str_off = u32::from_le_bytes([
-                data[cursor + 8],
-                data[cursor + 9],
-                data[cursor + 10],
-                data[cursor + 11],
-            ]) as usize;
-            if str_off >= 24
-                && let Some(existing) = read_lc_cstr(&data[cursor..cursor + sz], str_off)
-                && SUBSTRATE_PATHS.contains(&existing.as_str())
+
+        let mut cursor = HEADER_SIZE_64;
+        for _ in 0..ncmds {
+            if cursor + 8 > cmds_end {
+                break;
+            }
+            let cmd = read_u32(slice, cursor).unwrap_or(0);
+            let mut sz = read_u32(slice, cursor + 4).unwrap_or(0) as usize;
+            if sz < 8 || cursor + sz > cmds_end {
+                break;
+            }
+            let is_dylib_cmd = matches!(
+                cmd,
+                LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB | LC_REEXPORT_DYLIB | LC_LOAD_UPWARD_DYLIB
+            );
+            if is_dylib_cmd
+                && sz >= 24
+                && let Some(str_off) = read_u32(slice, cursor + 8).map(|v| v as usize)
+                && str_off >= 24
+                && str_off < sz
+                && let Some(existing) = read_lc_cstr(&slice[cursor..cursor + sz], str_off)
+                && is_substrate_dep_path(&existing)
             {
                 matched = true;
-                if existing != target_install_name && str_off < sz {
-                    let avail = sz - str_off;
-                    let target_bytes = target_install_name.as_bytes();
-                    if target_bytes.len() >= avail || target_bytes.contains(&0) {
-                        return Err(macho_header_error(
-                            "replacement install name does not fit the load command",
-                        ));
+                if existing != target_install_name {
+                    let needed_sz = (str_off + target_bytes.len() + 1).next_multiple_of(8);
+                    if needed_sz <= sz {
+                        let dst = &mut slice[cursor + str_off..cursor + sz];
+                        dst.fill(0);
+                        dst[..target_bytes.len()].copy_from_slice(target_bytes);
+                        modified = true;
+                    } else {
+                        let delta = needed_sz - sz;
+                        let new_cmds_end = cmds_end
+                            .checked_add(delta)
+                            .ok_or_else(|| macho_header_error("load command size overflow"))?;
+                        if new_cmds_end > data_start
+                            || new_cmds_end > slice_len
+                            || slice[cmds_end..new_cmds_end].iter().any(|&b| b != 0)
+                        {
+                            return Err(macho_header_error(
+                                "replacement install name does not fit the load command",
+                            ));
+                        }
+                        slice.copy_within(cursor + sz..cmds_end, cursor + needed_sz);
+                        cmds_end = new_cmds_end;
+                        sizeofcmds += delta;
+                        let needed_u32 = u32::try_from(needed_sz).map_err(macho_header_error)?;
+                        let next_sizeofcmds =
+                            u32::try_from(sizeofcmds).map_err(macho_header_error)?;
+                        slice[cursor + 4..cursor + 8].copy_from_slice(&needed_u32.to_le_bytes());
+                        slice[20..24].copy_from_slice(&next_sizeofcmds.to_le_bytes());
+                        let dst = &mut slice[cursor + str_off..cursor + needed_sz];
+                        dst.fill(0);
+                        dst[..target_bytes.len()].copy_from_slice(target_bytes);
+                        sz = needed_sz;
+                        modified = true;
                     }
-                    let dst = &mut data[cursor + str_off..cursor + sz];
-                    dst.fill(0);
-                    dst[..target_bytes.len()].copy_from_slice(target_bytes);
-                    modified = true;
                 }
             }
+            cursor += sz;
         }
-        cursor += sz;
     }
 
     if modified {
@@ -1089,9 +1369,9 @@ pub fn rewrite_tweak_substrate_deps(
     Ok(matched)
 }
 
-/// Lowers `LC_BUILD_VERSION` (`minos`) and `LC_VERSION_MIN_IPHONEOS` (`version`) to
-/// `major.minor.patch` inside the `arm64` slice of a thin or fat Mach-O binary while leaving
-/// `sdk` untouched. Returns `Ok(true)` if the binary was modified.
+/// Lowers `LC_BUILD_VERSION` (`minos` for iOS platform 2 only) and `LC_VERSION_MIN_IPHONEOS`
+/// (`version`) to `major.minor.patch` across all `arm64`/`arm64e` slices of a thin or fat Mach-O
+/// binary while leaving `sdk` untouched. Returns `Ok(true)` if the binary was modified.
 pub fn patch_macho_minos(
     binary_path: &Path,
     major: u16,
@@ -1100,81 +1380,102 @@ pub fn patch_macho_minos(
 ) -> Result<bool, QlError> {
     const LC_VERSION_MIN_IPHONEOS: u32 = 0x0000_0025;
     const LC_BUILD_VERSION: u32 = 0x0000_0032;
+    const PLATFORM_IOS: u32 = 2;
     const MAX_COMMAND_BYTES: usize = 16 * 1024 * 1024;
     let Ok(mut file) = std::fs::File::open(binary_path) else {
         return Ok(false);
     };
     let file_size = file.metadata().map_err(minos_io_error)?.len();
-    let Ok((slice_start, slice_len)) = find_arm64_slice_in(&mut file, file_size) else {
+    let Ok(slices) = find_arm64_slices_in(&mut file, file_size) else {
         return Ok(false);
     };
-    let mut header = [0; 32];
-    file.seek(SeekFrom::Start(slice_start))
-        .map_err(minos_io_error)?;
-    file.read_exact(&mut header).map_err(minos_io_error)?;
-    let ncmds = u32::from_le_bytes([header[16], header[17], header[18], header[19]]) as usize;
-    let command_bytes =
-        u32::from_le_bytes([header[20], header[21], header[22], header[23]]) as usize;
-    if command_bytes > MAX_COMMAND_BYTES
-        || command_bytes as u64 > slice_len - header.len() as u64
-        || ncmds > command_bytes / 8
-    {
-        return Ok(false);
-    }
 
-    let mut commands = vec![0; command_bytes];
-    file.read_exact(&mut commands).map_err(minos_io_error)?;
     let target = (u32::from(major) << 16) | (u32::from(minor) << 8) | u32::from(patch);
-    let mut modified = false;
-    let mut cursor = 0;
-    for _ in 0..ncmds {
-        let Some(command_header) = commands.get(cursor..cursor + 8) else {
-            return Ok(false);
-        };
-        let cmd = u32::from_le_bytes([
-            command_header[0],
-            command_header[1],
-            command_header[2],
-            command_header[3],
-        ]);
-        let size = u32::from_le_bytes([
-            command_header[4],
-            command_header[5],
-            command_header[6],
-            command_header[7],
-        ]) as usize;
-        if size < 8 || !size.is_multiple_of(8) || cursor + size > commands.len() {
-            return Ok(false);
+    let mut updates: Vec<(u64, Vec<u8>)> = Vec::new();
+    for (slice_start, slice_len) in slices {
+        let mut header = [0; 32];
+        file.seek(SeekFrom::Start(slice_start))
+            .map_err(minos_io_error)?;
+        file.read_exact(&mut header).map_err(minos_io_error)?;
+        let ncmds = u32::from_le_bytes([header[16], header[17], header[18], header[19]]) as usize;
+        let command_bytes =
+            u32::from_le_bytes([header[20], header[21], header[22], header[23]]) as usize;
+        if command_bytes > MAX_COMMAND_BYTES
+            || command_bytes as u64 > slice_len - header.len() as u64
+            || ncmds > command_bytes / 8
+        {
+            continue;
         }
-        let version_offset = match cmd {
-            LC_BUILD_VERSION if size >= 24 => Some(cursor + 12),
-            LC_VERSION_MIN_IPHONEOS if size >= 16 => Some(cursor + 8),
-            _ => None,
-        };
-        if let Some(offset) = version_offset {
-            let version = &mut commands[offset..offset + 4];
-            if u32::from_le_bytes([version[0], version[1], version[2], version[3]]) > target {
-                version.copy_from_slice(&target.to_le_bytes());
-                modified = true;
+
+        let mut commands = vec![0; command_bytes];
+        file.read_exact(&mut commands).map_err(minos_io_error)?;
+        let mut modified = false;
+        let mut cursor = 0;
+        let mut valid = true;
+        for _ in 0..ncmds {
+            let Some(command_header) = commands.get(cursor..cursor + 8) else {
+                valid = false;
+                break;
+            };
+            let cmd = u32::from_le_bytes([
+                command_header[0],
+                command_header[1],
+                command_header[2],
+                command_header[3],
+            ]);
+            let size = u32::from_le_bytes([
+                command_header[4],
+                command_header[5],
+                command_header[6],
+                command_header[7],
+            ]) as usize;
+            if size < 8 || !size.is_multiple_of(8) || cursor + size > commands.len() {
+                valid = false;
+                break;
             }
+            let version_offset = match cmd {
+                LC_BUILD_VERSION
+                    if size >= 24
+                        && u32::from_le_bytes([
+                            commands[cursor + 8],
+                            commands[cursor + 9],
+                            commands[cursor + 10],
+                            commands[cursor + 11],
+                        ]) == PLATFORM_IOS =>
+                {
+                    Some(cursor + 12)
+                }
+                LC_VERSION_MIN_IPHONEOS if size >= 16 => Some(cursor + 8),
+                _ => None,
+            };
+            if let Some(offset) = version_offset {
+                let version = &mut commands[offset..offset + 4];
+                if u32::from_le_bytes([version[0], version[1], version[2], version[3]]) > target {
+                    version.copy_from_slice(&target.to_le_bytes());
+                    modified = true;
+                }
+            }
+            cursor += size;
         }
-        cursor += size;
-    }
-    if cursor != commands.len() {
-        return Ok(false);
+        if valid && cursor == commands.len() && modified {
+            updates.push((slice_start + header.len() as u64, commands));
+        }
     }
 
-    if modified {
-        let mut output = std::fs::OpenOptions::new()
-            .write(true)
-            .open(binary_path)
-            .map_err(minos_io_error)?;
+    if updates.is_empty() {
+        return Ok(false);
+    }
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .open(binary_path)
+        .map_err(minos_io_error)?;
+    for (offset, commands) in updates {
         output
-            .seek(SeekFrom::Start(slice_start + header.len() as u64))
+            .seek(SeekFrom::Start(offset))
             .map_err(minos_io_error)?;
         output.write_all(&commands).map_err(minos_io_error)?;
     }
-    Ok(modified)
+    Ok(true)
 }
 
 fn minos_io_error(error: std::io::Error) -> QlError {
@@ -1188,6 +1489,57 @@ fn minos_io_error(error: std::io::Error) -> QlError {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+
+    #[test]
+    fn signed_app_groups_are_read_from_thin_and_universal_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("main.c");
+        std::fs::write(&source, "int main(void) { return 0; }\n").unwrap();
+        let entitlements = dir.path().join("groups.plist");
+        std::fs::write(
+            &entitlements,
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+            <key>com.apple.security.application-groups</key>
+            <array><string>group.com.example.shared</string><string>group.com.example.widget</string></array>
+            </dict></plist>"#,
+        )
+        .unwrap();
+        for arches in [&["arm64"][..], &["arm64", "x86_64"][..]] {
+            let binary = dir.path().join(format!("bin-{}", arches.len()));
+            let mut clang = std::process::Command::new("/usr/bin/clang");
+            for arch in arches {
+                clang.args(["-arch", arch]);
+            }
+            assert!(
+                clang
+                    .args(["-mmacosx-version-min=14.0", "-o"])
+                    .arg(&binary)
+                    .arg(&source)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let bytes = std::fs::read(&binary).unwrap();
+            assert!(signed_app_groups(&bytes).is_empty());
+            assert!(
+                std::process::Command::new("/usr/bin/codesign")
+                    .args(["--force", "--sign", "-", "--entitlements"])
+                    .arg(&entitlements)
+                    .arg(&binary)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let bytes = std::fs::read(&binary).unwrap();
+            assert_eq!(
+                signed_app_groups(&bytes),
+                ["group.com.example.shared", "group.com.example.widget"]
+            );
+            for cut in [0, 4, 64, bytes.len() / 2, bytes.len() - 1] {
+                let _ = signed_app_groups(&bytes[..cut]);
+            }
+        }
+    }
     use super::*;
     use proptest::prelude::*;
 
@@ -1279,6 +1631,42 @@ mod tests {
         buf[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes()); // MH_MAGIC_64
         buf[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes()); // CPU_TYPE_ARM64
         buf
+    }
+
+    #[test]
+    fn tweak_libraries_need_arm64_code_and_never_replace_a_different_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Fixture.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let tweak = dir.path().join("Tweak.dylib");
+        std::fs::write(&tweak, synthetic_thin_arm64_macho()).unwrap();
+        assert_eq!(inject_tweak(&app, "", &tweak).unwrap(), ["Tweak.dylib"]);
+        // Applying the same tweak again keeps the identical copy.
+        assert_eq!(inject_tweak(&app, "", &tweak).unwrap(), ["Tweak.dylib"]);
+
+        let mut changed = synthetic_thin_arm64_macho();
+        changed[100] = 1;
+        std::fs::write(&tweak, &changed).unwrap();
+        let err = inject_tweak(&app, "", &tweak).unwrap_err();
+        assert_eq!(err.code, ErrorCode::IpaUnsupportedBundle);
+        assert!(err.message.contains("already exists"), "{}", err.message);
+        assert_eq!(
+            std::fs::read(app.join("Frameworks/Tweak.dylib")).unwrap(),
+            synthetic_thin_arm64_macho()
+        );
+
+        let mut x86 = synthetic_thin_arm64_macho();
+        x86[4..8].copy_from_slice(&0x0100_0007u32.to_le_bytes()); // CPU_TYPE_X86_64
+        for (name, bytes) in [
+            ("Intel.dylib", x86),
+            ("Text.dylib", b"not a library".to_vec()),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let err = inject_tweak(&app, "", &path).unwrap_err();
+            assert_eq!(err.code, ErrorCode::IpaUnsupportedBundle);
+            assert!(err.message.contains("no arm64 code"), "{}", err.message);
+        }
     }
 
     #[test]
@@ -1453,5 +1841,194 @@ mod tests {
         assert!(!patch_macho_minos(&path, 7, 0, 0).unwrap());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patches_multiple_arm64_slices_rootless_reexport_and_skips_non_ios_build_version() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Build a 2-slice fat binary (arm64 + arm64e) for minos + dylib injection
+        let mut s1 = synthetic_thin_arm64_macho();
+        s1[16..20].copy_from_slice(&2u32.to_le_bytes());
+        s1[20..24].copy_from_slice(&48u32.to_le_bytes());
+        // slice 1 cmd 0: LC_BUILD_VERSION iOS (platform=2), minos 16.0.0
+        s1[32..36].copy_from_slice(&0x32u32.to_le_bytes());
+        s1[36..40].copy_from_slice(&24u32.to_le_bytes());
+        s1[40..44].copy_from_slice(&2u32.to_le_bytes());
+        s1[44..48].copy_from_slice(&0x0010_0000u32.to_le_bytes());
+        // slice 1 cmd 1: LC_BUILD_VERSION macOS (platform=1), minos 15.0.0 — must NOT be changed
+        s1[56..60].copy_from_slice(&0x32u32.to_le_bytes());
+        s1[60..64].copy_from_slice(&24u32.to_le_bytes());
+        s1[64..68].copy_from_slice(&1u32.to_le_bytes());
+        s1[68..72].copy_from_slice(&0x000f_0000u32.to_le_bytes());
+
+        let mut s2 = synthetic_thin_arm64_macho();
+        s2[8..12].copy_from_slice(&2u32.to_le_bytes()); // cpusubtype arm64e
+        s2[16..20].copy_from_slice(&1u32.to_le_bytes());
+        s2[20..24].copy_from_slice(&24u32.to_le_bytes());
+        s2[32..36].copy_from_slice(&0x32u32.to_le_bytes());
+        s2[36..40].copy_from_slice(&24u32.to_le_bytes());
+        s2[40..44].copy_from_slice(&2u32.to_le_bytes());
+        s2[44..48].copy_from_slice(&0x0011_0000u32.to_le_bytes());
+
+        let s1_off = 4096usize;
+        let s2_off = s1_off + s1.len();
+        let mut fat = vec![0u8; s2_off + s2.len()];
+        fat[0..4].copy_from_slice(&[0xca, 0xfe, 0xba, 0xbe]);
+        fat[4..8].copy_from_slice(&2u32.to_be_bytes());
+        // arch 0
+        fat[8..12].copy_from_slice(&0x0100_000cu32.to_be_bytes());
+        fat[16..20].copy_from_slice(&(s1_off as u32).to_be_bytes());
+        fat[20..24].copy_from_slice(&(s1.len() as u32).to_be_bytes());
+        // arch 1
+        fat[28..32].copy_from_slice(&0x0100_000cu32.to_be_bytes());
+        fat[32..36].copy_from_slice(&2u32.to_be_bytes());
+        fat[36..40].copy_from_slice(&(s2_off as u32).to_be_bytes());
+        fat[40..44].copy_from_slice(&(s2.len() as u32).to_be_bytes());
+        fat[s1_off..s2_off].copy_from_slice(&s1);
+        fat[s2_off..].copy_from_slice(&s2);
+
+        let fat_path = dir.path().join("FatApp");
+        std::fs::write(&fat_path, &fat).unwrap();
+
+        assert!(patch_macho_minos(&fat_path, 14, 0, 0).unwrap());
+        let patched = std::fs::read(&fat_path).unwrap();
+        // Both iOS commands patched, macOS platform=1 left untouched
+        assert_eq!(
+            u32::from_le_bytes(patched[s1_off + 44..s1_off + 48].try_into().unwrap()),
+            0x000e_0000
+        );
+        assert_eq!(
+            u32::from_le_bytes(patched[s1_off + 68..s1_off + 72].try_into().unwrap()),
+            0x000f_0000
+        );
+        assert_eq!(
+            u32::from_le_bytes(patched[s2_off + 44..s2_off + 48].try_into().unwrap()),
+            0x000e_0000
+        );
+
+        // inject_lc_load_dylib patches BOTH slices in the fat binary
+        inject_lc_load_dylib(&fat_path, "@rpath/Sample.dylib").unwrap();
+        let after_inject = std::fs::read(&fat_path).unwrap();
+        assert_eq!(read_u32(&after_inject[s1_off..], 16), Some(3));
+        assert_eq!(read_u32(&after_inject[s2_off..], 16), Some(2));
+
+        // Rootless /var/jb/usr/lib/libellekit.dylib under LC_REEXPORT_DYLIB expands cleanly in header padding
+        let mut tweak = synthetic_thin_arm64_macho();
+        let dep = b"/var/jb/usr/lib/libellekit.dylib\0";
+        let cmd_sz = (24 + dep.len()).next_multiple_of(8);
+        tweak[16..20].copy_from_slice(&1u32.to_le_bytes());
+        tweak[20..24].copy_from_slice(&(cmd_sz as u32).to_le_bytes());
+        tweak[32..36].copy_from_slice(&0x8000_001fu32.to_le_bytes()); // LC_REEXPORT_DYLIB
+        tweak[36..40].copy_from_slice(&(cmd_sz as u32).to_le_bytes());
+        tweak[40..44].copy_from_slice(&24u32.to_le_bytes());
+        tweak[56..56 + dep.len()].copy_from_slice(dep);
+        let tweak_path = dir.path().join("Rootless.dylib");
+        std::fs::write(&tweak_path, &tweak).unwrap();
+        let longer = "@rpath/CydiaSubstrate.framework/CydiaSubstrate";
+        assert!(rewrite_tweak_substrate_deps(&tweak_path, longer).unwrap());
+        let rewritten = std::fs::read(&tweak_path).unwrap();
+        let new_sz = read_u32(&rewritten, 36).unwrap() as usize;
+        assert_eq!(
+            read_lc_cstr(&rewritten[32..32 + new_sz], 24).as_deref(),
+            Some(longer)
+        );
+    }
+
+    #[test]
+    fn bundle_id_cascade_respects_dot_boundary_watchkit_extensions_and_app_clips() {
+        let app = tempfile::tempdir().unwrap();
+        for rel in [
+            "",
+            "PlugIns/Share.appex",
+            "PlugIns/Lookalike.appex",
+            "Extensions/Action.appex",
+            "Watch/Watch.app",
+            "AppClips/Clip.app",
+        ] {
+            std::fs::create_dir_all(app.path().join(rel)).unwrap();
+        }
+        let write_plist = |rel: &str, entries: Vec<(&str, &str)>| {
+            let mut d = Dictionary::new();
+            for (k, v) in entries {
+                d.insert(k.to_owned(), Value::String(v.to_owned()));
+            }
+            Value::Dictionary(d)
+                .to_file_xml(app.path().join(rel).join("Info.plist"))
+                .unwrap();
+        };
+        write_plist("", vec![("CFBundleIdentifier", "com.example.foo")]);
+        write_plist(
+            "PlugIns/Share.appex",
+            vec![("CFBundleIdentifier", "com.example.foo.share")],
+        );
+        write_plist(
+            "PlugIns/Lookalike.appex",
+            vec![("CFBundleIdentifier", "com.example.foo2.extra")],
+        );
+        write_plist(
+            "Extensions/Action.appex",
+            vec![("CFBundleIdentifier", "com.example.foo.action")],
+        );
+        write_plist(
+            "Watch/Watch.app",
+            vec![
+                ("CFBundleIdentifier", "com.example.foo.watchkitapp"),
+                ("WKCompanionAppBundleIdentifier", "com.example.foo"),
+                ("WKAppBundleIdentifier", "com.example.foo.watchkitapp"),
+            ],
+        );
+        write_plist(
+            "AppClips/Clip.app",
+            vec![("CFBundleIdentifier", "com.example.foo.Clip")],
+        );
+
+        apply_patch_recipe(
+            app.path(),
+            &PatchRecipe {
+                custom_bundle_id: Some("org.renamed.bar".to_owned()),
+                ..PatchRecipe::default()
+            },
+        )
+        .unwrap();
+
+        let read_id = |rel: &str, key: &str| {
+            Value::from_file(app.path().join(rel).join("Info.plist"))
+                .unwrap()
+                .as_dictionary()
+                .unwrap()
+                .get(key)
+                .and_then(Value::as_string)
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(
+            read_id("PlugIns/Share.appex", "CFBundleIdentifier"),
+            "org.renamed.bar.share"
+        );
+        assert_eq!(
+            read_id("PlugIns/Lookalike.appex", "CFBundleIdentifier"),
+            "com.example.foo2.extra"
+        );
+        assert_eq!(
+            read_id("Extensions/Action.appex", "CFBundleIdentifier"),
+            "org.renamed.bar.action"
+        );
+        assert_eq!(
+            read_id("Watch/Watch.app", "CFBundleIdentifier"),
+            "org.renamed.bar.watchkitapp"
+        );
+        assert_eq!(
+            read_id("Watch/Watch.app", "WKCompanionAppBundleIdentifier"),
+            "org.renamed.bar"
+        );
+        assert_eq!(
+            read_id("Watch/Watch.app", "WKAppBundleIdentifier"),
+            "org.renamed.bar.watchkitapp"
+        );
+        assert_eq!(
+            read_id("AppClips/Clip.app", "CFBundleIdentifier"),
+            "org.renamed.bar.Clip"
+        );
     }
 }

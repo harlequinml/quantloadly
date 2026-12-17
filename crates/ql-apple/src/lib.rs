@@ -2,6 +2,7 @@
 
 pub mod developer;
 pub mod errors;
+pub mod groups;
 pub mod gsa;
 pub mod profile;
 
@@ -17,6 +18,27 @@ pub enum AnisetteOrigin {
     Android,
     /// Remote Windows ADI Anisette v3.
     Windows,
+}
+
+impl AnisetteOrigin {
+    pub fn advertised(info: &str, agent: &str) -> Self {
+        let claim = format!("{info} {agent}").to_ascii_lowercase();
+        if claim.contains("android") {
+            Self::Android
+        } else if claim.contains("windows") {
+            Self::Windows
+        } else {
+            Self::Mac
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+            Self::Android => "android",
+            Self::Windows => "windows",
+        }
+    }
 }
 
 /// Request class used to select the matching `X-Mme-Client-Info` and `Content-Type`.

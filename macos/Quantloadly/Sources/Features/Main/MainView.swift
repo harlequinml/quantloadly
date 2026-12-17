@@ -2,27 +2,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
-    case sideload, devices, settings, console
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .sideload: return String(localized: "Sideload")
-        case .devices: return String(localized: "Apps & Devices")
-        case .settings: return String(localized: "Settings")
-        case .console: return String(localized: "Console")
-        }
-    }
-    var icon: QLIcon {
-        switch self {
-        case .sideload: return .sideload
-        case .devices: return .devices
-        case .settings: return .settings
-        case .console: return .console
-        }
-    }
-}
-
 public struct MainView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,10 +10,6 @@ public struct MainView: View {
     @State private var lastNonConsolePane: SidebarPane = .sideload
     @State private var showAddAccountSheet = false
     @State private var isDropTargeted = false
-
-    private static let pipelineStages = [
-        "unpacking", "patching", "authenticating", "provisioning", "signing", "uploading", "installing"
-    ]
 
     public init(vm: AppViewModel) { self.vm = vm }
 
@@ -74,6 +49,9 @@ public struct MainView: View {
         .animation(reduceMotion ? nil : QLMotion.quick, value: isDropTargeted)
         .sheet(isPresented: $showAddAccountSheet) {
             AccountAuthSheet(vm: vm) { showAddAccountSheet = false }
+        }
+        .sheet(isPresented: $vm.showCertificateManagerSheet) {
+            CertificateManagementSheet(vm: vm)
         }
         .task {
             await vm.bootstrap()
@@ -222,18 +200,18 @@ public struct MainView: View {
                         errorNoticeBar(err)
                     }
                     if let job = vm.failedJob {
-                        errorNoticeBar(job.message, job: job)
+                        errorNoticeBar(QLErrorText.describe(code: job.errorCode, detail: job.message), job: job)
                     }
                     if let result = vm.recoveredJobResult {
                         QLInlineNotice(
                             icon: .console,
-                            title: result.hasPrefix("Refreshed ") ? String(localized: "Auto-Refresh") : String(localized: "Previous job"),
+                            title: vm.recoveredJobIsRefresh ? String(localized: "Auto-Refresh") : String(localized: "Previous job"),
                             message: vm.redactDiagnostic(result),
                             onDismiss: { vm.recoveredJobResult = nil }
                         )
                     }
                     if hasRecovery {
-                        QLRecoveryNoticeBar(vm: vm, checkLabel: "Check installation on device") {
+                        QLRecoveryNoticeBar(vm: vm, checkLabel: String(localized: "Check installation on device")) {
                             selectedPane = .devices
                         }
                     }
@@ -256,7 +234,9 @@ public struct MainView: View {
         return QLInlineNotice(
             icon: .alert,
             tone: .danger,
-            title: certificateUnavailable ? "Apple Development certificate unavailable" : (job == nil ? nil : "Job failed"),
+            title: certificateUnavailable
+                ? String(localized: "Apple Development certificate unavailable")
+                : (job == nil ? nil : String(localized: "Job failed")),
             message: redacted,
             messageLineLimit: 5,
             onDismiss: {
@@ -271,6 +251,9 @@ public struct MainView: View {
             trailing: {
                 VStack {
                     if certificateUnavailable {
+                        if vm.selectedAppleId != nil {
+                            Button("Manage Certificates") { vm.openCertificateManager() }
+                        }
                         Button("Settings") { selectedPane = .settings }
                     }
                     Button("Copy") {
@@ -338,7 +321,7 @@ public struct MainView: View {
 
             if vm.activeJobId != nil {
                 QLPipelineStrip(
-                    stages: Self.pipelineStages,
+                    stages: pipelineStages,
                     stage: vm.progressStage,
                     percent: vm.progressPercent,
                     onCancel: { Task { await vm.cancelActiveJob() } }
@@ -362,10 +345,10 @@ public struct MainView: View {
 
     private var readinessSummary: String {
         if vm.recoveryJobId != nil {
-            return vm.progressMessage.isEmpty ? "Waiting for job status" : vm.redactDiagnostic(vm.progressMessage)
+            return vm.progressMessage.isEmpty ? String(localized: "Waiting for job status") : vm.localizedProgress
         }
         if vm.activeJobId != nil {
-            return vm.progressMessage.isEmpty ? "Working…" : vm.redactDiagnostic(vm.progressMessage)
+            return vm.progressMessage.isEmpty ? String(localized: "Working…") : vm.localizedProgress
         }
         if vm.selectedIPAPath == nil {
             return String(localized: "Select an .ipa package to begin")

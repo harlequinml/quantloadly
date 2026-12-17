@@ -28,7 +28,7 @@ extension AppViewModel {
                 selectedPhoneId = res.selectedPhoneId
                 selectedPhoneMode = res.selectedPhoneMode ?? "sms"
                 if pending2FAMethod == "sms", selectedPhoneId != nil {
-                    smsStatusMessage = "Verification code requested"
+                    smsStatusMessage = String(localized: "Verification code requested")
                 }
                 appendLog("2FA code required (\(pending2FAMethod)) for \(redact(email))")
                 return false
@@ -65,7 +65,7 @@ extension AppViewModel {
             }
             selectedPhoneId = deliveredTo
             selectedPhoneMode = res.selectedPhoneMode ?? "sms"
-            smsStatusMessage = "Verification code requested"
+            smsStatusMessage = String(localized: "Verification code requested")
             appendLog("Requested a phone verification code")
         } catch {
             guard pending2FASessionId == sid else { return }

@@ -1,6 +1,6 @@
 //! Ed25519-signed, rollback-protected, domain-allowlisted Apple `protocol-profile`.
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use ql_types::{ErrorCode, QlError};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -38,9 +38,159 @@ pub struct ProtocolProfile {
     pub xcode_version: String,
     pub max_503_retries: u8,
     pub two_factor_order: Vec<String>,
+    /// Optional RFC 3339 time after which a distributor no longer vouches for
+    /// this profile. An expired profile is neither imported nor activated; the
+    /// daemon then keeps the compiled-in profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
 }
 
+/// Most keys a build may pin at once: the current key plus its successors
+/// during a rotation.
+const MAX_PINNED_KEYS: usize = 4;
+
+/// Parses the comma-separated hexadecimal Ed25519 public keys pinned at build time.
+pub fn parse_pinned_keys(raw: &str) -> Result<Vec<VerifyingKey>, QlError> {
+    let invalid = || {
+        QlError::new(
+            ErrorCode::ConfigInvalid,
+            "Invalid protocol profile verification key",
+            false,
+        )
+    };
+    let keys = raw
+        .split(',')
+        .map(|part| {
+            let mut key = [0; 32];
+            hex::decode_to_slice(part.trim(), &mut key).map_err(|_| invalid())?;
+            VerifyingKey::from_bytes(&key).map_err(|_| invalid())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.is_empty() || keys.len() > MAX_PINNED_KEYS {
+        return Err(invalid());
+    }
+    Ok(keys)
+}
+
+fn pinned_keys() -> Result<Vec<VerifyingKey>, QlError> {
+    parse_pinned_keys(
+        option_env!("QUANTLOADLY_PROFILE_PUBLIC_KEY").ok_or_else(|| {
+            QlError::new(
+                ErrorCode::ConfigInvalid,
+                "This build has no protocol profile verification key",
+                false,
+            )
+        })?,
+    )
+}
+
+static ACTIVE_PROFILE: std::sync::OnceLock<ProtocolProfile> = std::sync::OnceLock::new();
+
 impl ProtocolProfile {
+    pub fn active() -> Result<Self, QlError> {
+        ACTIVE_PROFILE
+            .get()
+            .cloned()
+            .map_or_else(Self::compiled_default, Ok)
+    }
+
+    pub fn verify_envelope(bytes: &[u8], current: u64) -> Result<Self, QlError> {
+        Self::verify_envelope_with(bytes, &pinned_keys()?, current, chrono::Utc::now())
+    }
+
+    /// Verifies a 64-byte Ed25519 signature followed by the JSON payload
+    /// against any of `keys`.
+    pub fn verify_envelope_with(
+        bytes: &[u8],
+        keys: &[VerifyingKey],
+        current: u64,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Self, QlError> {
+        let (sig, payload) = bytes.split_at_checked(64).ok_or_else(|| {
+            QlError::new(
+                ErrorCode::IpcProtocolError,
+                "protocol profile envelope is shorter than its signature",
+                false,
+            )
+        })?;
+        let sig: &[u8; 64] = sig.try_into().map_err(|_| {
+            QlError::new(
+                ErrorCode::IpcProtocolError,
+                "invalid protocol profile signature",
+                false,
+            )
+        })?;
+        Self::verify_signed_update(payload, sig, keys, current, now)
+    }
+
+    /// Fetch only from the endpoint pinned by the distributor at build time.
+    /// No Apple or Anisette headers, cookies, redirects or user-provided destinations.
+    pub async fn download_update() -> Result<Option<(u64, Vec<u8>)>, QlError> {
+        let Some(url) = option_env!("QUANTLOADLY_PROFILE_URL") else {
+            return Ok(None);
+        };
+        let invalid = || {
+            QlError::new(
+                ErrorCode::ConfigInvalid,
+                "Protocol profile update unavailable or invalid",
+                false,
+            )
+        };
+        let url = Url::parse(url).map_err(|_| invalid())?;
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        let mut response = apple_http_builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .map_err(|_| invalid())?
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| invalid())?;
+        if response.status().as_u16() != 200 {
+            return Err(invalid());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| invalid())? {
+            if body.len() + chunk.len() > MAX_PROFILE_BYTES + 64 {
+                return Err(invalid());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let active = Self::active()?.profile_version;
+        let profile = Self::verify_envelope(&body, active.saturating_sub(1))?;
+        Ok((profile.profile_version > active).then_some((profile.profile_version, body)))
+    }
+
+    pub fn activate_envelope(bytes: &[u8]) -> Result<Self, QlError> {
+        let verified = Self::verify_envelope(bytes, Self::compiled_default()?.profile_version)?;
+        let active = verified.clone();
+        ACTIVE_PROFILE.set(verified).map_err(|_| {
+            QlError::new(
+                ErrorCode::ConfigInvalid,
+                "Protocol profile already loaded",
+                false,
+            )
+        })?;
+        Ok(active)
+    }
+
+    pub fn xcode_identity<'a>(&'a self, info: &'a str, agent: &'a str) -> (&'a str, &'a str) {
+        let origin = crate::AnisetteOrigin::advertised(info, agent);
+        let claim = crate::claim_for(crate::RequestClass::XcodeAppToken, origin);
+        if claim.platform == crate::ClaimedPlatform::Mac && origin != crate::AnisetteOrigin::Mac {
+            (&self.mac_client_info, &self.mac_user_agent)
+        } else {
+            (info, agent)
+        }
+    }
+
     /// Parses the compiled-in default profile.
     pub fn compiled_default() -> Result<Self, QlError> {
         serde_json::from_str(DEFAULT_PROFILE_JSON).map_err(|e| {
@@ -52,12 +202,15 @@ impl ProtocolProfile {
         })
     }
 
-    /// Verifies size, Ed25519 signature, schema version, and monotonic rollback protection.
+    /// Verifies size, Ed25519 signature, schema version, monotonic rollback
+    /// protection, dates and header values. Any one of `verifying_keys` may sign,
+    /// so a build can trust the next key before the old one is retired.
     pub fn verify_signed_update(
         payload: &[u8],
         signature_bytes: &[u8; 64],
-        verifying_key: &VerifyingKey,
+        verifying_keys: &[VerifyingKey],
         current_version: u64,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Self, QlError> {
         if payload.len() > MAX_PROFILE_BYTES {
             return Err(QlError::new(
@@ -68,13 +221,16 @@ impl ProtocolProfile {
         }
 
         let sig = Signature::from_bytes(signature_bytes);
-        verifying_key.verify(payload, &sig).map_err(|_| {
-            QlError::new(
+        if !verifying_keys
+            .iter()
+            .any(|key| key.verify_strict(payload, &sig).is_ok())
+        {
+            return Err(QlError::new(
                 ErrorCode::IpcProtocolError,
                 "protocol profile Ed25519 signature verification failed",
                 false,
-            )
-        })?;
+            ));
+        }
 
         let parsed: Self = serde_json::from_slice(payload).map_err(|e| {
             QlError::new(
@@ -106,6 +262,64 @@ impl ProtocolProfile {
             ));
         }
 
+        let date = |value: &str| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .map(|date| date.with_timezone(&chrono::Utc))
+                .map_err(|_| {
+                    QlError::new(
+                        ErrorCode::ConfigInvalid,
+                        "Invalid protocol profile date",
+                        false,
+                    )
+                })
+        };
+        let published = date(&parsed.published_at)?;
+        if let Some(expires) = parsed.expires_at.as_deref().map(date).transpose()? {
+            if expires <= published {
+                return Err(QlError::new(
+                    ErrorCode::ConfigInvalid,
+                    "Protocol profile expires before it was published",
+                    false,
+                ));
+            }
+            if expires <= now {
+                return Err(QlError::new(
+                    ErrorCode::ConfigInvalid,
+                    format!(
+                        "Protocol profile {} expired at {expires}",
+                        parsed.profile_version
+                    ),
+                    false,
+                ));
+            }
+        }
+
+        if parsed.two_factor_order != ["trusted_device_push", "sms"]
+            && parsed.two_factor_order != ["sms", "trusted_device_push"]
+        {
+            return Err(QlError::new(
+                ErrorCode::ConfigInvalid,
+                "Invalid two-factor order",
+                false,
+            ));
+        }
+        for field in [
+            &parsed.mac_client_info,
+            &parsed.mac_user_agent,
+            &parsed.android_client_info,
+            &parsed.android_user_agent,
+            &parsed.xcode_version,
+            &parsed.plist_content_type,
+            &parsed.sms_content_type,
+        ] {
+            if field.trim().is_empty() || reqwest::header::HeaderValue::from_str(field).is_err() {
+                return Err(QlError::new(
+                    ErrorCode::ConfigInvalid,
+                    "Invalid protocol header",
+                    false,
+                ));
+            }
+        }
         Ok(parsed)
     }
 }
@@ -155,6 +369,11 @@ pub async fn read_response_text(
 ) -> Result<String, QlError> {
     let body = read_response_body(response, code).await?;
     Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Exponential backoff with bounded jitter for transient HTTP 503 retries.
+pub(crate) fn service_retry_delay(attempt: usize, jitter_ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(250 * (1 << attempt.min(2)) + jitter_ms.min(100))
 }
 
 /// Hardcoded network allow-list (§3.7): Apple auth and Developer Services requests
@@ -212,6 +431,27 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     #[test]
+    fn platform_follows_server_except_for_xcode() {
+        let profile = ProtocolProfile::compiled_default().unwrap();
+        assert_eq!(
+            crate::AnisetteOrigin::advertised("phone", "Android"),
+            crate::AnisetteOrigin::Android
+        );
+        assert_eq!(
+            crate::AnisetteOrigin::advertised("Windows NT", "agent"),
+            crate::AnisetteOrigin::Windows
+        );
+        assert_eq!(
+            profile.xcode_identity("Android", "agent").0,
+            profile.mac_client_info
+        );
+        assert_eq!(
+            profile.xcode_identity("custom Mac", "agent").0,
+            "custom Mac"
+        );
+    }
+
+    #[test]
     fn default_profile_parses() {
         let p = ProtocolProfile::compiled_default().unwrap();
         assert_eq!(p.schema_version, 1);
@@ -228,24 +468,142 @@ mod tests {
             DEFAULT_PROFILE_JSON.replace("\"profile_version\": 1", "\"profile_version\": 2");
         let sig = sk.sign(v2_json.as_bytes());
 
+        let now = chrono::Utc::now();
+        let vk = [vk];
+
         // Valid upgrade 1 -> 2
         let updated =
-            ProtocolProfile::verify_signed_update(v2_json.as_bytes(), &sig.to_bytes(), &vk, 1)
+            ProtocolProfile::verify_signed_update(v2_json.as_bytes(), &sig.to_bytes(), &vk, 1, now)
                 .unwrap();
         assert_eq!(updated.profile_version, 2);
 
         // Rollback 2 -> 2 rejected
         assert!(
-            ProtocolProfile::verify_signed_update(v2_json.as_bytes(), &sig.to_bytes(), &vk, 2)
+            ProtocolProfile::verify_signed_update(v2_json.as_bytes(), &sig.to_bytes(), &vk, 2, now)
                 .is_err()
         );
 
         // Tampered payload rejected
         let tampered = v2_json.replace("text/xml", "text/plain");
         assert!(
-            ProtocolProfile::verify_signed_update(tampered.as_bytes(), &sig.to_bytes(), &vk, 1)
-                .is_err()
+            ProtocolProfile::verify_signed_update(
+                tampered.as_bytes(),
+                &sig.to_bytes(),
+                &vk,
+                1,
+                now
+            )
+            .is_err()
         );
+    }
+
+    fn envelope(key: &SigningKey, json: &str) -> Vec<u8> {
+        let mut bytes = key.sign(json.as_bytes()).to_bytes().to_vec();
+        bytes.extend_from_slice(json.as_bytes());
+        bytes
+    }
+
+    fn version(json: &str, version: u64) -> String {
+        json.replace(
+            "\"profile_version\": 1",
+            &format!("\"profile_version\": {version}"),
+        )
+    }
+
+    #[test]
+    fn corrupt_unsigned_and_foreign_envelopes_are_rejected() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let keys = [key.verifying_key()];
+        let now = chrono::Utc::now();
+        let json = version(DEFAULT_PROFILE_JSON, 2);
+        let good = envelope(&key, &json);
+        assert!(ProtocolProfile::verify_envelope_with(&good, &keys, 1, now).is_ok());
+
+        let mut flipped = good.clone();
+        flipped[70] ^= 1;
+        let mut zero_signature = good.clone();
+        zero_signature[..64].fill(0);
+        let foreign = envelope(&SigningKey::from_bytes(&[9; 32]), &json);
+        let not_json = envelope(&key, "not json");
+        let unknown_schema = envelope(
+            &key,
+            &json.replace("\"schema_version\": 1", "\"schema_version\": 2"),
+        );
+        let bad_header = envelope(&key, &json.replace("text/xml", "text/xml\\r\\nX: y"));
+        let bad_order = envelope(&key, &json.replace("\"sms\"]", "\"email\"]"));
+        let bad_date = envelope(&key, &json.replace("2026-11-29T00:00:00Z", "yesterday"));
+        let mut oversized = json.clone();
+        oversized.push_str(&" ".repeat(MAX_PROFILE_BYTES));
+        let oversized = envelope(&key, &oversized);
+        for (name, bytes) in [
+            ("empty", Vec::new()),
+            ("signature only", good[..64].to_vec()),
+            ("truncated", good[..good.len() - 1].to_vec()),
+            ("flipped", flipped),
+            ("zero signature", zero_signature),
+            ("foreign key", foreign),
+            ("not json", not_json),
+            ("unknown schema", unknown_schema),
+            ("bad header", bad_header),
+            ("bad order", bad_order),
+            ("bad date", bad_date),
+            ("oversized", oversized),
+        ] {
+            assert!(
+                ProtocolProfile::verify_envelope_with(&bytes, &keys, 1, now).is_err(),
+                "{name} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_build_can_trust_the_next_key_during_rotation() {
+        let old = SigningKey::from_bytes(&[1; 32]);
+        let next = SigningKey::from_bytes(&[2; 32]);
+        let pinned = format!(
+            "{}, {}",
+            hex::encode(old.verifying_key().as_bytes()),
+            hex::encode(next.verifying_key().as_bytes())
+        );
+        let keys = parse_pinned_keys(&pinned).unwrap();
+        let now = chrono::Utc::now();
+        for (signer, version_number) in [(&old, 2), (&next, 3)] {
+            let bytes = envelope(signer, &version(DEFAULT_PROFILE_JSON, version_number));
+            let profile = ProtocolProfile::verify_envelope_with(&bytes, &keys, 1, now).unwrap();
+            assert_eq!(profile.profile_version, version_number);
+        }
+        // After the old key is retired, its envelopes no longer verify.
+        let retired = parse_pinned_keys(&hex::encode(next.verifying_key().as_bytes())).unwrap();
+        let bytes = envelope(&old, &version(DEFAULT_PROFILE_JSON, 4));
+        assert!(ProtocolProfile::verify_envelope_with(&bytes, &retired, 1, now).is_err());
+
+        for raw in ["", "zz", "00", &[pinned.as_str(); 3].join(",")] {
+            assert!(parse_pinned_keys(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn expired_profiles_are_rejected() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let keys = [key.verifying_key()];
+        let json = version(DEFAULT_PROFILE_JSON, 2).replace(
+            "\"two_factor_order\"",
+            "\"expires_at\": \"2027-01-01T00:00:00Z\",\n  \"two_factor_order\"",
+        );
+        let bytes = envelope(&key, &json);
+        let before = chrono::DateTime::parse_from_rfc3339("2026-12-31T23:59:59Z")
+            .unwrap()
+            .to_utc();
+        let after = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let profile = ProtocolProfile::verify_envelope_with(&bytes, &keys, 1, before).unwrap();
+        assert_eq!(profile.expires_at.as_deref(), Some("2027-01-01T00:00:00Z"));
+        let err = ProtocolProfile::verify_envelope_with(&bytes, &keys, 1, after).unwrap_err();
+        assert!(err.message.contains("expired"), "{}", err.message);
+
+        let backwards = envelope(&key, &json.replace("2027-01-01", "2026-01-01"));
+        assert!(ProtocolProfile::verify_envelope_with(&backwards, &keys, 1, before).is_err());
     }
 
     #[test]

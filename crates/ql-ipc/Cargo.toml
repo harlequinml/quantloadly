@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish = false
 
 [lints]
 workspace = true
@@ -16,7 +17,6 @@ test-rpc = []
 
 [dependencies]
 base64.workspace = true
-chrono.workspace = true
 libc.workspace = true
 ql-anisette = { path = "../ql-anisette" }
 ql-apple = { path = "../ql-apple" }
@@ -30,6 +30,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

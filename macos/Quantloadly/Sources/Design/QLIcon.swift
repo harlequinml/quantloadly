@@ -38,7 +38,7 @@ public struct QLIconView: View {
     }
 
     public var body: some View {
-        Image(icon.rawValue)
+        Image(decorative: icon.rawValue)
             .renderingMode(.template)
             .resizable()
             .interpolation(.high)

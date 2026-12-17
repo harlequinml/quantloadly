@@ -21,7 +21,7 @@ extension AppViewModel {
         connection: String? = nil
     ) -> String {
         guard isPrivacyMode else { return name }
-        if connection == "local_mac" { return "This Mac" }
+        if connection == "local_mac" { return String(localized: "This Mac") }
         let isIPad = productType?.localizedCaseInsensitiveContains("ipad") == true
             || name.localizedCaseInsensitiveContains("ipad")
         return isIPad ? "iPad" : "iPhone"
@@ -29,7 +29,7 @@ extension AppViewModel {
 
     public func redactTeamName(_ name: String, isPaid: Bool) -> String {
         guard isPrivacyMode else { return name }
-        return isPaid ? "Apple Developer team" : "Personal team"
+        return isPaid ? String(localized: "Apple Developer team") : String(localized: "Personal team")
     }
 
     public func redactPath(_ path: String) -> String {
@@ -44,8 +44,8 @@ extension AppViewModel {
     }
 
     private static let diagnosticRedactionPatterns = [
-        #"(?i)[\w.+%'-]+@[a-z0-9.-]+\.[a-z]{2,}"#,
-        #"(?i)\b(?:[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})\b"#,
+        #"(?i)[\w.+%'*-]+@[a-z0-9.-]+\.[a-z]{2,}"#,
+        #"(?i)\b(?:[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24}|[0-9a-f]{40})\b"#,
         #"(?i)\b(?:password|token|scnt|x-apple-id-session-id)\s*[:=]\s*\S+"#,
         #"(?i)/(?:Users|Volumes|private|var|tmp|Applications|Library)/[^\r\n]+"#
     ].compactMap { try? NSRegularExpression(pattern: $0) }
