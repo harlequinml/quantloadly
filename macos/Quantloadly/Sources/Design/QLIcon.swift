@@ -38,12 +38,36 @@ public struct QLIconView: View {
     }
 
     public var body: some View {
-        Image(decorative: icon.rawValue)
-            .renderingMode(.template)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFit()
+        Image(systemName: icon.symbol)
+            .font(.system(size: size, weight: .medium))
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+extension QLIcon {
+    var symbol: String {
+        switch self {
+        case .sideload: "square.and.arrow.down"
+        case .devices: "iphone.gen3"
+        case .settings: "gearshape"
+        case .console: "terminal"
+        case .refresh: "arrow.clockwise"
+        case .eye: "eye"
+        case .eyeOff: "eye.slash"
+        case .package: "shippingbox"
+        case .uploadDrop: "tray.and.arrow.down"
+        case .plus: "plus"
+        case .minus: "minus"
+        case .chevronRight: "chevron.right"
+        case .close: "xmark"
+        case .trash: "trash"
+        case .file: "doc"
+        case .alert: "exclamationmark.triangle"
+        case .copy: "doc.on.doc"
+        case .search: "magnifyingglass"
+        case .shield: "checkmark.shield"
+        }
     }
 }
 

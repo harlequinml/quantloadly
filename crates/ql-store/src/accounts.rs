@@ -38,7 +38,7 @@ impl StateStore {
     pub fn list_accounts(&self) -> Result<Vec<AccountRecord>, QlError> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT apple_id, team_id, team_name, is_paid, anisette_origin, cached_app_ids_remaining, cached_at
                  FROM accounts ORDER BY apple_id",
             )

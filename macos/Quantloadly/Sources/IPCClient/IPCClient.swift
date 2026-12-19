@@ -242,7 +242,7 @@ public actor IPCClient {
     private func startReader(_ reader: FileHandle, generation: UInt64) {
         DispatchQueue(label: "com.quantloadly.ipc.reader").async { [weak self] in
             var buffer = Data()
-            var raw = [UInt8](repeating: 0, count: 4096)
+            var raw = [UInt8](repeating: 0, count: 32 * 1024)
             while self != nil {
                 let count = Darwin.read(reader.fileDescriptor, &raw, raw.count)
                 if count < 0 && errno == EINTR { continue }
@@ -290,7 +290,7 @@ public actor IPCClient {
 
     private static func drainStderr(_ reader: FileHandle) {
         DispatchQueue.global(qos: .utility).async {
-            var raw = [UInt8](repeating: 0, count: 4096)
+            var raw = [UInt8](repeating: 0, count: 32 * 1024)
             while true {
                 let count = Darwin.read(reader.fileDescriptor, &raw, raw.count)
                 if count < 0 && errno == EINTR { continue }

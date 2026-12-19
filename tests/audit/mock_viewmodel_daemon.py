@@ -15,7 +15,7 @@ SETTINGS = {
     "remote_consent_revision": 0,
     "dynamic_upload": False,
     "upload_chunk_mb": 1,
-    "refresh_window_hours": 120,
+    "refresh_window_hours": 36,
     "refresh_interval_minutes": 37,
     "auto_refresh_enabled": False,
     "privacy_mode": True,
@@ -99,6 +99,8 @@ if __name__ == "__main__":
                 })
             continue
         if method == "settings.set":
+            assert "refresh_interval_minutes" not in params
+            assert params["refresh_window_hours"] == 36
             assert params["remote_consent_accepted"] is True
             assert params["remote_consent_revision"] == 2
             SETTINGS.update(params)

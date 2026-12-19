@@ -17,6 +17,7 @@ base64.workspace = true
 bzip2 = "0.4.4"
 flate2.workspace = true
 goblin.workspace = true
+libc.workspace = true
 plist.workspace = true
 ql-types = { path = "../ql-types" }
 serde.workspace = true

@@ -315,16 +315,33 @@ public final class AppViewModel {
             settingsLoaded = true
             settingsRevision &+= 1
             self.isPrivacyMode = loadedSettings.privacyMode
-            await updateDeviceList(client)
-            self.accounts = try await client.listAccounts()
+            // Settings establish privacy mode before any other data becomes visible.
+            async let discovery: Void = updateDeviceList(client)
+            async let accountList = client.listAccounts()
+            async let appList = client.inventory()
+            async let profile = client.getProfileStatus()
+            await discovery
+            self.accounts = try await accountList
             if !accounts.contains(where: { $0.appleId == selectedAppleId }) {
                 selectedAppleId = accounts.first?.appleId
             }
-            let inventory = try await client.inventory()
+            let inventory = try await appList
+            if !cachedIcons.isEmpty {
+                let liveIDs = Set(inventory.apps.map { $0.originalBundleId ?? $0.signedBundleId })
+                let previous = Dictionary(managedApps.map { ($0.id, $0.lastRefreshedAt ?? "") },
+                                          uniquingKeysWith: { _, latest in latest })
+                let changed = Set(inventory.apps.compactMap { app -> String? in
+                    guard previous[app.id] != (app.lastRefreshedAt ?? "") else { return nil }
+                    return app.originalBundleId ?? app.signedBundleId
+                })
+                for key in Array(cachedIcons.keys) where !liveIDs.contains(key) || changed.contains(key) {
+                    cachedIcons.removeValue(forKey: key)
+                }
+            }
             self.managedApps = inventory.apps
             self.installations = inventory.installations ?? []
             self.history = inventory.history ?? []
-            self.profileStatus = try await client.getProfileStatus()
+            self.profileStatus = try await profile
         } catch {
             appendLog("Daemon sync warning: \(error.localizedDescription)")
         }

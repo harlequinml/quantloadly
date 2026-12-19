@@ -8,6 +8,7 @@ public struct SideloadPaneView: View {
     @Bindable var vm: AppViewModel
     let isDropTargeted: Bool
     let onShowAddAccount: () -> Void
+    let onChoosePackage: () -> Void
     let onOpenSettings: () -> Void
     @State private var showAdvanced = false
     @State private var isDropHovered = false
@@ -17,12 +18,14 @@ public struct SideloadPaneView: View {
         vm: AppViewModel,
         isDropTargeted: Bool = false,
         onShowAddAccount: @escaping () -> Void,
+        onChoosePackage: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.vm = vm
         self.isDropTargeted = isDropTargeted
         self.onShowAddAccount = onShowAddAccount
         self.onOpenSettings = onOpenSettings
+        self.onChoosePackage = onChoosePackage
     }
 
     private var selectedDevice: DeviceSummaryDTO? { vm.devices.first { $0.udid == vm.selectedDeviceUDID } }
@@ -52,20 +55,28 @@ public struct SideloadPaneView: View {
                 if vm.preflight != nil { installationSummary }
             }
         }
-        .qlTopProgressiveBlur(height: 92)
         .confirmationDialog("Reuse modifications for this app?", isPresented: $vm.showReuseEdits) {
             Button("Reuse modifications") { vm.reusePackageEdits() }
             Button("Start fresh", role: .cancel) {}
         }
     }
 
+    @ViewBuilder
     private var packageSection: some View {
-        QLSettingsSection("Package") {
-            if let report = vm.preflight {
-                bundleInspectorCard(report)
-            } else {
-                emptyDropBay
-            }
+        if let report = vm.preflight {
+            bundleInspectorCard(report).qlCard(padding: 0)
+        } else if let path = vm.selectedIPAPath {
+            HStack(spacing: QLSpacing.lg) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: QLSpacing.xs) {
+                    Text("Inspecting IPA…").font(.headline)
+                    Text(vm.redactPath(path)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                QLIconButton(icon: .close, help: String(localized: "Clear selected IPA")) { clearSelectedIPA() }
+            }.qlCard()
+        } else {
+            emptyDropBay
         }
     }
 
@@ -76,7 +87,7 @@ public struct SideloadPaneView: View {
                 packageMetadata(report)
                 Spacer(minLength: QLSpacing.md)
                 HStack(spacing: QLSpacing.sm) {
-                    Button("Change…") { pickIPAFile() }.keyboardShortcut("o", modifiers: .command)
+                    Button("Change…", action: onChoosePackage)
                     QLIconButton(icon: .close, help: String(localized: "Clear selected IPA")) { clearSelectedIPA() }
                 }
                 .fixedSize()
@@ -162,32 +173,42 @@ public struct SideloadPaneView: View {
 
     private var emptyDropBay: some View {
         let highlighted = isDropTargeted || isDropHovered
-        let pillShape = RoundedRectangle(cornerRadius: QLRadius.control, style: .continuous)
-
-        return Button(action: pickIPAFile) {
-            HStack(alignment: .center, spacing: QLSpacing.lg) {
-                QLEmptyIconWell(.uploadDrop, dimension: 52, isHighlighted: highlighted, dashed: true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Drop an .ipa here").font(QLType.bodyMedium).foregroundStyle(.primary)
-                    Text("Or choose a file to inspect and sign").font(QLType.caption).foregroundStyle(.secondary)
+        let accent = QLPalette.accent(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return Button(action: onChoosePackage) {
+            HStack(spacing: QLSpacing.xl) {
+                PackageArtwork(highlighted: highlighted)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Drop an .ipa here")
+                        .font(.system(.title, weight: .semibold))
+                        .foregroundStyle(QLPalette.heading(colorScheme))
+                    Text("Or choose a file to inspect and sign")
+                        .font(.body)
+                        .foregroundStyle(QLPalette.detail(colorScheme))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: QLSpacing.md)
+                Spacer(minLength: 0)
                 HStack(spacing: QLSpacing.sm) {
-                    QLKeycap("⌘O")
-                    Text("Choose…")
-                        .font(QLType.bodyMedium)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, QLSpacing.md)
-                        .frame(minHeight: 28)
-                        .background(QLPalette.raisedSurface(for: colorScheme), in: pillShape)
-                        .overlay(pillShape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+                    Text("Choose IPA…").font(QLType.bodyMedium)
+                    Text(verbatim: "⌘O").font(.callout)
                 }
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .foregroundStyle(QLPalette.cardSurface(for: colorScheme))
+                .background(accent, in: Capsule())
             }
-            .padding(QLSpacing.lg)
+            .padding(.horizontal, QLSpacing.xxl)
+            .padding(.vertical, QLSpacing.xl)
+            .frame(maxWidth: .infinity, minHeight: 136)
+            .background(QLPalette.cardSurface(for: colorScheme), in: shape)
+            .overlay(shape.strokeBorder(accent.opacity(highlighted ? 1 : 0.38),
+                                         style: StrokeStyle(lineWidth: highlighted ? 2 : 1, dash: [6, 4])))
+            .contentShape(shape)
         }
-        .buttonStyle(QLDropBayButtonStyle(isDropTargeted: isDropTargeted, isHovered: isDropHovered))
-        .keyboardShortcut("o", modifiers: .command)
+        .buttonStyle(.plain)
         .accessibilityLabel("Choose an .ipa file")
+        .help("Open IPA…")
         .onHover { isDropHovered = $0 }
         .animation(reduceMotion ? nil : QLMotion.quick, value: highlighted)
     }
@@ -197,9 +218,11 @@ public struct SideloadPaneView: View {
         let missingP12 = vm.signingMode == .pkcs12 && (vm.p12Path.isEmpty || vm.mobileprovisionPath.isEmpty)
 
         return QLSettingsSection("Destination & signing") {
-            targetDeviceRow
-            QLSettingsDivider()
-            QLSettingsRow(String(localized: "Signing mode")) {
+            if vm.signingMode != .exportIpa {
+                targetDeviceRow
+                QLSettingsDivider()
+            }
+            QLSettingsRow(String(localized: "Signing mode"), symbol: "signature") {
                 Picker("Signing mode", selection: $vm.signingMode) {
                     ForEach(SigningModeUI.allCases) { Text($0.label).tag($0) }
                 }
@@ -220,7 +243,7 @@ public struct SideloadPaneView: View {
                 QLSettingsDivider()
                 QLSettingsRow(
                     String(localized: "Auto-Refresh"),
-                    subtitle: String(localized: "Renew before the earliest signing deadline")
+                    subtitle: String(localized: "Renew before the earliest signing deadline"), symbol: "arrow.triangle.2.circlepath"
                 ) {
                     Toggle("Auto-Refresh", isOn: $vm.autoRefresh).toggleStyle(.switch).labelsHidden()
                 }
@@ -248,7 +271,7 @@ public struct SideloadPaneView: View {
 
     private var targetDeviceRow: some View {
         let isExport = vm.signingMode == .exportIpa
-        return QLSettingsRow(String(localized: "Target device"), subtitle: deviceSubtitle) {
+        return QLSettingsRow(String(localized: "Target device"), subtitle: deviceSubtitle, symbol: "iphone.gen3") {
             HStack(spacing: QLSpacing.sm) {
                 QLStatusDot(active: !isExport && isSelectedIOS)
                 Picker("Device", selection: $vm.selectedDeviceUDID) {
@@ -267,37 +290,39 @@ public struct SideloadPaneView: View {
     @ViewBuilder
     private var appleAccountRows: some View {
         QLSettingsDivider()
-        QLSettingsRow(String(localized: "Apple ID"), subtitle: accountSubtitle) {
-            HStack(spacing: QLSpacing.sm) {
-                Picker("Apple ID", selection: $vm.selectedAppleId) {
-                    if selectedAccount == nil {
-                        Text(vm.accounts.isEmpty
-                             ? String(localized: "No account added")
-                             : String(localized: "Choose an Apple ID")).tag(vm.selectedAppleId)
+        QLSettingsRow(String(localized: "Apple ID"), subtitle: accountSubtitle, symbol: "person.crop.circle") {
+            if vm.accounts.isEmpty {
+                Button("Add Apple ID", systemImage: "person.badge.plus", action: onShowAddAccount)
+            } else {
+                HStack(spacing: QLSpacing.sm) {
+                    Picker("Apple ID", selection: $vm.selectedAppleId) {
+                        if selectedAccount == nil {
+                            Text("Choose an Apple ID").tag(vm.selectedAppleId)
+                        }
+                        ForEach(vm.accounts) { Text(vm.redact($0.appleId)).tag(Optional($0.appleId)) }
                     }
-                    ForEach(vm.accounts) { Text(vm.redact($0.appleId)).tag(Optional($0.appleId)) }
-                }
-                .alignedMenuPicker()
+                    .alignedMenuPicker()
 
-                Button(action: onShowAddAccount) { QLIconView(.plus, size: QLIconSize.micro) }
-                    .accessibilityLabel("Add Apple ID")
-                    .help("Add Apple ID")
+                    Button(action: onShowAddAccount) { QLIconView(.plus, size: QLIconSize.micro) }
+                        .accessibilityLabel("Add Apple ID")
+                        .help("Add Apple ID")
 
-                Button { showAccountRemoval = true } label: {
-                    QLIconView(.minus, size: QLIconSize.micro)
-                }
-                .disabled(selectedAccount == nil || vm.isJobBusy)
-                .accessibilityLabel("Remove selected Apple ID")
-                .help("Remove selected Apple ID")
-                .confirmationDialog("Remove this Apple ID?", isPresented: $showAccountRemoval, presenting: selectedAccount) { account in
-                    Button("Sign Out and Keep Signing Keys") {
-                        Task { await vm.removeAccount(account.appleId, keepSigningKeys: true) }
+                    Button { showAccountRemoval = true } label: {
+                        QLIconView(.minus, size: QLIconSize.micro)
                     }
-                    Button("Remove Account and Signing Keys", role: .destructive) {
-                        Task { await vm.removeAccount(account.appleId, keepSigningKeys: false) }
+                    .disabled(selectedAccount == nil || vm.isJobBusy)
+                    .accessibilityLabel("Remove selected Apple ID")
+                    .help("Remove selected Apple ID")
+                    .confirmationDialog("Remove this Apple ID?", isPresented: $showAccountRemoval, presenting: selectedAccount) { account in
+                        Button("Sign Out and Keep Signing Keys") {
+                            Task { await vm.removeAccount(account.appleId, keepSigningKeys: true) }
+                        }
+                        Button("Remove Account and Signing Keys", role: .destructive) {
+                            Task { await vm.removeAccount(account.appleId, keepSigningKeys: false) }
+                        }
+                    } message: { _ in
+                        Text("Keep the signing keys if you plan to sign in again. Existing certificates still require their keys.")
                     }
-                } message: { _ in
-                    Text("Keep the signing keys if you plan to sign in again. Existing certificates still require their keys.")
                 }
             }
         }
@@ -333,14 +358,6 @@ public struct SideloadPaneView: View {
         vm.clearIPASelection()
     }
 
-    private func pickIPAFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            Task { await vm.inspectIPA(url: url) }
-        }
-    }
 }
 
 private extension View {
@@ -351,23 +368,29 @@ private extension View {
     }
 }
 
-private struct QLDropBayButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
+private struct PackageArtwork: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isDropTargeted: Bool
-    let isHovered: Bool
+    let highlighted: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        let accent = QLPalette.accent(for: colorScheme)
-        let bg: Color = isDropTargeted
-            ? accent.opacity(colorScheme == .dark ? 0.10 : 0.07)
-            : (configuration.isPressed ? QLPalette.activeSurface(for: colorScheme)
-                : (isHovered ? QLPalette.hoverSurface(for: colorScheme) : .clear))
-        configuration.label
-            .background(bg)
-            .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : QLMotion.quick, value: configuration.isPressed)
-            .animation(reduceMotion ? nil : QLMotion.quick, value: isHovered)
-            .animation(reduceMotion ? nil : QLMotion.quick, value: isDropTargeted)
+    var body: some View {
+        let file = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let ink = QLPalette.accent(for: scheme)
+        ZStack {
+            file.fill(ink.opacity(0.17)).rotationEffect(.degrees(-15)).offset(x: -9, y: 1)
+            file.fill(ink.opacity(0.30)).rotationEffect(.degrees(12)).offset(x: 8, y: -2)
+            file.fill(ink.gradient)
+                .overlay {
+                    VStack(spacing: 5) {
+                        Image(systemName: "shippingbox").font(.system(size: 25, weight: .medium))
+                        Text(verbatim: "IPA").font(.system(.caption, design: .rounded, weight: .bold)).tracking(1)
+                    }
+                    .foregroundStyle(QLPalette.cardSurface(for: scheme))
+                }
+                .offset(y: highlighted && !reduceMotion ? -4 : 0)
+        }
+        .frame(width: 54, height: 68)
+        .padding(.horizontal, 13)
+        .accessibilityHidden(true)
     }
 }

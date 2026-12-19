@@ -21,7 +21,7 @@ struct DaemonManagedAppDTO: Decodable, Sendable {
 }
 
 struct DaemonStatusSnapshot: Decodable, Sendable {
-    let autoRefreshEnabled: Bool; let refreshIntervalMinutes: Int?; let refreshWindowHours: Int
+    let autoRefreshEnabled: Bool; let refreshWindowHours: Int
     let dueConnectedCount: Int; let showMenuBarIcon: Bool?
     let privacyMode: Bool?
     let notificationsEnabled: Bool?
@@ -29,7 +29,7 @@ struct DaemonStatusSnapshot: Decodable, Sendable {
     let devices: [DaemonDeviceDTO]; let managedApps: [DaemonManagedAppDTO]
     enum CodingKeys: String, CodingKey {
         case devices; case autoRefreshEnabled = "auto_refresh_enabled"
-        case refreshIntervalMinutes = "refresh_interval_minutes"; case refreshWindowHours = "refresh_window_hours"
+        case refreshWindowHours = "refresh_window_hours"
         case dueConnectedCount = "due_connected_count"; case showMenuBarIcon = "show_menu_bar_icon"
         case managedApps = "managed_apps"
         case privacyMode = "privacy_mode"
@@ -227,8 +227,7 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if self.snapshot?.autoRefreshEnabled == false {
                     await self.waitForWake()
                 } else {
-                    let sleepSecs = self.nextPollIntervalSeconds()
-                    try? await Task.sleep(for: .seconds(sleepSecs))
+                    try? await Task.sleep(for: .seconds(300))
                 }
                 guard !Task.isCancelled else { break }
                 guard !self.isRefreshing else { continue }
@@ -243,22 +242,13 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func nextPollIntervalSeconds() -> Int {
-        if snapshot?.refreshIntervalMinutes == 1 {
-            return 30
-        }
-        // Auto-Refresh works against a multi-day expiry window (default 120 hours). A five-minute
-        // check is plenty and cuts idle wakeups and CLI process churn by 5x.
-        return 300
-    }
-
     @discardableResult
     private func fetchStatus() async -> Bool {
         statusRequest += 1
         let request = statusRequest
         let output = await runner.run(
             binaryPath: quantloadlydPath,
-            arguments: ["cli", "status", "--json"],
+            arguments: ["cli", "status", "--json", "--menu"],
             timeout: 20
         )
         guard request == statusRequest, !Task.isCancelled else { return false }

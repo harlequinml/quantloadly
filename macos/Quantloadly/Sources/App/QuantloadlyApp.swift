@@ -122,7 +122,8 @@ struct QuantloadlyApp: App {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
                 }
         }
-        .defaultSize(width: 880, height: 620)
+        .defaultSize(width: 960, height: 680)
+        .commands { WorkspaceMenu() }
 
         Settings {
             SettingsView(vm: vm)

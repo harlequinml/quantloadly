@@ -647,10 +647,10 @@ where
                     next = rx.recv() => next,
                 }
             };
-            let Some(line) = line else { break };
+            let Some(mut line) = line else { break };
+            line.push('\n');
             let write = async {
                 writer.write_all(line.as_bytes()).await?;
-                writer.write_all(b"\n").await?;
                 writer.flush().await
             };
             if !matches!(tokio::time::timeout(WRITE_TIMEOUT, write).await, Ok(Ok(()))) {

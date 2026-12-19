@@ -34,8 +34,8 @@ enum ViewModelProbe {
         let model = AppViewModel(pendingJobFile: pendingJobFile)
         defer { model.shutdown() }
         await model.bootstrap()
-        guard model.errorBanner == nil, model.settings.refreshIntervalMinutes == 37,
-              model.settings.refreshWindowHours == 120,
+        guard model.errorBanner == nil, model.settings.refreshThresholdOptions.count == 20,
+              model.settings.refreshWindowHours == 36,
               model.signingMode == .appleIdSideload, model.profileStatus?.profileVersion == 1 else {
             throw BehaviorMismatch("Bootstrap did not load expected settings and profile")
         }

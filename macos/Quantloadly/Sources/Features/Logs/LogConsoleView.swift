@@ -31,10 +31,12 @@ public struct LogConsoleView: View {
     public var body: some View {
         Group {
             if isFullPane {
-                consoleContent
-                    .qlCard(padding: 0, radius: QLRadius.card)
-                    .padding(.horizontal, QLSpacing.xl)
-                    .padding(.vertical, QLSpacing.lg)
+                GeometryReader { area in
+                    consoleContent
+                        .frame(width: area.size.width, height: area.size.height)
+                }
+                .qlCard(padding: 0, radius: QLRadius.card)
+                .padding(QLSpacing.xl)
             } else {
                 consoleContent
             }
@@ -45,6 +47,7 @@ public struct LogConsoleView: View {
         let lines = filteredLogs
         return VStack(spacing: 0) {
             consoleHeader(lines: lines)
+                .fixedSize(horizontal: false, vertical: true)
             QLHairline()
             consoleBody(lines: lines)
         }
@@ -118,23 +121,20 @@ public struct LogConsoleView: View {
     @ViewBuilder
     private func consoleBody(lines: [String]) -> some View {
         if lines.isEmpty {
-            VStack(spacing: QLSpacing.sm) {
-                QLEmptyIconWell(.console)
+            if isFullPane {
+                QLPlaceholder(
+                    symbol: vm.installLogs.isEmpty ? "terminal" : "magnifyingglass",
+                    title: vm.installLogs.isEmpty ? String(localized: "No log entries yet") : String(localized: "No matching log entries"),
+                    detail: vm.installLogs.isEmpty
+                        ? String(localized: "Open an IPA to see inspection, signing and installation details.")
+                        : String(localized: "Try a different filter or clear the search field.")
+                )
+                .frame(maxHeight: .infinity)
+            } else {
                 Text(vm.installLogs.isEmpty ? "No log entries yet" : "No matching log entries")
-                    .font(QLType.bodyMedium)
                     .foregroundStyle(.secondary)
-                if isFullPane && vm.installLogs.isEmpty {
-                    HStack(spacing: QLSpacing.xs) {
-                        QLKeycap("⌘L")
-                        Text("to toggle Console")
-                            .font(QLType.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, QLSpacing.xs)
-                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(QLSpacing.xl)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -142,7 +142,7 @@ public struct LogConsoleView: View {
                         ForEach(lines.indices, id: \.self) { index in
                             let line = lines[index]
                             Text(line)
-                                .font(QLType.captionMono)
+                                .font(.system(.callout, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(lineColor(for: line))
                                 .textSelection(.enabled)

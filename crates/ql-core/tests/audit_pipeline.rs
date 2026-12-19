@@ -609,6 +609,15 @@ async fn disabled_auto_refresh_does_not_discover_devices_or_touch_due_apps() {
 
 #[tokio::test]
 async fn refresh_losing_phone_after_discovery_never_starts_signing_either_app() {
+    check_refresh_disconnect(false).await;
+}
+
+#[tokio::test]
+async fn corrupt_retry_does_not_abort_forced_refresh_after_disconnect() {
+    check_refresh_disconnect(true).await;
+}
+
+async fn check_refresh_disconnect(corrupt_retry: bool) {
     let fixture = Fixture::new();
     let store = StateStore::open(&fixture.0.join("state.db")).unwrap();
     let path = fixture.0.join("unused.ipa");
@@ -620,6 +629,11 @@ async fn refresh_losing_phone_after_discovery_never_starts_signing_either_app() 
     other.original_bundle_id.push_str(".second");
     other.signed_bundle_id.push_str(".second");
     store.upsert_managed_app(&other).unwrap();
+    if corrupt_retry {
+        store
+            .set_setting(&format!("refresh_retry:{}", app.id), &"invalid")
+            .unwrap();
+    }
     let device = Device::default();
     device.state.lock().unwrap().transport = Some(ConnectionKind::Wifi);
     let settings = AppSettings::default();

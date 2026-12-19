@@ -99,7 +99,7 @@ public struct QLIconButton: View {
     public init(
         icon: QLIcon,
         size: CGFloat = QLIconSize.micro,
-        dimension: CGFloat = 24,
+        dimension: CGFloat = 28,
         isDestructive: Bool = false,
         help: String,
         action: @escaping () -> Void
@@ -323,5 +323,29 @@ public struct QLLifespanBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Certificate validity")
         .accessibilityValue("\(Int((clamped * 100).rounded())) percent remaining")
+    }
+}
+
+struct QLPlaceholder: View {
+    @Environment(\.colorScheme) private var scheme
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: QLSpacing.sm) {
+            Image(systemName: symbol)
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(QLPalette.accent(for: scheme))
+                .padding(.bottom, QLSpacing.xs)
+                .accessibilityHidden(true)
+            Text(title).font(QLType.sheetTitle).foregroundStyle(QLPalette.heading(scheme))
+            Text(detail).foregroundStyle(QLPalette.detail(scheme))
+                .frame(maxWidth: 350)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(QLSpacing.lg)
+        .frame(maxWidth: .infinity)
     }
 }

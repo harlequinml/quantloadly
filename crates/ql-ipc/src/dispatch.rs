@@ -725,8 +725,12 @@ pub(super) async fn dispatch_request(
         }
         "apps.list" => {
             let store = Arc::clone(&state.store);
-            match run_blocking(move || refresh::inventory(&store)).await {
-                Ok(value) => Some(ok_response(id, value)),
+            let response_id = id.clone();
+            match run_blocking(move || refresh::inventory(&store, response_id)).await {
+                Ok(encoded) => {
+                    let _ = tx.send(encoded).await;
+                    None
+                }
                 Err(err) => Some(domain_error_response(id, -32030, err)),
             }
         }

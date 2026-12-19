@@ -17,6 +17,7 @@ test-rpc = []
 
 [dependencies]
 base64.workspace = true
+chrono.workspace = true
 libc.workspace = true
 ql-anisette = { path = "../ql-anisette" }
 ql-apple = { path = "../ql-apple" }

@@ -25,7 +25,7 @@ extension DevicesAndAppsView {
                 .frame(width: 36, height: 36)
             }
         }
-        .task(id: bundleId) { await vm.loadIcon(bundleId: bundleId) }
+        .task(id: [bundleId, app.lastRefreshedAt ?? ""]) { await vm.loadIcon(bundleId: bundleId) }
     }
 
     struct HoverRow<Content: View>: View {

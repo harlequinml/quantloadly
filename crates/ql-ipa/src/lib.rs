@@ -55,6 +55,14 @@ pub fn analyze_app_bundle(
     app_dir: &Path,
     ignore_preflight_errors: bool,
 ) -> Result<PreflightReport, QlError> {
+    analyze_bundle(app_dir, ignore_preflight_errors, false)
+}
+
+fn analyze_bundle(
+    app_dir: &Path,
+    ignore_preflight_errors: bool,
+    private_inspection: bool,
+) -> Result<PreflightReport, QlError> {
     let info_path = app_dir.join("Info.plist");
     let info_val = Value::from_file(&info_path).map_err(|e| {
         QlError::new(
@@ -104,10 +112,10 @@ pub fn analyze_app_bundle(
     let mut app_groups = Vec::new();
 
     if let Some(bin_path) = bundle_executable_path(app_dir, executable)?
-        && let Ok(bytes) = std::fs::read(&bin_path)
+        && let Some(bytes) = archive::Binary::read(&bin_path, private_inspection)
     {
-        inspect_macho_bytes(&bytes, &mut architectures, &mut is_encrypted)?;
-        app_groups = signed_app_groups(&bytes);
+        inspect_macho_bytes(bytes.as_ref(), &mut architectures, &mut is_encrypted)?;
+        app_groups = signed_app_groups(bytes.as_ref());
     }
 
     let has_arm64 = architectures.iter().any(|a| a == "arm64");
@@ -128,7 +136,7 @@ pub fn analyze_app_bundle(
         }
     }
 
-    let plugins = discover_plugins(app_dir);
+    let plugins = discover_plugins_in(app_dir, private_inspection);
     let app_ids_required = 1 + plugins.len();
     let icon_base64 = extract_app_icon_base64(app_dir, dict);
 
@@ -328,7 +336,7 @@ fn record_macho_slice(
 const MAX_GROUP_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 const ENTITLEMENTS_KEY: &str = "com.apple.security.application-groups";
 
-fn bundle_app_groups(bundle: &Path) -> Vec<String> {
+fn bundle_app_groups(bundle: &Path, private_inspection: bool) -> Vec<String> {
     let executable = Value::from_file(bundle.join("Info.plist"))
         .ok()
         .and_then(|value| {
@@ -349,8 +357,8 @@ fn bundle_app_groups(bundle: &Path) -> Vec<String> {
     {
         return Vec::new();
     }
-    std::fs::read(path)
-        .map(|bytes| signed_app_groups(&bytes))
+    archive::Binary::read(&path, private_inspection)
+        .map(|bytes| signed_app_groups(bytes.as_ref()))
         .unwrap_or_default()
 }
 
@@ -447,6 +455,10 @@ fn slice_app_groups(slice: &[u8]) -> Vec<String> {
 }
 
 fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
+    discover_plugins_in(app_dir, false)
+}
+
+fn discover_plugins_in(app_dir: &Path, private_inspection: bool) -> Vec<PluginInfo> {
     let mut plugins = Vec::new();
     for subtree in ["PlugIns", "Watch", "Extensions", "AppClips"] {
         let root = app_dir.join(subtree);
@@ -480,7 +492,7 @@ fn discover_plugins(app_dir: &Path) -> Vec<PluginInfo> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_default();
-            let app_groups = bundle_app_groups(path);
+            let app_groups = bundle_app_groups(path, private_inspection);
             plugins.push(PluginInfo {
                 name,
                 bundle_id,

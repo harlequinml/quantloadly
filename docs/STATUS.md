@@ -2,7 +2,13 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.1.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+[**v1.2.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.0) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+
+## Version 1.2.0
+
+The macOS app groups settings by task and supports opening an IPA with ⌘O. Auto-Refresh uses the earliest verified expiry, with a default window of 120 hours. The menu offers six-hour steps down to 6 hours. Existing minute schedules are ignored. The database remains at schema 3. See the [release notes](release-notes/v1.2.0.md).
+
+The [scheduler](auto-refresh-2026-12-20.md), [performance](performance-2026-12-20.md) and [resource](resources-2026-12-20.md) reports describe intermediate development builds based on 1.1.0. They measure specific workloads. Battery life on a real installation depends on usage and device connectivity.
 
 ## Version 1.1.0
 
@@ -46,6 +52,10 @@ Version 1.1.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.0
+
+On 2026-12-20 the 1.2.0 release tree passed local verification on macOS 27.3 arm64 with Xcode 27.3 and Rust 1.100.1: 219 Rust tests (two ignored: the live Wi-Fi test and the manual scheduler benchmark), 22 Swift tests, and 16 Release bundle, DMG and PKG smoke checks. SwiftLint strict reported no violations. Cargo Deny passed (`advisories ok, bans ok, licenses ok, sources ok`). Compiling the six parser fuzz targets (`fuzz/Cargo.toml --locked --bins`), `ql-store --features keychain`, `shellcheck scripts/*.sh`, `gitleaks`, and catalog/error/license checks (514 Russian catalog entries, 45 error codes, 18 documented crate versions) also passed. A full `just ci` rerun after updating `fuzz/Cargo.lock` was skipped. Signing and installing with live Apple accounts, physical devices, Auto-Refresh across a reboot, and VoiceOver were not manually verified on this build; see the [manual verification matrix](manual-tests.md).
 
 ## Local verification of 1.1.0
 

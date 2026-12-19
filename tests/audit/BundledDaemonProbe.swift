@@ -23,8 +23,8 @@ enum BundledDaemonProbe {
     static func run() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count == 5,
-              let interval = Int(arguments[4]) else {
-            throw ProbeFailure("Expected daemon path, private home, operation and test interval")
+              let threshold = Int(arguments[4]) else {
+            throw ProbeFailure("Expected daemon path, private home, operation and test threshold")
         }
         let parent = ProcessInfo.processInfo.environment
         guard let parentHome = parent["HOME"], let parentTemp = parent["TMPDIR"] else {
@@ -56,11 +56,11 @@ enum BundledDaemonProbe {
                 guard settings.refreshWindowHours == 120 else {
                     throw ProbeFailure("Expected default refresh threshold of 120 hours")
                 }
-                settings.refreshIntervalMinutes = interval
+                settings.refreshWindowHours = threshold
                 try await client.setSettings(settings)
             }
             let saved = try await client.getSettings()
-            guard saved.refreshIntervalMinutes == interval, saved.refreshWindowHours == 120 else {
+            guard saved.refreshWindowHours == threshold else {
                 throw ProbeFailure("Unexpected persisted settings marker")
             }
             print("protocol=\(hello.protocolVersion) transport=\(hello.transport) version=\(hello.version)")

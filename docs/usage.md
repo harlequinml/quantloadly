@@ -28,7 +28,9 @@ For apps installed with 1.0.0, Quantloadly reads an existing managed-app record,
 
 Enable **Settings → Auto-Refresh → Enable Auto-Refresh** and keep refresh enabled for the managed app. Use **Register** in Settings if the background services are inactive. Approve them under **System Settings → General → Login Items** if macOS requests approval. The helper can check eligible apps after you close the GUI. The target device must be reachable when a refresh runs.
 
-Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks periodically and requires a connected device. The one-minute interval is under Diagnostics. Alerts are off by default. Login registration, helper process, icon visibility and scheduling have separate controls.
+Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks every five minutes while enabled and requires a reachable device. Alerts are off by default.
+
+Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Version 1.2.0 keeps your threshold and ignores old minute schedules, including the diagnostic override. Use **Refresh all** for a manual attempt.
 
 ## CLI
 
@@ -74,14 +76,14 @@ Quantloadly keeps its SQLite database, vault, managed app inputs, logs, and sock
 
 ## Restore the database
 
-Version 1.1.0 upgrades the database schema from 2 to 3 on first start. Before the upgrade it writes a checked copy, `state.db.schema2-<time>.bak`, in `~/Library/Application Support/Quantloadly`. If the upgrade fails, the database is left unchanged and the error is shown.
+Version 1.1.0 or later upgrades the database schema from 2 to 3 on first start. Before the upgrade it writes a checked copy, `state.db.schema2-<time>.bak`, in `~/Library/Application Support/Quantloadly`. If the upgrade fails, the database is left unchanged and the error is shown.
 
 To go back to the saved copy, for example before reinstalling 1.0.1:
 
 1. In Settings, select **Unregister**, then quit Quantloadly. Check that no `quantloadlyd` process is running.
 2. In `~/Library/Application Support/Quantloadly`, move `state.db`, `state.db-wal` and `state.db-shm` to a separate folder. Do not delete them until the restored state works.
 3. Copy the chosen `.bak` file to `state.db`.
-4. Start the version that matches the copy. 1.0.1 opens a schema 2 copy; 1.1.0 upgrades it again.
+4. Start the version that matches the copy. 1.0.1 opens a schema 2 copy; 1.1.0 or later upgrades it again.
 
 Earlier versions refuse a schema 3 database instead of changing it.
 

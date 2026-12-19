@@ -36,6 +36,7 @@ lint-swift:
 build-app: build-rust
     cd macos/Quantloadly && xcodegen generate --spec project.yml
     xcodebuild -project macos/Quantloadly/Quantloadly.xcodeproj -scheme Quantloadly -configuration Debug -arch arm64 -derivedDataPath macos/Quantloadly/build CODE_SIGNING_ALLOWED=NO build
+    python3 scripts/third-party-notices.py > macos/Quantloadly/build/Build/Products/Debug/Quantloadly.app/Contents/Resources/ThirdPartyNotices.txt
     codesign --force --sign - macos/Quantloadly/build/Build/Products/Debug/Quantloadly.app/Contents/MacOS/quantloadlyd
     codesign --force --sign - macos/Quantloadly/build/Build/Products/Debug/Quantloadly.app/Contents/Helpers/QuantloadlyDaemon.app/Contents/MacOS/QuantloadlyDaemon
     codesign --force --sign - macos/Quantloadly/build/Build/Products/Debug/Quantloadly.app/Contents/Helpers/QuantloadlyDaemon.app

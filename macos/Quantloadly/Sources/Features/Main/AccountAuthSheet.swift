@@ -158,7 +158,7 @@ public struct AccountAuthSheet: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .buttonStyle(.qlPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(appleId.isEmpty || password.isEmpty || vm.isAuthenticating || !vm.settings.remoteConsentAccepted)
         }
     }
@@ -288,7 +288,7 @@ public struct AccountAuthSheet: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .buttonStyle(.qlPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines).count != 6
                 || vm.isAuthenticating || (vm.pending2FAMethod == "sms" && vm.selectedPhoneId == nil))
         }

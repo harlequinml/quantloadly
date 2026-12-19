@@ -102,13 +102,15 @@ enum CliCommand {
         /// Output JSON instead of human-readable text.
         #[arg(long)]
         json: bool,
+        /// Omit saved recipes for the bundled menu helper.
+        #[arg(long, requires = "json", hide = true)]
+        menu: bool,
     },
 }
 
 #[derive(serde::Serialize)]
 struct DaemonStatusOutput {
     auto_refresh_enabled: bool,
-    refresh_interval_minutes: Option<i64>,
     refresh_window_hours: i64,
     due_connected_count: usize,
     show_menu_bar_icon: bool,
@@ -432,16 +434,19 @@ async fn async_main() -> Result<()> {
                         println!("The vault opens on this Mac. Nothing was changed.");
                     }
                 }
-                CliCommand::Status { json } => {
+                CliCommand::Status { json, menu } => {
                     let store = ql_store::StateStore::open_default()?;
                     let settings: ql_core::AppSettings =
                         store.get_setting("app_settings")?.unwrap_or_default();
                     let local_udid = ql_device::local_mac::local_mac_udid();
-                    let mut managed_apps: Vec<ql_store::ManagedAppRecord> = store
-                        .list_managed_apps()?
-                        .into_iter()
-                        .filter(|a| local_udid.as_deref() != Some(a.device_udid.as_str()))
-                        .collect();
+                    let mut managed_apps = if menu {
+                        store.menu_apps()?
+                    } else {
+                        store.list_managed_apps()?
+                    };
+                    if let Some(local) = local_udid {
+                        managed_apps.retain(|app| !local.eq_ignore_ascii_case(&app.device_udid));
+                    }
                     for app in &mut managed_apps {
                         if store.install_pending(app)? {
                             app.status = "pending".into();
@@ -450,22 +455,21 @@ async fn async_main() -> Result<()> {
                     let discovered = svc.list_devices().await;
                     let device_discovery_failed = discovered.is_err();
                     let devices = discovered.unwrap_or_default();
-                    let due_connected_count = if settings.auto_refresh_enabled {
-                        ql_core::AutoRefreshScheduler::apps_due_for_refresh_with_interval(
-                            &store,
-                            chrono::Utc::now(),
-                            settings.refresh_window_hours,
-                            settings.refresh_interval_minutes,
-                        )?
-                        .into_iter()
-                        .filter(|app| devices.iter().any(|d| d.udid == app.device_udid))
-                        .count()
-                    } else {
-                        0
-                    };
+                    let due_connected_count =
+                        if settings.auto_refresh_enabled && !devices.is_empty() {
+                            ql_core::AutoRefreshScheduler::apps_due_for_refresh(
+                                &store,
+                                chrono::Utc::now(),
+                                settings.refresh_window_hours,
+                            )?
+                            .into_iter()
+                            .filter(|app| devices.iter().any(|d| d.udid == app.device_udid))
+                            .count()
+                        } else {
+                            0
+                        };
                     let out = DaemonStatusOutput {
                         auto_refresh_enabled: settings.auto_refresh_enabled,
-                        refresh_interval_minutes: settings.refresh_interval_minutes,
                         refresh_window_hours: settings.refresh_window_hours,
                         due_connected_count,
                         show_menu_bar_icon: settings.show_menu_bar_icon,
@@ -484,7 +488,11 @@ async fn async_main() -> Result<()> {
                         device_discovery_failed,
                     };
                     if json {
-                        println!("{}", serde_json::to_string(&out)?);
+                        use std::io::Write;
+                        let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
+                        serde_json::to_writer(&mut stdout, &out)?;
+                        writeln!(stdout)?;
+                        stdout.flush()?;
                     } else {
                         println!(
                             "auto_refresh={} devices={} managed_apps={} due_connected={}",

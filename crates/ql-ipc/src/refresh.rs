@@ -1,39 +1,106 @@
 //! Auto-Refresh admission and GUI inventory.
 use super::*;
 
-pub(super) fn inventory(store: &ql_store::StateStore) -> Result<Value, QlError> {
+#[derive(Serialize)]
+struct AppRow<'a> {
+    id: &'a str,
+    device_udid: &'a str,
+    apple_id: &'a str,
+    team_id: &'a str,
+    original_bundle_id: &'a str,
+    signed_bundle_id: &'a str,
+    app_name: &'a str,
+    signing_mode: &'a str,
+    cert_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    profile_expires_at: chrono::DateTime<chrono::Utc>,
+    auto_refresh: bool,
+    last_refreshed_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_error: Option<&'a str>,
+    status: &'a str,
+    effective_expiry: chrono::DateTime<chrono::Utc>,
+    next_refresh: Option<chrono::DateTime<chrono::Utc>>,
+    cache_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct Inventory<'a> {
+    apps: Vec<AppRow<'a>>,
+    installations: Vec<ql_store::Installation>,
+    history: Vec<ql_store::HistoryEntry>,
+}
+
+#[derive(Serialize)]
+struct InventoryResponse<'a> {
+    jsonrpc: &'static str,
+    id: Value,
+    result: Inventory<'a>,
+}
+
+pub(super) fn inventory(store: &ql_store::StateStore, id: Value) -> Result<String, QlError> {
     let local = ql_device::local_mac::local_mac_udid();
     let settings = load_settings(store)?;
-    let mut apps = vec![];
+    let records = store.list_managed_apps()?;
+    let mut apps = Vec::with_capacity(records.len());
     let mut installed = store.installations()?;
-    for app in store.list_managed_apps()? {
-        if local.as_deref() == Some(&app.device_udid) {
+    let mut known: std::collections::HashSet<_> = installed
+        .iter()
+        .filter(|i| i.team_id.is_some())
+        .map(|i| (i.device_udid.as_str(), i.signed_bundle_id.as_str()))
+        .collect();
+    let mut legacy = Vec::new();
+    for app in &records {
+        if local
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&app.device_udid))
+        {
             continue;
         }
-        let mut row = json!(app);
-        // Paths and recipes stay local to the daemon.
-        if let Some(fields) = row.as_object_mut() {
-            fields.remove("recipe_json");
-            fields.remove("ipa_storage_path");
+        if known.insert((&app.device_udid, &app.signed_bundle_id)) {
+            legacy.push(ql_core::from_managed(app));
         }
-        row["effective_expiry"] = json!(app.expires_at());
-        row["next_refresh"] = json!(ql_core::next_refresh(store, &app, &settings)?);
-        row["cache_bytes"] = json!(ql_core::cached_bytes(&app));
-        if store.install_pending(&app)? {
-            row["status"] = json!("pending");
-            row["last_error"] =
-                json!("Check the installed version on your device before replacing the saved IPA.");
-        }
-        if !installed.iter().any(|i| {
-            i.device_udid == app.device_udid
-                && i.signed_bundle_id == app.signed_bundle_id
-                && i.team_id.is_some()
-        }) {
-            installed.push(ql_core::from_managed(&app));
-        }
-        apps.push(row);
+        let pending = store.install_pending(app)?;
+        let next = match ql_core::next_refresh_for_inventory(store, app, &settings, pending) {
+            Ok(next) => next,
+            Err(err) if err.code == ErrorCode::ConfigInvalid => None,
+            Err(err) => return Err(err),
+        };
+        // Only project public fields. Never copy the recipe or private cache path into JSON.
+        apps.push(AppRow {
+            id: &app.id,
+            device_udid: &app.device_udid,
+            apple_id: &app.apple_id,
+            team_id: &app.team_id,
+            original_bundle_id: &app.original_bundle_id,
+            signed_bundle_id: &app.signed_bundle_id,
+            app_name: &app.app_name,
+            signing_mode: &app.signing_mode,
+            cert_expires_at: app.cert_expires_at,
+            profile_expires_at: app.profile_expires_at,
+            auto_refresh: app.auto_refresh,
+            last_refreshed_at: app.last_refreshed_at,
+            last_error: if pending {
+                Some("Check the installed version on your device before replacing the saved IPA.")
+            } else {
+                app.last_error.as_deref()
+            },
+            status: if pending { "pending" } else { &app.status },
+            effective_expiry: app.expires_at(),
+            next_refresh: next,
+            cache_bytes: ql_core::cached_bytes(app),
+        });
     }
-    Ok(json!({"apps":apps,"installations":installed,"history":store.history()?}))
+    installed.extend(legacy);
+    let response = InventoryResponse {
+        jsonrpc: "2.0",
+        id,
+        result: Inventory {
+            apps,
+            installations: installed,
+            history: store.history()?,
+        },
+    };
+    serde_json::to_string(&response)
+        .map_err(|e| QlError::new(ErrorCode::Internal, e.to_string(), false))
 }
 
 pub(super) async fn start(

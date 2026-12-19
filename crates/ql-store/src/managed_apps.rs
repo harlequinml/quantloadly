@@ -186,17 +186,36 @@ impl StateStore {
     }
 
     pub fn list_managed_apps(&self) -> Result<Vec<ManagedAppRecord>, QlError> {
+        self.query_apps(false, true)
+    }
+
+    pub fn refresh_candidates(&self) -> Result<Vec<ManagedAppRecord>, QlError> {
+        self.query_apps(true, true)
+    }
+
+    /// Menu snapshots never read or transmit saved patch recipes.
+    pub fn menu_apps(&self) -> Result<Vec<ManagedAppRecord>, QlError> {
+        self.query_apps(false, false)
+    }
+
+    fn query_apps(
+        &self,
+        refresh_only: bool,
+        include_recipe: bool,
+    ) -> Result<Vec<ManagedAppRecord>, QlError> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, device_udid, apple_id, team_id, original_bundle_id, signed_bundle_id,
-                        app_name, ipa_storage_path, recipe_json, signing_mode, cert_expires_at,
+                        app_name, ipa_storage_path, CASE WHEN ?2 THEN recipe_json ELSE '' END,
+                        signing_mode, cert_expires_at,
                         profile_expires_at, auto_refresh, last_refreshed_at, last_error, status
-                 FROM managed_apps ORDER BY profile_expires_at ASC",
+                 FROM managed_apps WHERE NOT ?1 OR (auto_refresh != 0 AND status = 'active')
+                 ORDER BY profile_expires_at ASC",
             )
             .map_err(map_sql_err)?;
         let rows = stmt
-            .query_map([], parse_managed_app_row)
+            .query_map([refresh_only, include_recipe], parse_managed_app_row)
             .map_err(map_sql_err)?;
 
         let mut out = Vec::new();

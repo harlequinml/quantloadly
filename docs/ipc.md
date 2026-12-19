@@ -37,3 +37,7 @@ For device installation, use `pkcs12` with both `p12_path` and `mobileprovision_
 - `apps.list` returns `apps`, `installations` and the last 100 `history` entries. Managed rows include `effective_expiry`, `next_refresh`, and `cache_bytes`. Input paths and recipes remain in the daemon. Removing managed inputs preserves the signing identity.
 - `refresh.now` accepts a managed `app_id` and `force`. A no-op returns `started=false` and `waiting_for_device`. The terminal message counts refreshed, failed and skipped apps. A concurrent run may report `DEVICE_BUSY` asynchronously through job status. A pending or replaced source cannot be forced. The CLI reports a failure if any app failed. Skipped devices alone do not cause a nonzero exit.
 - The helper reads `privacy_mode`, `notifications_enabled` and each row's `effective_expiry` from CLI status. Notifications default to off.
+
+## Auto-Refresh settings in 1.2.0
+
+Use `refresh_window_hours` (default 120) in application settings. The GUI offers 120, 114, …, 6 hours. Older `refresh_interval_minutes` inputs are ignored. Settings and CLI status responses omit that field. The expiry window and retry rules apply to scheduled work. Manual refresh remains available.

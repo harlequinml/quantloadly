@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 
 extension AppViewModel {
     public var signingSummary: String {
@@ -70,9 +71,17 @@ extension AppViewModel {
         }
         let path = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Quantloadly/icons/\(String(sanitized)).png")
-        let data = await Task.detached(priority: .utility) { try? Data(contentsOf: path) }.value
-        guard !Task.isCancelled, cachedIcons[bundleId] == nil, let data, let image = NSImage(data: data) else { return }
-        cachedIcons[bundleId] = image
+        let thumbnail = await Task.detached(priority: .utility) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithURL(path as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 108
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }.value
+        guard !Task.isCancelled, cachedIcons[bundleId] == nil, let thumbnail,
+              managedApps.contains(where: { ($0.originalBundleId ?? $0.signedBundleId) == bundleId }) else { return }
+        cachedIcons[bundleId] = NSImage(cgImage: thumbnail, size: .zero)
     }
 
     func clearIPASelection() {
@@ -94,7 +103,7 @@ extension AppViewModel {
         currentAppIcon = nil
         errorBanner = nil
         do {
-            let report = try await client.inspectIPA(
+            var report = try await client.inspectIPA(
                 path: url.path,
                 ignorePreflight: settings.ignorePreflightErrors
             )
@@ -111,17 +120,17 @@ extension AppViewModel {
                 autoRefresh = true
                 navigateToInstall = true
             }
+            let icon = report.takeIcon()
             self.preflight = report
             showReuseEdits = previousEdits?.source == report.bundleId
             if !showReuseEdits { previousEdits = nil }
             if let team = updateIdentity?.teamId, developerTeams.contains(where: { $0.id == team }) {
                 selectedTeamID = team
             }
-            if let b64 = report.iconBase64,
+            if let b64 = icon,
                let data = Data(base64Encoded: b64),
                let img = NSImage(data: data) {
                 self.currentAppIcon = img
-                self.cachedIcons[report.bundleId] = img
             }
             appendLog("Inspected \(report.displayName) (\(report.bundleId))")
         } catch {

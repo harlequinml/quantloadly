@@ -30,7 +30,7 @@ An update reuses the identity recorded for the installed app: original and signe
 ## Auto-Refresh
 
 1. The helper checks every 300 seconds while Auto-Refresh is on, and does nothing while it is globally off.
-2. An app is due when Auto-Refresh is on for it, its status is active, no install result is pending, any retry delay has passed, it was not refreshed in the last 12 hours, and its earliest certificate or profile expiry falls within the refresh window (120 hours by default). Apps on one device are refreshed one at a time.
+2. An app is due when Auto-Refresh is on for it, its status is active, no install result is pending, any retry delay has passed, it was not refreshed in the last 12 hours, and its earliest certificate or profile expiry falls within the refresh window (6–120 hours in six-hour steps, default 120). Apps on one device are refreshed one at a time.
 3. The daemon checks that the device is reachable for up to 8 seconds before it prepares the app, then rebuilds the IPA from the saved inputs with the same identifiers.
 4. If the device drops after packaging, the daemon allows up to 30 seconds to reconnect before transfer. When a device is reachable over both USB and Wi-Fi, USB is used.
 5. After transfer starts, only a verdict from the device installer counts as a failure. Any other interruption marks the result unknown, and automatic retries stop until the user checks the device.

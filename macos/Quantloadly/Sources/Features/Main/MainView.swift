@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 public struct MainView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -18,29 +17,33 @@ public struct MainView: View {
     public var body: some View {
         Group {
             if #available(macOS 26.0, *) {
-                GeometryReader { content in
-                    // Size the split view to the content area below the floating window toolbar.
-                    splitView.frame(width: content.size.width, height: content.size.height, alignment: .topLeading)
+                GeometryReader { area in
+                    splitView.frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
                 }
             } else {
                 splitView
             }
         }
-        .frame(minWidth: 780, idealWidth: 880, minHeight: 540, idealHeight: 620)
+        .frame(minWidth: 780, idealWidth: 960, minHeight: 540, idealHeight: 680)
     }
 
     private var splitView: some View {
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 236)
+                .navigationSplitViewColumnWidth(min: 186, ideal: 214, max: 250)
         } detail: {
             detailContent
                 .navigationTitle(selectedPane.title)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar { mainToolbar }
-        .toolbarBackground(.visible, for: .windowToolbar)
-        .background { paneShortcutButtons }
+        .focusedSceneValue(\.workspaceCommands, WorkspaceCommands(
+            select: { selectedPane = $0 },
+            open: { choosePackage() },
+            refresh: { Task { await vm.refreshAll() } },
+            toggleConsole: toggleConsole,
+            privacy: Binding(get: { vm.isPrivacyMode }, set: { _ in togglePrivacy() })
+        ))
         .onChange(of: selectedPane) { _, newPane in
             if newPane != .console { lastNonConsolePane = newPane }
         }
@@ -69,14 +72,10 @@ public struct MainView: View {
         }
     }
 
-    private var paneShortcutButtons: some View {
-        ZStack {
-            Button("") { selectedPane = .sideload }.keyboardShortcut("1", modifiers: .command)
-            Button("") { selectedPane = .devices }.keyboardShortcut("2", modifiers: .command)
-            Button("") { selectedPane = .settings }.keyboardShortcut("3", modifiers: .command)
-            Button("") { selectedPane = .console }.keyboardShortcut("4", modifiers: .command)
-        }
-        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    private func choosePackage() {
+        guard let url = IPAChooser.open() else { return }
+        selectedPane = .sideload
+        Task { await vm.inspectIPA(url: url) }
     }
 
     @ViewBuilder
@@ -86,9 +85,9 @@ public struct MainView: View {
             deviceStatusText(name, suffix: QLFormat.connectionLabel(dev.connection))
         } else if let iosDev = vm.devices.first(where: { $0.connection != "local_mac" }) {
             let name = vm.redactDeviceName(iosDev.name, productType: iosDev.productType, connection: iosDev.connection)
-            deviceStatusText(name, suffix: "Connected")
+            deviceStatusText(name, suffix: QLFormat.connectionLabel(iosDev.connection))
         } else {
-            Text("No device connected").lineLimit(1)
+            Text("No device connected").lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -100,23 +99,15 @@ public struct MainView: View {
     }
 
     private var sidebarContent: some View {
-        List(SidebarPane.allCases, selection: $selectedPane) { pane in
-            HStack(spacing: QLSpacing.sm) {
-                QLSidebarIcon(icon: pane.icon, isSelected: selectedPane == pane)
-                Text(pane.title)
-                    .font(QLType.body)
-                Spacer()
-                if pane == .devices && !vm.managedApps.isEmpty {
-                    Text("\(vm.managedApps.count)")
-                        .font(QLType.mono)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                } else if pane == .console && vm.activeJobId != nil {
-                    QLStatusDot(active: true)
-                }
+        List(selection: $selectedPane) {
+            Section("Workspace") {
+                sidebarItem(.sideload)
+                sidebarItem(.devices)
             }
-            .padding(.vertical, 2)
-            .tag(pane)
+            Section("Tools") {
+                sidebarItem(.settings)
+                sidebarItem(.console)
+            }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -124,24 +115,35 @@ public struct MainView: View {
         }
     }
 
-    private var sidebarStatusFooter: some View {
-        VStack(spacing: 0) {
-            QLHairline()
-            HStack(spacing: QLSpacing.sm) {
-                QLStatusDot(active: vm.hasConnectedIOSDevice)
-                sidebarDeviceText
-                    .font(QLType.meta)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, QLSpacing.lg)
-            .padding(.vertical, QLSpacing.md)
+    private func sidebarItem(_ pane: SidebarPane) -> some View {
+        Label {
+            Text(pane.title).lineLimit(2)
+        } icon: {
+            Image(systemName: pane.icon.symbol)
         }
+        .badge(pane == .devices ? vm.managedApps.count : 0)
+        .padding(.vertical, 3)
+        .tag(pane)
+    }
+
+    private var sidebarStatusFooter: some View {
+        HStack(spacing: QLSpacing.sm) {
+            Image(systemName: vm.hasConnectedIOSDevice ? "iphone.gen3" : "cable.connector")
+                .foregroundStyle(vm.hasConnectedIOSDevice ? QLPalette.toneColor(.positive, for: colorScheme) : Color.secondary)
+                .font(.title3)
+                .accessibilityHidden(true)
+            sidebarDeviceText.font(.callout).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(QLSpacing.md)
+        .background(QLPalette.raisedSurface(for: colorScheme), in: RoundedRectangle(cornerRadius: 12))
+        .padding(QLSpacing.sm)
     }
 
     private var detailContent: some View {
         selectedDetailPane
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
             .safeAreaInset(edge: .top, spacing: 0) { globalNoticeStrip }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomDetailBar }
     }
@@ -154,10 +156,11 @@ public struct MainView: View {
                     vm: vm,
                     isDropTargeted: isDropTargeted,
                     onShowAddAccount: { showAddAccountSheet = true },
+                    onChoosePackage: choosePackage,
                     onOpenSettings: { selectedPane = .settings }
                 )
             case .devices:
-                DevicesAndAppsView(vm: vm, isEmbedded: true)
+                DevicesAndAppsView(vm: vm, isEmbedded: true, onChoosePackage: choosePackage)
             case .settings:
                 SettingsView(vm: vm, isEmbedded: true)
             case .console:
@@ -169,7 +172,7 @@ public struct MainView: View {
     @ViewBuilder
     private var bottomDetailBar: some View {
         let showConsole = selectedPane == .sideload && vm.showLogConsole
-        let showAction = selectedPane == .sideload || vm.activeJobId != nil
+        let showAction = (selectedPane == .sideload && vm.selectedIPAPath != nil) || vm.isJobBusy
         if showConsole || showAction {
             VStack(spacing: 0) {
                 if showConsole {
@@ -266,46 +269,42 @@ public struct MainView: View {
         )
     }
 
+    private func toggleConsole() {
+        withAnimation(reduceMotion ? nil : QLMotion.quick) {
+            if selectedPane == .sideload {
+                vm.showLogConsole.toggle()
+            } else if selectedPane == .console {
+                selectedPane = lastNonConsolePane
+            } else {
+                selectedPane = .console
+            }
+        }
+    }
+
+    private func togglePrivacy() {
+        vm.isPrivacyMode.toggle()
+        Task { await vm.saveSettings() }
+    }
+
     @ToolbarContentBuilder
     private var mainToolbar: some ToolbarContent {
         ToolbarItemGroup {
-            Button {
+            Button("Refresh devices", systemImage: "arrow.clockwise") {
                 Task { await vm.refreshAll() }
-            } label: {
-                QLIconView(.refresh, size: QLIconSize.regular)
             }
-            .accessibilityLabel("Refresh devices")
-            .keyboardShortcut("r", modifiers: .command)
             .help("Rescan connected devices (⌘R)")
-
-            Button {
-                withAnimation(reduceMotion ? nil : QLMotion.quick) {
-                    if selectedPane == .sideload {
-                        vm.showLogConsole.toggle()
-                    } else if selectedPane == .console {
-                        selectedPane = lastNonConsolePane
-                    } else {
-                        selectedPane = .console
-                    }
-                }
-            } label: {
-                let consoleActive = (vm.showLogConsole && selectedPane == .sideload) || selectedPane == .console
-                QLToolbarToggleLabel(icon: .console, isActive: consoleActive)
+            Toggle(isOn: Binding(
+                get: { (vm.showLogConsole && selectedPane == .sideload) || selectedPane == .console },
+                set: { _ in toggleConsole() }
+            )) {
+                Label("Console", systemImage: "terminal")
             }
-            .accessibilityLabel("Console")
-            .keyboardShortcut("l", modifiers: .command)
+            .toggleStyle(.button)
             .help("Toggle Console (⌘L)")
-
-            Button {
-                vm.isPrivacyMode.toggle()
-                Task { await vm.saveSettings() }
-            } label: {
-                QLToolbarToggleLabel(
-                    icon: vm.isPrivacyMode ? .eyeOff : .eye,
-                    isActive: vm.isPrivacyMode
-                )
+            Toggle(isOn: Binding(get: { vm.isPrivacyMode }, set: { _ in togglePrivacy() })) {
+                Label("Hide sensitive data", systemImage: vm.isPrivacyMode ? "eye.slash" : "eye")
             }
-            .accessibilityLabel("Hide sensitive data")
+            .toggleStyle(.button)
             .help("Mask Apple IDs, UDIDs, and personal paths")
         }
     }
@@ -315,7 +314,8 @@ public struct MainView: View {
             Text(readinessSummary)
                 .font(QLType.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(3)
+                .help(readinessSummary)
 
             Spacer()
 
@@ -330,7 +330,9 @@ public struct MainView: View {
                 Button(vm.signingMode == .exportIpa ? String(localized: "Export IPA") : vm.installButtonTitle) {
                     Task { await vm.startJob() }
                 }
-                .buttonStyle(.qlPrimary)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(
                     vm.selectedIPAPath == nil
@@ -350,9 +352,7 @@ public struct MainView: View {
         if vm.activeJobId != nil {
             return vm.progressMessage.isEmpty ? String(localized: "Working…") : vm.localizedProgress
         }
-        if vm.selectedIPAPath == nil {
-            return String(localized: "Select an .ipa package to begin")
-        }
+        if vm.preflight == nil { return String(localized: "Inspecting IPA…") }
         if let issue = vm.blockingIssue { return vm.redactDiagnostic(issue) }
         if vm.signingMode == .exportIpa {
             return vm.signingSummary

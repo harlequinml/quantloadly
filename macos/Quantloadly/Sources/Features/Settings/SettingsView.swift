@@ -6,8 +6,9 @@ public struct SettingsView: View {
     @Environment(\.colorScheme) var colorScheme
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
+    private enum Category: Hashable { case signing, refresh, services }
+    @State private var category: Category = .signing
     @State var helperRunning = false
-    @State var showDiagnostics = false
     @State var agentStatus = LaunchAgentManager.currentStatus()
     @State var helperStatus = LaunchAgentManager.helperStatus()
     @State var agentFeedback: String?
@@ -51,19 +52,37 @@ public struct SettingsView: View {
     }
 
     private var settingsScrollView: some View {
-        ScrollView {
-            QLSettingsContainer {
-                signingSection
-                anisetteSection
-                autoRefreshSection
-                uploadsSection
-                backgroundServicesSection
-                if let url = URL(string: "https://github.com/harlequinml/quantloadly/releases") {
-                    Link("View releases on GitHub", destination: url)
+        VStack(spacing: 0) {
+            Picker("Section", selection: $category) {
+                Text("Signing").tag(Category.signing)
+                Text("Auto-Refresh").tag(Category.refresh)
+                Text("Services").tag(Category.services)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .padding(.top, QLSpacing.md)
+            .padding(.bottom, QLSpacing.xs)
+
+            ScrollView {
+                QLSettingsContainer {
+                    switch category {
+                    case .signing:
+                        signingSection
+                        anisetteSection
+                    case .refresh:
+                        autoRefreshSection
+                    case .services:
+                        uploadsSection
+                        backgroundServicesSection
+                        if let url = URL(string: "https://github.com/harlequinml/quantloadly/releases") {
+                            Link("View releases on GitHub", destination: url)
+                        }
+                    }
                 }
             }
+            .id(category)
         }
-        .qlTopProgressiveBlur(height: 92)
     }
 
     func settingsBinding<Value>(_ keyPath: WritableKeyPath<AppSettingsDTO, Value>) -> Binding<Value> {

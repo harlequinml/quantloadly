@@ -17,7 +17,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 
 ## Download
 
-**Version `1.1.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
+**Version `1.2.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. Die App ist ad hoc signiert. DMG und PKG sind unsigniert und nicht von Apple notarisiert.
 
 ## Schnellstart
 
@@ -26,7 +26,7 @@ Quantloadly ist ein quelloffenes Sideloading-Tool für **Macs mit Apple-Chip und
 3. Melde dich mit einer Apple-ID an und bestätige die Zwei-Faktor-Authentifizierung bei Bedarf über ein vertrauenswürdiges Gerät oder per SMS. Bei Neuinstallationen ist Remote Anisette standardmäßig aktiviert und kann in den Einstellungen deaktiviert werden. Du kannst auch ein `.p12`-Zertifikat mit einem passenden `.mobileprovision`-Profil verwenden.
 4. Starte die Installation. Für die Nutzung über WLAN aktiviere nach dem Koppeln per USB die WLAN-Verbindung für das Gerät im Finder.
 
-Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe Team auswählen. Die signierte Bundle ID vor dem Update prüfen. Neue Erweiterungen können zusätzliche App IDs erfordern. [v1.1.0](../release-notes/v1.1.0.md)
+Für ein Update dieselbe ursprüngliche Bundle ID, dasselbe Gerät und dasselbe Team auswählen. Die signierte Bundle ID vor dem Update prüfen. Neue Erweiterungen können zusätzliche App IDs erfordern. [v1.2.0](../release-notes/v1.2.0.md)
 
 ## Funktionen
 

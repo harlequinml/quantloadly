@@ -49,7 +49,12 @@ public struct PreflightReportDTO: Sendable, Decodable, Equatable {
     public let appIdsRequired: Int
     public let warnings: [String]
     public let errors: [String]
-    public let iconBase64: String?
+    public private(set) var iconBase64: String?
+
+    public mutating func takeIcon() -> String? {
+        defer { iconBase64 = nil }
+        return iconBase64
+    }
     /// App Groups in the main executable's original signature.
     public let appGroups: [String]?
 
@@ -180,7 +185,16 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
     public var dynamicUpload: Bool
     public var uploadChunkMb: Int
     public var refreshWindowHours: Int
-    public var refreshIntervalMinutes: Int?
+
+    public var refreshThresholdOptions: [Int] {
+        var options = Array(stride(from: 120, through: 6, by: -6))
+        // Keep a custom threshold from an older client selectable until the user changes it.
+        if !options.contains(refreshWindowHours) {
+            options.append(refreshWindowHours)
+            options.sort(by: >)
+        }
+        return options
+    }
     public var autoRefreshEnabled: Bool
     public var privacyMode: Bool
     public var ignorePreflightErrors: Bool
@@ -196,7 +210,6 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         dynamicUpload: Bool = true,
         uploadChunkMb: Int = 1,
         refreshWindowHours: Int = 120,
-        refreshIntervalMinutes: Int? = nil,
         autoRefreshEnabled: Bool = true,
         privacyMode: Bool = false,
         ignorePreflightErrors: Bool = false,
@@ -211,7 +224,6 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         self.dynamicUpload = dynamicUpload
         self.uploadChunkMb = uploadChunkMb
         self.refreshWindowHours = refreshWindowHours
-        self.refreshIntervalMinutes = refreshIntervalMinutes
         self.autoRefreshEnabled = autoRefreshEnabled
         self.privacyMode = privacyMode
         self.ignorePreflightErrors = ignorePreflightErrors
@@ -232,7 +244,6 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         self.dynamicUpload = try c.decodeIfPresent(Bool.self, forKey: .dynamicUpload) ?? true
         self.uploadChunkMb = try c.decodeIfPresent(Int.self, forKey: .uploadChunkMb) ?? 1
         self.refreshWindowHours = try c.decodeIfPresent(Int.self, forKey: .refreshWindowHours) ?? 120
-        self.refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes)
         self.autoRefreshEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
         self.privacyMode = try c.decodeIfPresent(Bool.self, forKey: .privacyMode) ?? false
         self.ignorePreflightErrors = try c.decodeIfPresent(Bool.self, forKey: .ignorePreflightErrors) ?? false
@@ -251,7 +262,6 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         case dynamicUpload = "dynamic_upload"
         case uploadChunkMb = "upload_chunk_mb"
         case refreshWindowHours = "refresh_window_hours"
-        case refreshIntervalMinutes = "refresh_interval_minutes"
         case autoRefreshEnabled = "auto_refresh_enabled"
         case privacyMode = "privacy_mode"
         case ignorePreflightErrors = "ignore_preflight_errors"

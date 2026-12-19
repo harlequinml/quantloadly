@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-20
+
+### Changed
+
+- Auto-Refresh uses expiry only. The threshold menu offers 120 to 6 hours in steps of six. Legacy minute intervals and the diagnostic override are retired.
+- Redesigned the macOS sidebar, IPA picker, signing controls, settings and console. Added keyboard access through menu commands.
+- Reduced redundant IPA extraction, database queries, log processing and icon memory use.
+
+### Fixed
+
+- Isolated corrupt retry records so other apps can refresh. Excluded local Mac identifiers regardless of case and normalized account matching for reauthentication.
+
 ## [1.1.0] - 2026-12-17
 
 ### Security and reliability
@@ -58,6 +70,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.0
 [1.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0
 [1.0.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1
 [1.0.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.0

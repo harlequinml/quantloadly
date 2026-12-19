@@ -59,7 +59,7 @@ impl StateStore {
     pub fn installations(&self) -> Result<Vec<Installation>, QlError> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare("SELECT value_json FROM installations")
+            .prepare_cached("SELECT value_json FROM installations")
             .map_err(map_sql_err)?;
         stmt.query_map([], |row| row.get::<_, String>(0))
             .map_err(map_sql_err)?
@@ -79,7 +79,7 @@ impl StateStore {
         // Fail closed if an unreadable identity on this device might
         // otherwise cause us to register a replacement App ID.
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT value_json FROM installations
             WHERE (device=?1 AND (original=?2 OR signed=?2 OR original IS NULL OR signed IS NULL))
             OR (device IS NULL AND instr(key, ?3)=1)",
@@ -173,7 +173,9 @@ impl StateStore {
     pub fn history(&self) -> Result<Vec<HistoryEntry>, QlError> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare("SELECT id,ts,outcome,message FROM refresh_history ORDER BY id DESC LIMIT 100")
+            .prepare_cached(
+                "SELECT id,ts,outcome,message FROM refresh_history ORDER BY id DESC LIMIT 100",
+            )
             .map_err(map_sql_err)?;
         stmt.query_map([], |r| {
             Ok(HistoryEntry {

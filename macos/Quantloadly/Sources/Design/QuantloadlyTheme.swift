@@ -23,16 +23,16 @@ public enum QLRadius {
 }
 
 public enum QLType {
-    public static let mono = Font.system(.caption2, design: .monospaced, weight: .regular)
-    public static let meta = Font.system(.caption2, weight: .regular)
-    public static let keycap = Font.system(.caption2, design: .rounded, weight: .medium)
-    public static let caption = Font.system(.caption, weight: .regular)
+    public static let mono = Font.system(.caption, design: .monospaced, weight: .regular)
+    public static let meta = Font.system(.caption, weight: .regular)
+    public static let keycap = Font.system(.caption, design: .rounded, weight: .medium)
+    public static let caption = Font.system(.callout, weight: .regular)
     public static let captionMedium = Font.system(.caption, weight: .medium)
     public static let captionMono = Font.system(.caption, design: .monospaced, weight: .regular)
     public static let body = Font.system(.body, weight: .regular)
     public static let bodyMedium = Font.system(.body, weight: .medium)
-    public static let sectionTitle = Font.system(.headline, weight: .medium)
-    public static let sheetTitle = Font.system(.title3, weight: .semibold)
+    public static let sectionTitle = Font.system(.headline, weight: .semibold)
+    public static let sheetTitle = Font.system(.title2, weight: .semibold)
     public static let codeInput = Font.system(.title3, design: .monospaced, weight: .medium)
 }
 
@@ -49,9 +49,14 @@ public enum QLMotion {
 }
 
 public enum QLPalette {
-    public static func cardSurface(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.045) : Color(nsColor: .controlBackgroundColor)
+    private static func swatch(_ light: UInt32, _ dark: UInt32, _ scheme: ColorScheme) -> Color {
+        let rgb = scheme == .dark ? dark : light
+        return Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
     }
+
+    public static func cardSurface(for scheme: ColorScheme) -> Color { swatch(0xFFFFFF, 0x27282D, scheme) }
+    static func heading(_ scheme: ColorScheme) -> Color { swatch(0x192435, 0xF3F5FA, scheme) }
+    static func detail(_ scheme: ColorScheme) -> Color { swatch(0x516078, 0xB9C4D9, scheme) }
 
     public static func raisedSurface(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.04)
@@ -82,7 +87,7 @@ public enum QLPalette {
     }
 
     public static func accent(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.42, green: 0.70, blue: 1.00) : Color(red: 0.11, green: 0.41, blue: 0.78)
+        swatch(0x2254B5, 0x92BCFF, scheme)
     }
 
     public static func trackSurface(for scheme: ColorScheme) -> Color {
@@ -92,9 +97,9 @@ public enum QLPalette {
     public static func toneColor(_ tone: QLTone, for scheme: ColorScheme) -> Color {
         switch tone {
         case .neutral: return .secondary
-        case .positive: return scheme == .dark ? Color(red: 0.30, green: 0.76, blue: 0.54) : Color(red: 0.07, green: 0.47, blue: 0.22)
+        case .positive: return swatch(0x126537, 0x77DFAA, scheme)
         case .warning: return scheme == .dark ? Color(red: 0.92, green: 0.66, blue: 0.24) : Color(red: 0.60, green: 0.33, blue: 0.02)
-        case .danger: return scheme == .dark ? Color(red: 1.00, green: 0.52, blue: 0.52) : Color(red: 0.77, green: 0.12, blue: 0.14)
+        case .danger: return swatch(0xA62837, 0xFF939B, scheme)
         }
     }
 
@@ -115,6 +120,7 @@ public enum QLPalette {
 
 public struct QLCardModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     let padding: CGFloat
     let radius: CGFloat
 
@@ -123,10 +129,9 @@ public struct QLCardModifier: ViewModifier {
         content
             .padding(padding)
             .background(QLPalette.cardSurface(for: colorScheme), in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
-            .shadow(color: colorScheme == .light ? Color.black.opacity(0.035) : .clear,
-                    radius: colorScheme == .light ? 1.5 : 0, x: 0, y: colorScheme == .light ? 0.5 : 0)
+            .overlay(shape.strokeBorder(contrast == .increased ? Color.primary : QLPalette.hairline(for: colorScheme),
+                                        lineWidth: contrast == .increased ? 1.5 : 1))
+
     }
 }
 
@@ -265,12 +270,12 @@ public struct QLSettingsContainer<Content: View>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: QLSpacing.xxl) {
+        VStack(alignment: .leading, spacing: QLSpacing.xl) {
             content
         }
-        .frame(maxWidth: 700, alignment: .leading)
+        .frame(maxWidth: 748, alignment: .leading)
         .padding(.horizontal, QLSpacing.xl)
-        .padding(.vertical, QLSpacing.lg)
+        .padding(.vertical, QLSpacing.xl)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 }
@@ -284,35 +289,57 @@ public struct QLSettingsDivider: View {
 }
 
 public struct QLSettingsRow<Trailing: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     let title: String
     let subtitle: String?
+    let symbol: String?
     let trailing: Trailing
 
-    public init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    public init(_ title: String, subtitle: String? = nil, symbol: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
         self.trailing = trailing()
     }
 
-    public var body: some View {
-        HStack(alignment: .center, spacing: QLSpacing.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .font(QLType.body)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(verbatim: subtitle)
-                        .font(QLType.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: title).font(QLType.bodyMedium)
+            if let subtitle, !subtitle.isEmpty {
+                Text(verbatim: subtitle)
+                    .font(QLType.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(contrast == .increased ? Color.primary : QLPalette.detail(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: QLSpacing.md)
-            trailing
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: QLSpacing.md) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .foregroundStyle(QLPalette.accent(for: scheme))
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: QLSpacing.md) {
+                    details.frame(minWidth: 145, maxWidth: .infinity, alignment: .leading)
+                    trailing
+                }
+                VStack(alignment: .leading, spacing: QLSpacing.sm) {
+                    details
+                    trailing
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, QLSpacing.lg)
-        .padding(.vertical, QLSpacing.md)
-        .frame(minHeight: 44)
+        .padding(.vertical, 11)
+        .frame(minHeight: 46)
     }
 }
 
@@ -341,6 +368,7 @@ public struct QLSettingsSection<HeaderTrailing: View, Content: View>: View {
             HStack(alignment: .center, spacing: QLSpacing.sm) {
                 Text(NSLocalizedString(title, comment: ""))
                     .font(QLType.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.leading, QLSpacing.xs)
                 Spacer()
                 headerTrailing
@@ -357,21 +385,5 @@ public struct QLSettingsSection<HeaderTrailing: View, Content: View>: View {
                     .padding(.horizontal, QLSpacing.xs)
             }
         }
-    }
-}
-
-public struct QLSidebarIcon: View {
-    let icon: QLIcon
-    let isSelected: Bool
-
-    public init(icon: QLIcon, isSelected: Bool = false) {
-        self.icon = icon
-        self.isSelected = isSelected
-    }
-
-    public var body: some View {
-        QLIconView(icon, size: QLIconSize.regular)
-            .foregroundStyle(isSelected ? .primary : .secondary)
-            .frame(width: 20, height: 20)
     }
 }

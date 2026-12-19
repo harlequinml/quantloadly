@@ -252,50 +252,23 @@ extension SettingsView {
 
             if vm.settings.autoRefreshEnabled {
                 QLSettingsDivider()
-                QLSettingsRow(String(localized: "Schedule")) {
-                    Picker("Refresh schedule", selection: settingsBinding(\.refreshIntervalMinutes)) {
-                        Text("Before expiry (Standard)").tag(Int?.none)
-                        if vm.settings.refreshIntervalMinutes == 1 {
-                            Text("Every 1 minute (Test)").tag(Optional(1))
-                        }
-                        Text("Every 5 minutes").tag(Optional(5))
-                        Text("Every 60 minutes").tag(Optional(60))
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-
-                QLSettingsDivider()
                 QLSettingsRow(String(localized: "Expiry and action alerts")) {
                     Toggle("Expiry and action alerts", isOn: settingsBinding(\.notificationsEnabled))
                         .labelsHidden()
                 }
                 QLSettingsDivider()
-                QLDisclosureRow("Diagnostics", isExpanded: $showDiagnostics) {
-                    Toggle("Every 1 minute (Test)", isOn: Binding(
-                        get: { vm.settings.refreshIntervalMinutes == 1 },
-                        set: { enabled in
-                            vm.settings.refreshIntervalMinutes = enabled ? 1 : nil
-                            Task { await vm.saveSettings() }
-                        }
-                    )).padding()
-                }
-                if vm.settings.refreshIntervalMinutes == nil {
-                    QLSettingsDivider()
-                    QLSettingsRow(
-                        String(localized: "Refresh threshold"),
-                        subtitle: String(localized: "Re-sign when remaining validity drops below")
-                    ) {
-                        HStack(spacing: QLSpacing.sm) {
-                            Text("< \(vm.settings.refreshWindowHours)h")
-                                .font(QLType.captionMono)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Stepper("Refresh threshold", value: settingsBinding(\.refreshWindowHours), in: 6...120, step: 6)
-                                .labelsHidden()
+                QLSettingsRow(
+                    String(localized: "Refresh threshold"),
+                    subtitle: String(localized: "Re-sign when remaining validity drops below")
+                ) {
+                    Picker("Refresh threshold", selection: settingsBinding(\.refreshWindowHours)) {
+                        ForEach(vm.settings.refreshThresholdOptions, id: \.self) { hours in
+                            Text("\(hours)h").tag(hours)
                         }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 100)
                 }
             }
 

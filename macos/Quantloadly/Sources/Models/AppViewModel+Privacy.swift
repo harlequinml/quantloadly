@@ -77,7 +77,8 @@ extension AppViewModel {
         }
         let message = redactDiagnostic(String(line.prefix(4_096)))
         let entry = "[\(Date().formatted(date: .omitted, time: .standard))] \(message)"
-        redacted?.append(Self.redactSensitiveDiagnostic(entry))
+        // The message was already masked before adding the local timestamp.
+        redacted?.append(entry)
         installLogs.append(entry)
         redactedInstallLogs = redacted
     }

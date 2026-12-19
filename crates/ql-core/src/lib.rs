@@ -38,8 +38,8 @@ mod refresh;
 use managed::{SavedRecipe, StagedInputs, cleanup_managed_files, pin_cached_inputs};
 pub use managed::{cached_bytes, remove_managed_app, sweep_managed_inputs};
 pub use refresh::{
-    AutoRefreshScheduler, RefreshPlan, RefreshSummary, execute_refresh, next_refresh, plan_refresh,
-    refresh_due_apps,
+    AutoRefreshScheduler, RefreshPlan, RefreshSummary, execute_refresh, next_refresh,
+    next_refresh_for_inventory, plan_refresh, refresh_due_apps,
 };
 
 const KEYCHAIN_SERVICE: &str = "com.quantloadly.app";
@@ -113,8 +113,6 @@ pub struct AppSettings {
     pub upload_chunk_mb: usize,
     #[serde(default = "default_refresh_window_hours")]
     pub refresh_window_hours: i64,
-    #[serde(default)]
-    pub refresh_interval_minutes: Option<i64>,
     pub auto_refresh_enabled: bool,
     pub privacy_mode: bool,
     pub ignore_preflight_errors: bool,
@@ -181,7 +179,6 @@ impl Default for AppSettings {
             dynamic_upload: true,
             upload_chunk_mb: 1,
             refresh_window_hours: default_refresh_window_hours(),
-            refresh_interval_minutes: None,
             auto_refresh_enabled: true,
             privacy_mode: false,
             ignore_preflight_errors: false,

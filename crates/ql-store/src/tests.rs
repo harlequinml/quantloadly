@@ -267,3 +267,15 @@ fn guards_release_their_locks_while_other_threads_spawn_processes() {
     }
     assert_eq!(busy, 0, "a released guard was still held");
 }
+
+#[test]
+fn menu_snapshot_omits_only_the_recipe_and_does_not_mutate_it() {
+    let store = StateStore::open_in_memory().unwrap();
+    let mut app = managed_app_fixture(Utc::now());
+    app.recipe_json = r#"{"custom_name":"Keep this"}"#.into();
+    store.upsert_managed_app(&app).unwrap();
+    let mut expected = app.clone();
+    expected.recipe_json.clear();
+    assert_eq!(store.menu_apps().unwrap(), vec![expected]);
+    assert_eq!(store.list_managed_apps().unwrap(), vec![app]);
+}

@@ -83,9 +83,6 @@ extension DaemonAppDelegate {
         guard snap.autoRefreshEnabled else {
             return String(localized: "Auto-Refresh: Disabled")
         }
-        if let mins = snap.refreshIntervalMinutes {
-            return String(localized: "Auto-Refresh: Every \(mins) min")
-        }
         return String(localized: "Auto-Refresh: Automatic (< \(snap.refreshWindowHours)h)")
     }
 

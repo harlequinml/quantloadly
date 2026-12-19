@@ -17,7 +17,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 
 ## 下載
 
-**版本 `1.1.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. App 採用 ad-hoc 簽署。DMG 和 PKG 容器未簽署，也未經 Apple 公證。
+**版本 `1.2.0`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. App 採用 ad-hoc 簽署。DMG 和 PKG 容器未簽署，也未經 Apple 公證。
 
 ## 快速入門
 
@@ -26,7 +26,7 @@ Quantloadly 是開放原始碼的側載工具，適用於執行 **macOS 14 或�
 3. 使用 Apple ID 登入，並依提示透過受信任裝置或簡訊完成雙重認證。全新安裝時，Remote Anisette 預設開啟，可在設定中關閉。也可以使用 `.p12` 憑證和相符的 `.mobileprovision` 描述檔。
 4. 開始安裝。若要使用 Wi-Fi，請先透過 USB 配對，再於 Finder 為裝置啟用 Wi-Fi 連線。
 
-更新時，請選擇原始 Bundle ID 相同的 IPA、同一部裝置與原來的開發團隊，並確認簽署後的 Bundle ID。新增的延伸功能可能需要額外的 App ID。 [v1.1.0](../release-notes/v1.1.0.md)
+更新時，請選擇原始 Bundle ID 相同的 IPA、同一部裝置與原來的開發團隊，並確認簽署後的 Bundle ID。新增的延伸功能可能需要額外的 App ID。 [v1.2.0](../release-notes/v1.2.0.md)
 
 ## 主要功能
 

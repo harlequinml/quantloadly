@@ -41,6 +41,80 @@ pub fn unpack_ipa_safe(ipa_path: &Path, dest_dir: &Path) -> Result<PathBuf, QlEr
     unpack_archive(ipa_path, dest_dir, false).map(|(app, _)| app)
 }
 
+// Only map immutable files created inside inspect_ipa's private temporary
+// directory. Public analysis of caller-owned or editable files always copies.
+pub(super) struct Binary(BinaryStorage);
+
+enum BinaryStorage {
+    Owned(Vec<u8>),
+    Mapped(std::ptr::NonNull<libc::c_void>, usize),
+}
+
+#[allow(unsafe_code)]
+impl Binary {
+    pub(super) fn read(path: &Path, private_inspection: bool) -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        if private_inspection
+            && let Ok(file) = File::open(path)
+            && let Ok(meta) = file.metadata()
+            && meta.is_file()
+            && (1024 * 1024..=isize::MAX as u64).contains(&meta.len())
+        {
+            let len = meta.len() as usize;
+            // SAFETY: the descriptor stays open through mmap, offset zero is
+            // aligned, and extraction has finished with all writers closed.
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ,
+                    libc::MAP_PRIVATE,
+                    file.as_raw_fd(),
+                    0,
+                )
+            };
+            if ptr != libc::MAP_FAILED {
+                if let Some(addr) = std::ptr::NonNull::new(ptr) {
+                    return Some(Self(BinaryStorage::Mapped(addr, len)));
+                }
+                // SAFETY: a successful mapping at zero cannot back a Rust slice.
+                unsafe {
+                    libc::munmap(ptr, len);
+                }
+            }
+        }
+        std::fs::read(path)
+            .ok()
+            .map(|data| Self(BinaryStorage::Owned(data)))
+    }
+}
+
+#[allow(unsafe_code)]
+impl AsRef<[u8]> for Binary {
+    fn as_ref(&self) -> &[u8] {
+        match &self.0 {
+            BinaryStorage::Owned(bytes) => bytes,
+            // SAFETY: this mapping is read-only, non-null and exclusively
+            // owned until drop. No mutation or cleanup occurs during inspection.
+            BinaryStorage::Mapped(ptr, len) => unsafe {
+                std::slice::from_raw_parts(ptr.as_ptr().cast(), *len)
+            },
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for Binary {
+    fn drop(&mut self) {
+        if let BinaryStorage::Mapped(addr, len) = self.0 {
+            // SAFETY: the original mapping is released exactly once.
+            unsafe {
+                libc::munmap(addr.as_ptr(), len);
+            }
+        }
+    }
+}
+
 /// Inspects every archive entry, materializing media only if preflight needs it.
 pub fn inspect_ipa(
     ipa_path: &Path,
@@ -52,7 +126,7 @@ pub fn inspect_ipa(
         .map_err(io_err)?;
     let (app, media) = unpack_archive(ipa_path, &staging.path().join("inspect"), true)?;
     if media != InspectionMedia::WithLinks {
-        let report = crate::analyze_app_bundle(&app, ignore_preflight_errors);
+        let report = crate::analyze_bundle(&app, ignore_preflight_errors, true);
         // An executable can itself have a media extension. Parsing its empty
         // placeholder fails, so retry with a complete extraction in that case.
         if media == InspectionMedia::Complete || report.is_ok() {
@@ -62,7 +136,7 @@ pub fn inspect_ipa(
     // A link can expose media under a plist or icon name. Inspect the original
     // contents in that case, using a separate, empty extraction directory.
     let app = unpack_ipa_safe(ipa_path, &staging.path().join("complete"))?;
-    crate::analyze_app_bundle(&app, ignore_preflight_errors)
+    crate::analyze_bundle(&app, ignore_preflight_errors, true)
 }
 
 #[derive(PartialEq, Eq)]
@@ -193,7 +267,7 @@ fn unpack_archive(
             .create_new(true)
             .open(&out_path)
             .map_err(io_err)?;
-        let discard = inspect_only
+        let media_file = inspect_only
             && entry.size() >= MIN_RATIO_CHECK_BYTES
             && rel
                 .file_name()
@@ -207,6 +281,15 @@ fn unpack_archive(
                         .iter()
                         .any(|media| ext.eq_ignore_ascii_case(media))
                 });
+        // Preflight reads only direct bundle files and root artwork. Keep
+        // placeholders for collision checks and still consume every byte for CRC.
+        let nested_resource = inspect_only
+            && entry.size() >= MIN_RATIO_CHECK_BYTES
+            && rel.components().count() >= 4
+            && rel.parent().and_then(Path::extension).is_none_or(|ext| {
+                !ext.eq_ignore_ascii_case("app") && !ext.eq_ignore_ascii_case("appex")
+            });
+        let discard = media_file || nested_resource;
         omitted_media |= discard;
         loop {
             let n = entry.read(&mut buf).map_err(|e| {
@@ -522,6 +605,9 @@ impl WindowedChunkSink {
         let remainder = self.buf.split_off(total_drain);
         let ready = std::mem::replace(&mut self.buf, remainder);
         self.base_offset += total_drain as u64;
+        if ready.len() == self.chunk_size {
+            return (self.on_chunk)(ready);
+        }
         for slice in ready.chunks(self.chunk_size) {
             (self.on_chunk)(slice.to_vec())?;
         }
@@ -532,6 +618,10 @@ impl WindowedChunkSink {
         let total = self.base_offset + self.buf.len() as u64;
         if !self.buf.is_empty() {
             let remaining = std::mem::take(&mut self.buf);
+            if remaining.len() <= self.chunk_size {
+                (self.on_chunk)(remaining)?;
+                return Ok(total);
+            }
             for slice in remaining.chunks(self.chunk_size) {
                 (self.on_chunk)(slice.to_vec())?;
             }
@@ -803,7 +893,11 @@ fn write_disk_file<W: Write + Seek>(
         .large_file(file_len >= 4_000_000_000);
     writer.start_file(zip_name, opts).map_err(zip_err)?;
     let mut f = File::open(local_path).map_err(io_err)?;
-    std::io::copy(&mut f, writer).map_err(io_err)?;
+    if file_len >= 256 * 1024 {
+        std::io::copy(&mut BufReader::with_capacity(256 * 1024, f), writer).map_err(io_err)?;
+    } else {
+        std::io::copy(&mut f, writer).map_err(io_err)?;
+    }
     Ok(())
 }
 
@@ -879,6 +973,23 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn large_private_executable_matches_caller_owned_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Demo");
+        let mut bytes = crate::tests::synthetic_thin_arm64_macho();
+        bytes.resize(2 * 1024 * 1024, 42);
+        std::fs::write(&path, &bytes).unwrap();
+        let copy = Binary::read(&path, false).unwrap();
+        assert!(matches!(copy.0, BinaryStorage::Owned(_)));
+        let mapped = Binary::read(&path, true).unwrap();
+        assert!(matches!(mapped.0, BinaryStorage::Mapped(_, _)));
+        assert_eq!(mapped.as_ref(), copy.as_ref());
+        drop(mapped);
+        std::fs::write(&path, b"").unwrap();
+        assert!(Binary::read(&path, true).unwrap().as_ref().is_empty());
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -918,6 +1029,34 @@ mod tests {
             prop_assert_eq!(expected.icon_base64.is_some(), linked_icon);
             prop_assert_eq!(inspect_ipa(&ipa, ignore_preflight).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn inspection_skips_only_nested_resource_contents_and_preserves_plugin_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let ipa = dir.path().join("fixture.ipa");
+        let mut writer = ZipWriter::new(File::create(&ipa).unwrap());
+        let data = vec![7; MIN_RATIO_CHECK_BYTES as usize];
+        for name in ["Resources/asset.dat", "PlugIns/Foo.appex/Foo", "Main"] {
+            writer
+                .start_file(
+                    format!("Payload/Demo.app/{name}"),
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                )
+                .unwrap();
+            writer.write_all(&data).unwrap();
+        }
+        drop(writer.finish().unwrap());
+        let (app, _) = unpack_archive(&ipa, &dir.path().join("inspect"), true).unwrap();
+        assert_eq!(app.join("Resources/asset.dat").metadata().unwrap().len(), 0);
+        for file in ["PlugIns/Foo.appex/Foo", "Main"] {
+            assert_eq!(std::fs::read(app.join(file)).unwrap(), data);
+        }
+        let app = unpack_ipa_safe(&ipa, &dir.path().join("full")).unwrap();
+        assert_eq!(
+            std::fs::read(app.join("Resources/asset.dat")).unwrap(),
+            data
+        );
     }
 
     #[test]

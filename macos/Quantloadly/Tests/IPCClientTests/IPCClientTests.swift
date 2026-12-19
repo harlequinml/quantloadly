@@ -27,16 +27,25 @@ struct IPCClientTests {
     @Test("Refresh threshold defaults to 120 hours and preserves saved values")
     func refreshThresholdDefault() throws {
         let decoder = JSONDecoder()
-        let encoder = JSONEncoder()
         let defaults = AppSettingsDTO()
         #expect(defaults.refreshWindowHours == 120)
-        #expect(try decoder.decode(AppSettingsDTO.self, from: encoder.encode(defaults)).refreshWindowHours == 120)
-
+        #expect(try decoder.decode(AppSettingsDTO.self, from: JSONEncoder().encode(defaults)).refreshWindowHours == 120)
         let missing = Data("{}".utf8)
         #expect(try decoder.decode(AppSettingsDTO.self, from: missing).refreshWindowHours == 120)
-
         let custom = Data(#"{"refresh_window_hours":48}"#.utf8)
         #expect(try decoder.decode(AppSettingsDTO.self, from: custom).refreshWindowHours == 48)
+    }
+
+    @Test("Threshold menu is descending and ignores legacy schedules")
+    func expiryMenu() throws {
+        let old = Data(#"{"refresh_window_hours":6,"refresh_interval_minutes":5}"#.utf8)
+        let settings = try JSONDecoder().decode(AppSettingsDTO.self, from: old)
+        #expect(settings.refreshWindowHours == 6)
+        #expect(settings.refreshThresholdOptions == (1...20).reversed().map { $0 * 6 })
+        let saved = try JSONEncoder().encode(settings)
+        let json = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        #expect(json["refresh_interval_minutes"] == nil)
+        #expect(AppSettingsDTO(refreshWindowHours: 37).refreshThresholdOptions.contains(37))
     }
 
     private static func daemonBinaryPath() throws -> String {

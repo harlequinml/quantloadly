@@ -593,17 +593,18 @@ impl StateStore {
         key: &str,
     ) -> Result<Option<T>, QlError> {
         let conn = self.lock()?;
+        let sql = match record_table(key) {
+            "installations" => "SELECT value_json FROM installations WHERE key = ?1",
+            "refresh_retry" => "SELECT value_json FROM refresh_retry WHERE key = ?1",
+            _ => "SELECT value_json FROM settings WHERE key = ?1",
+        };
         let raw: Option<String> = conn
-            .query_row(
-                &format!(
-                    "SELECT value_json FROM {} WHERE key = ?1",
-                    record_table(key)
-                ),
-                params![key],
-                |row| row.get(0),
-            )
+            .prepare_cached(sql)
+            .map_err(map_sql_err)?
+            .query_row(params![key], |row| row.get(0))
             .optional()
             .map_err(map_sql_err)?;
+        drop(conn);
         match raw {
             Some(s) => serde_json::from_str(&s).map(Some).map_err(|e| {
                 QlError::new(

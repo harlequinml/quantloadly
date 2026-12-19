@@ -50,6 +50,31 @@ fn remote_anisette_defaults_on_and_preserves_saved_permissions() {
 }
 
 #[test]
+fn legacy_intervals_no_longer_override_expiry() {
+    let store = StateStore::open_in_memory().unwrap();
+    let mut app = sample_app("legacy", 144, "active", true);
+    app.last_refreshed_at = None;
+    app.cert_expires_at = None;
+    for minutes in [1, 5, 60] {
+        let mut saved = serde_json::to_value(AppSettings::default()).unwrap();
+        saved["refresh_interval_minutes"] = serde_json::json!(minutes);
+        saved["refresh_window_hours"] = serde_json::json!(6);
+        saved["auto_refresh_enabled"] = serde_json::json!(true);
+        let settings: AppSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            next_refresh(&store, &app, &settings).unwrap(),
+            Some(app.expires_at() - Duration::hours(6))
+        );
+        assert!(
+            serde_json::to_value(settings)
+                .unwrap()
+                .get("refresh_interval_minutes")
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn refresh_threshold_defaults_to_120_hours_and_preserves_saved_value() {
     let defaults = AppSettings::default();
     assert_eq!(defaults.refresh_window_hours, 120);
@@ -230,9 +255,6 @@ proptest! {
     #[test]
     fn refresh_window_matches_integer_timestamp_model(
         window in prop_oneof![Just(i64::MAX), Just(i64::MIN), -48i64..240],
-        interval in proptest::option::of(prop_oneof![
-            Just(i64::MAX), Just(i64::MIN), -60i64..1800,
-        ]),
         last_minutes in proptest::option::of(-1800i64..60),
         profile_hours in -12i64..144,
         cert_hours in proptest::option::of(-12i64..144),
@@ -245,14 +267,9 @@ proptest! {
         app.last_refreshed_at = last_minutes.map(|mins| now + Duration::minutes(mins));
         store.upsert_managed_app(&app).unwrap();
 
-        let expected = match interval {
-            Some(interval) => last_minutes.is_none_or(|last| last <= -interval.max(1)),
-            None => last_minutes.is_none_or(|last| last <= -720)
-                && profile_hours.min(cert_hours.unwrap_or(i64::MAX)) <= window.max(1),
-        };
-        let actual = AutoRefreshScheduler::apps_due_for_refresh_with_interval(
-            &store, now, window, interval,
-        ).unwrap();
+        let expected = last_minutes.is_none_or(|last| last <= -720)
+            && profile_hours.min(cert_hours.unwrap_or(i64::MAX)) <= window.max(1);
+        let actual = AutoRefreshScheduler::apps_due_for_refresh(&store, now, window).unwrap();
         prop_assert_eq!(!actual.is_empty(), expected);
     }
 
@@ -468,12 +485,10 @@ fn scheduler_excludes_local_mac_udid() {
     };
     let store = StateStore::open_in_memory().unwrap();
     let mut mac_app = sample_app("mac_app", 1, "active", true);
-    mac_app.device_udid = mac_udid;
+    mac_app.device_udid = mac_udid.to_ascii_lowercase();
     store.upsert_managed_app(&mac_app).unwrap();
 
-    let due =
-        AutoRefreshScheduler::apps_due_for_refresh_with_interval(&store, Utc::now(), 48, Some(1))
-            .unwrap();
+    let due = AutoRefreshScheduler::apps_due_for_refresh(&store, Utc::now(), 48).unwrap();
     assert!(due.is_empty());
 }
 
@@ -772,5 +787,54 @@ fn refresh_failures_pause_for_sign_in_when_the_saved_session_is_gone() {
     assert_eq!(
         refresh_failure_status(&error(ErrorCode::DeviceLocked, true)),
         "active"
+    );
+}
+
+#[test]
+#[ignore = "manual scheduler benchmark"]
+fn benchmark_refresh_scan() {
+    for (total, enabled) in [(10, 10), (100, 10), (1000, 10), (100, 100)] {
+        let store = StateStore::open_in_memory().unwrap();
+        let now = Utc::now();
+        for i in 0..total {
+            let app = sample_app(&format!("app{i}"), 1, "active", i < enabled);
+            store.upsert_managed_app(&app).unwrap();
+        }
+        let scan = || {
+            let due = AutoRefreshScheduler::apps_due_for_refresh(&store, now, 48).unwrap();
+            assert_eq!(due.len(), enabled);
+        };
+        scan();
+        let mut samples = [0; 31];
+        for sample in &mut samples {
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                scan();
+            }
+            *sample = start.elapsed().as_nanos() / 10;
+        }
+        samples.sort_unstable();
+        println!("total={total} enabled={enabled} median_ns={}", samples[15]);
+    }
+}
+
+#[test]
+fn corrupt_retry_only_blocks_its_own_app() {
+    let store = StateStore::open_in_memory().unwrap();
+    for id in ["broken", "healthy"] {
+        store
+            .upsert_managed_app(&sample_app(id, 1, "active", true))
+            .unwrap();
+    }
+    store.set_setting(&retry_key("broken"), &"invalid").unwrap();
+    let due = AutoRefreshScheduler::apps_due_for_refresh(&store, Utc::now(), 48).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id, "healthy");
+    assert_eq!(
+        store
+            .get_setting::<String>(&retry_key("broken"))
+            .unwrap()
+            .unwrap(),
+        "invalid"
     );
 }

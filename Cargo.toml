@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-only"
@@ -88,7 +88,7 @@ zeroize = { version = "1.8", features = ["derive"] }
 zip = { version = "9.7.2", default-features = false, features = ["deflate-flate2"] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"

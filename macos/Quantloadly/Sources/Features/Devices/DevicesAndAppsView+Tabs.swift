@@ -12,7 +12,6 @@ extension DevicesAndAppsView {
                 }
             }
         }
-        .qlTopProgressiveBlur(height: 120)
     }
 
     private var reloadAppsButton: some View {
@@ -134,12 +133,11 @@ extension DevicesAndAppsView {
                         Button("Export pairing file…") {
                             Task { await vm.exportPairingForSelectedDevice() }
                         }
-                        .buttonStyle(.qlPrimary)
+                        .buttonStyle(.borderedProminent)
                         .disabled(!isSelectedIOS)
                     }
                 }
             }
         }
-        .qlTopProgressiveBlur(height: 120)
     }
 }

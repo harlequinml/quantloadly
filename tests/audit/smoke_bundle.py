@@ -89,16 +89,16 @@ class BundleSmoke(unittest.TestCase):
             timeout=90,
         )
         for operation in ["write", "read"]:
-            result = run([probe, self.daemon, home, operation, "37"], env=self.env)
+            result = run([probe, self.daemon, home, operation, "6"], env=self.env)
             self.assertIn(f"protocol=1 transport=stdio version={OPTIONS.version}", result)
         state = home / "Library/Application Support/Quantloadly/state.db"
         self.assertEqual(state.stat().st_mode & 0o777, 0o600)
         with sqlite3.connect(f"file:{state}?mode=ro", uri=True) as connection:
             self.assertEqual(connection.execute("PRAGMA quick_check").fetchone(), ("ok",))
             self.assertEqual(connection.execute(
-                "SELECT json_extract(value_json, '$.refresh_interval_minutes') "
+                "SELECT json_extract(value_json, '$.refresh_window_hours') "
                 "FROM settings WHERE key = 'app_settings'"
-            ).fetchone(), (37,))
+            ).fetchone(), (6,))
 
     def test_inherited_environment_and_settings_after_restart(self):
         self.invoke_probe(self.home)
@@ -132,10 +132,18 @@ class BundleSmoke(unittest.TestCase):
         real_home = pwd.getpwuid(os.getuid()).pw_dir
         run(["/usr/bin/sandbox-exec", "-D", f"REAL_HOME={real_home}", "-p", sandbox, probe, scenario],
             env=self.env)
-        self.assertEqual((self.home / "requests").read_text().splitlines(), [
+        actual = (self.home / "requests").read_text().splitlines()
+        expected = [
             "daemon.hello", "settings.get", "devices.list", "accounts.list", "apps.list",
             "profile.status", *expected_requests,
-        ])
+        ]
+        # Each group of four independent reads can arrive in any order.
+        for index, method in enumerate(expected):
+            if method == "settings.get":
+                group = slice(index + 1, index + 5)
+                self.assertCountEqual(actual[group], expected[group])
+                actual[group] = expected[group]
+        self.assertEqual(actual, expected)
 
     def test_view_model_drops_stale_inspection_and_recovers(self):
         self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4 + ["anisette.reset", "ipa.inspect", "ipa.inspect"])

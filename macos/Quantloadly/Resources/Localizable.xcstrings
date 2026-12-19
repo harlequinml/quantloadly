@@ -1,6 +1,130 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%lldh": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ч"
+          }
+        }
+      }
+    },
+    "Completed installations and renewals will appear here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Здесь появится история установок и продлений."
+          }
+        }
+      }
+    },
+    "Choose IPA…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать IPA…"
+          }
+        }
+      }
+    },
+    "Open an IPA to see inspection, signing and installation details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте IPA, чтобы увидеть сведения о проверке, подписи и установке."
+          }
+        }
+      }
+    },
+    "Try a different filter or clear the search field.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите другой фильтр или очистите поле поиска."
+          }
+        }
+      }
+    },
+    "Workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рабочая область"
+          }
+        }
+      }
+    },
+    "Tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Инструменты"
+          }
+        }
+      }
+    },
+    "Inspecting IPA…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка IPA…"
+          }
+        }
+      }
+    },
+    "Open IPA…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть IPA…"
+          }
+        }
+      }
+    },
+    "Toggle Console": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать или скрыть консоль"
+          }
+        }
+      }
+    },
+    "IPA": {
+      "shouldTranslate": false
+    },
+    "Services": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Службы"
+          }
+        }
+      }
+    },
     ".p12 + provisioning profile": {
       "extractionState": "manual",
       "localizations": {
@@ -305,17 +429,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Фоновые службы"
-          }
-        }
-      }
-    },
-    "Before expiry (Standard)": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "До истечения срока"
           }
         }
       }
@@ -793,39 +906,6 @@
         }
       }
     },
-    "Every 1 minute (Test)": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Каждую минуту (тест)"
-          }
-        }
-      }
-    },
-    "Every 5 minutes": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Каждые 5 минут"
-          }
-        }
-      }
-    },
-    "Every 60 minutes": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Каждый час"
-          }
-        }
-      }
-    },
     "Experimental · Installs on this Mac without Auto-Refresh": {
       "extractionState": "manual",
       "localizations": {
@@ -1107,7 +1187,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нет подключённых устройств"
+            "value": "Нет подключения"
           }
         }
       }
@@ -1614,17 +1694,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "IPA заменена. Обновление приостановлено."
-          }
-        }
-      }
-    },
-    "Schedule": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Расписание"
           }
         }
       }
@@ -2726,17 +2795,6 @@
         }
       }
     },
-    "Refresh schedule": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Расписание обновлений"
-          }
-        }
-      }
-    },
     "Remove selected Apple ID": {
       "extractionState": "manual",
       "localizations": {
@@ -3030,17 +3088,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Приложений под управлением: %lld"
-          }
-        }
-      }
-    },
-    "Auto-Refresh: Every %lld min": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Автообновление каждые %lld мин"
           }
         }
       }
@@ -4582,17 +4629,6 @@
         }
       }
     },
-    "Every %lld min": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Каждые %lld мин"
-          }
-        }
-      }
-    },
     "Exceeds %lld remaining": {
       "extractionState": "manual",
       "localizations": {
@@ -4687,7 +4723,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Фильтр журнала"
+            "value": "Фильтр"
           }
         }
       }

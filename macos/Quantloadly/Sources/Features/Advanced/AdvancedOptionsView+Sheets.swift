@@ -36,7 +36,7 @@ extension AdvancedOptionsView {
                 Spacer()
                 Button("Done") { showPluginsSheet = false }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.qlPrimary)
+                    .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.md)
@@ -109,7 +109,7 @@ extension AdvancedOptionsView {
                 Spacer()
                 Button("Done") { showPlistEditor = false }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.qlPrimary)
+                    .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, QLSpacing.xl)
             .padding(.vertical, QLSpacing.md)

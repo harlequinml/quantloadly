@@ -6,13 +6,15 @@ public struct DevicesAndAppsView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
+    let onChoosePackage: (() -> Void)?
     @State private var selectedTab: Int = 0
     @State private var removal: ManagedAppDTO?
     @State var searchText: String = ""
 
-    public init(vm: AppViewModel, isEmbedded: Bool = true) {
+    public init(vm: AppViewModel, isEmbedded: Bool = true, onChoosePackage: (() -> Void)? = nil) {
         self.vm = vm
         self.isEmbedded = isEmbedded
+        self.onChoosePackage = onChoosePackage
     }
 
     var selectedDevice: DeviceSummaryDTO? {
@@ -75,7 +77,6 @@ public struct DevicesAndAppsView: View {
         )
         .task {
             await vm.refreshAll()
-            await vm.loadInstalledDeviceApps()
         }
         .onChange(of: vm.selectedDeviceUDID) { _, _ in
             vm.installedDeviceApps = []
@@ -128,7 +129,8 @@ public struct DevicesAndAppsView: View {
                 Spacer()
             }
             .padding(.horizontal, QLSpacing.xl)
-            .padding(.vertical, QLSpacing.sm)
+            .padding(.top, QLSpacing.md)
+            .padding(.bottom, QLSpacing.xs)
             if !isEmbedded {
                 QLHairline()
             }
@@ -158,7 +160,7 @@ public struct DevicesAndAppsView: View {
             Spacer()
             Button("Close") { dismiss() }
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(.qlPrimary)
+                .buttonStyle(.borderedProminent)
         }
         .padding(.horizontal, QLSpacing.xl)
         .padding(.vertical, QLSpacing.md)
@@ -168,7 +170,10 @@ public struct DevicesAndAppsView: View {
         ScrollView {
             QLSettingsContainer {
                 QLSettingsSection("Installation history") {
-                    if vm.history.isEmpty { Text("No installations recorded").padding() }
+                    if vm.history.isEmpty {
+                        QLPlaceholder(symbol: "clock.arrow.circlepath", title: String(localized: "No installations recorded"),
+                                      detail: String(localized: "Completed installations and renewals will appear here."))
+                    }
                     ForEach(vm.history) { item in
                         QLSettingsRow(vm.redactDiagnostic(item.message), subtitle: QLFormat.formattedLocalRefresh(item.ts)) {
                             Text(LocalizedStringKey(item.outcome)).font(QLType.caption)
@@ -201,13 +206,12 @@ public struct DevicesAndAppsView: View {
                         .font(QLType.caption).foregroundStyle(.secondary)
                 }
                 QLSettingsSection("Managed apps") {
-                    managedAppsHeaderTrailing
+                    if !vm.managedApps.isEmpty { managedAppsHeaderTrailing }
                 } content: {
                     managedAppsListContent
                 }
             }
         }
-        .qlTopProgressiveBlur(height: 120)
     }
 
     private var managedAppsHeaderTrailing: some View {
@@ -219,11 +223,6 @@ public struct DevicesAndAppsView: View {
                         .font(QLType.meta)
                         .foregroundStyle(.secondary)
                 }
-            } else if let mins = vm.settings.refreshIntervalMinutes, vm.settings.autoRefreshEnabled {
-                Text("Every \(mins) min")
-                    .font(QLType.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
             } else if let checked = vm.lastDeviceCheck {
                 Text("Checked \(checked.formatted(date: .omitted, time: .shortened))")
                     .font(QLType.meta)
@@ -245,18 +244,17 @@ public struct DevicesAndAppsView: View {
     @ViewBuilder
     private var managedAppsListContent: some View {
         if vm.managedApps.isEmpty {
-            VStack(spacing: QLSpacing.sm) {
-                QLEmptyIconWell(.refresh)
-                Text("No managed apps")
-                    .font(QLType.bodyMedium)
-                Text("Apps installed with Auto-Refresh appear here with their signing deadlines")
-                    .font(QLType.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+            VStack(spacing: QLSpacing.md) {
+                QLPlaceholder(symbol: "arrow.triangle.2.circlepath", title: String(localized: "No managed apps"),
+                              detail: String(localized: "Apps installed with Auto-Refresh appear here with their signing deadlines"))
+                if let onChoosePackage {
+                    Button("Choose IPA…", action: onChoosePackage)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
             }
+            .padding(.vertical, QLSpacing.xxl)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
-            .padding(.horizontal, QLSpacing.lg)
         } else {
             ForEach(Array(vm.managedApps.enumerated()), id: \.element.id) { idx, app in
                 if idx > 0 { QLSettingsDivider() }

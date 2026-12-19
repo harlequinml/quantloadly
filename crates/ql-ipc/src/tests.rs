@@ -472,3 +472,50 @@ async fn concurrent_rpcs_on_one_connection_and_device_hub_fanout() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn inventory_uses_one_identity_and_preserves_public_fields_when_retry_is_invalid() {
+    let store = ql_store::StateStore::open_in_memory().unwrap();
+    let app = ql_store::ManagedAppRecord {
+        id: "inventory".into(),
+        device_udid: "fixture".into(),
+        apple_id: "test@example.org".into(),
+        team_id: "TEAM".into(),
+        original_bundle_id: "com.original".into(),
+        signed_bundle_id: "com.original.team".into(),
+        app_name: "Demo".into(),
+        ipa_storage_path: "/missing/private.ipa".into(),
+        recipe_json: "{}".into(),
+        signing_mode: "apple_id_sideload".into(),
+        cert_expires_at: None,
+        profile_expires_at: "2030-01-01T00:00:00Z".parse().unwrap(),
+        auto_refresh: true,
+        last_refreshed_at: None,
+        last_error: None,
+        status: "active".into(),
+    };
+    store.upsert_managed_app(&app).unwrap();
+    store
+        .set_setting("refresh_retry:inventory", &"invalid")
+        .unwrap();
+    let view = serde_json::from_str::<Value>(&refresh::inventory(&store, json!(1)).unwrap())
+        .unwrap()["result"]
+        .clone();
+    assert_eq!(view["installations"].as_array().unwrap().len(), 1);
+    let row = &view["apps"][0];
+    for (key, value) in json!(app).as_object().unwrap() {
+        if matches!(key.as_str(), "recipe_json" | "ipa_storage_path") {
+            assert!(row.get(key).is_none());
+        } else {
+            assert_eq!(row.get(key), Some(value));
+        }
+    }
+    assert!(row["next_refresh"].is_null());
+    store.begin_install(&ql_core::from_managed(&app)).unwrap();
+    let pending = serde_json::from_str::<Value>(&refresh::inventory(&store, json!(1)).unwrap())
+        .unwrap()["result"]
+        .clone();
+    assert_eq!(pending["installations"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["apps"][0]["status"], "pending");
+    assert!(pending["apps"][0]["next_refresh"].is_null());
+}
