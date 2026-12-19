@@ -37,7 +37,7 @@ The app targets Apple Silicon and macOS 14 or later. The documented local build 
 | Auto-Refresh | Scheduling helper, saved install inputs and identity, per-device locking, record revision checks, retries, and no polling while globally disabled | Background notification delivery across configurations |
 | Packaging | arm64 Debug/Release builds, app icon, and DMG/PKG smoke checks | Runtime coverage across the supported OS range |
 
-Version 1.1.0 includes a Russian string catalog for the interface, every daemon error code and job stages. Technical diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Signed protocol imports require a build with a pinned key. See the [protocol profile reference](protocol-profile.md).
+Version 1.2.0 includes a Russian string catalog for the interface, every daemon error code and job stages. Technical diagnostics remain in English. See the [Russian guide](usage.ru.md). Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Intel Macs, Apple TV, visionOS, built-in Anisette, and App Store DRM removal are outside the current release scope. Signed protocol imports require a build with a pinned key. See the [protocol profile reference](protocol-profile.md).
 
 ## Automated checks
 

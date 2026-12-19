@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before proposing, check [implementation status](https://github.com/harlequinml/quantloadly/blob/main/docs/STATUS.md) — some features are explicitly out of scope for v1.0.0.
+        Before proposing, check [implementation status](https://github.com/harlequinml/quantloadly/blob/main/docs/STATUS.md) — some features are explicitly out of scope for v1.2.0.
 
   - type: textarea
     id: problem
