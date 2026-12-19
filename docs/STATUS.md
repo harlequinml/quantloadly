@@ -8,8 +8,6 @@
 
 The macOS app groups settings by task and supports opening an IPA with ⌘O. Auto-Refresh uses the earliest verified expiry, with a default window of 120 hours. The menu offers six-hour steps down to 6 hours. Existing minute schedules are ignored. The database remains at schema 3. See the [release notes](release-notes/v1.2.0.md).
 
-The [scheduler](auto-refresh-2026-12-20.md), [performance](performance-2026-12-20.md) and [resource](resources-2026-12-20.md) reports describe intermediate development builds based on 1.1.0. They measure specific workloads. Battery life on a real installation depends on usage and device connectivity.
-
 ## Version 1.1.0
 
 Version 1.1.0 was published on 2026-12-17. See the [release notes](release-notes/v1.1.0.md) and [changelog](../CHANGELOG.md).
@@ -59,4 +57,4 @@ On 2026-12-20 the 1.2.0 release tree passed local verification on macOS 27.3 arm
 
 ## Local verification of 1.1.0
 
-On 2026-12-17 the 1.1.0 working tree passed `just ci` on macOS 27.3 arm64 with Xcode 27.3 and Rust 1.100.1: 212 Rust tests (one live Wi-Fi test skipped), 21 Swift tests and 16 bundle checks. The Rust suite also passed three more parallel runs, two single-threaded runs and a run on Rust 1.89. SwiftLint strict reported no violations. Cargo Deny passed with 31 duplicate-version warnings; ten known advisories reached through apple-codesign and idevice remain under documented exceptions. Six fuzz targets ran with AddressSanitizer; one crash in `.deb` parsing was found and fixed. The optional Keychain feature built and passed its tests. Physical-device and live Apple checks for this version are listed in the [manual verification matrix](manual-tests.md#checks-for-110). The full audit report is in Russian: [AUDIT_FINAL_1.1.0.ru.md](AUDIT_FINAL_1.1.0.ru.md).
+On 2026-12-17 the 1.1.0 working tree passed `just ci` on macOS 27.3 arm64 with Xcode 27.3 and Rust 1.100.1: 212 Rust tests (one live Wi-Fi test skipped), 21 Swift tests and 16 bundle checks. The Rust suite also passed three more parallel runs, two single-threaded runs and a run on Rust 1.89. SwiftLint strict reported no violations. Cargo Deny passed with 31 duplicate-version warnings; ten known advisories reached through apple-codesign and idevice remain under documented exceptions. Six fuzz targets ran with AddressSanitizer; one crash in `.deb` parsing was found and fixed. The optional Keychain feature built and passed its tests. Physical-device and live Apple checks for this version are listed in the [manual verification matrix](manual-tests.md#checks-for-110).
