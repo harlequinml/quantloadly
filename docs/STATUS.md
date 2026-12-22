@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.2.1**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.1) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+[**v1.2.2**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.2) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
 ## Version 1.2.2
 
@@ -61,7 +61,7 @@ For evidence from live accounts, physical devices, and clean installations, use 
 
 ## Local verification of 1.2.2
 
-On 2026-12-22 the 1.2.2 working tree passed on macOS 27.3 arm64: 227 Rust tests (the same two ignored), 27 Swift tests and 16 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks`, and the hygiene checks. The launcher code was run in a test bundle with its own identifier: it kept a current helper, replaced one whose file had changed, and waited for a busy one. Installing 1.2.2 over an earlier version, a daemon left from another release, Rust 1.89, physical devices and VoiceOver were not checked.
+On 2026-12-22 the 1.2.2 working tree passed on macOS 27.3 arm64: 227 Rust tests (the same two ignored), 27 Swift tests and 16 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks`, and the hygiene checks. The launcher code was run in a test bundle with its own identifier: it kept a current helper, replaced one whose file had changed, and waited for a busy one. Installing 1.2.2 over an earlier version, a daemon left from another release, physical devices and VoiceOver were not checked. GitHub Actions passed on the release commit, including the Rust 1.89 check.
 
 On the maintainer's Mac the installed 1.2.1 app recorded two completed installations with a live Apple ID on 2026-12-22. The device model, iOS version and connection type were not recorded.
 
