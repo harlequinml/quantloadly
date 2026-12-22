@@ -15,11 +15,17 @@ enum DaemonLauncher {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         let targetPath = url.standardizedFileURL.path
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: daemonBundleId)
+        let executable = url.appendingPathComponent("Contents/MacOS/QuantloadlyDaemon")
         var alreadyRunningCurrent = false
         var obsolete: [NSRunningApplication] = []
+        var replaced: [NSRunningApplication] = []
         for app in running {
             if app.bundleURL?.standardizedFileURL.path == targetPath, !app.isTerminated {
-                alreadyRunningCurrent = true
+                if RunningExecutable.isReplaced(pid: app.processIdentifier, executable: executable) {
+                    replaced.append(app)
+                } else {
+                    alreadyRunningCurrent = true
+                }
             } else if !app.isTerminated {
                 app.terminate()
                 obsolete.append(app)
@@ -28,13 +34,24 @@ enum DaemonLauncher {
         guard !alreadyRunningCurrent else { return }
         relaunchTask?.cancel()
         relaunchTask = Task { @MainActor in
-            await waitForTermination(obsolete)
+            // Stopping the helper also stops a refresh it started. Let it finish first.
+            while replaced.contains(where: { !$0.isTerminated && RunningExecutable.hasChildren(pid: $0.processIdentifier) }) {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+            }
+            for app in replaced where !app.isTerminated { app.terminate() }
+            await waitForTermination(obsolete + replaced)
             guard !Task.isCancelled else { return }
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = false
             cfg.createsNewApplicationInstance = false
             _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
         }
+    }
+
+    static func stop() {
+        relaunchTask?.cancel()
+        for app in running { app.terminate() }
     }
 
     private static func waitForTermination(_ obsolete: [NSRunningApplication]) async {

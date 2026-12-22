@@ -45,6 +45,39 @@ struct DesktopTests {
     }
 
     @Test
+    func replacingAProgramFileMarksItsProcessAsOutdated() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("ql-replaced-\(UUID().uuidString)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let program = folder.appendingPathComponent("program")
+        let source = URL(fileURLWithPath: "/bin/sleep")
+        try files.copyItem(at: source, to: program)
+
+        let process = Process()
+        process.executableURL = program
+        process.arguments = ["30"]
+        try process.run()
+        defer { process.terminate() }
+        let pid = process.processIdentifier
+        #expect(!RunningExecutable.isReplaced(pid: pid, executable: program))
+        #expect(RunningExecutable.hasChildren(pid: getpid()))
+        #expect(!RunningExecutable.hasChildren(pid: pid))
+
+        try files.removeItem(at: program)
+        #expect(!RunningExecutable.isReplaced(pid: pid, executable: program))
+        try files.copyItem(at: source, to: program)
+        #expect(RunningExecutable.isReplaced(pid: pid, executable: program))
+    }
+
+    @Test
+    func daemonFromAnotherReleaseIsRecognized() {
+        #expect(AppViewModel.isAnotherRelease("1.2.0", than: "1.2.1"))
+        #expect(!AppViewModel.isAnotherRelease("1.2.1", than: "1.2.1"))
+        #expect(!AppViewModel.isAnotherRelease("1.2.1", than: nil))
+    }
+
+    @Test
     func helperPreservesLastError() async {
         let output = await SubprocessRunner().run(
             binaryPath: "/bin/sh",

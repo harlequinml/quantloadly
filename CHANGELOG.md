@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-22
+
+### Fixed
+
+- Updating Quantloadly in place now replaces the Auto-Refresh helper that is already running. Before, the previous version kept running until the next login. A refresh in progress finishes first.
+- An app opened right after an update no longer stays connected to the daemon of the previous version, unless it may still own an unfinished job.
+- **Stop helper** also cancels a pending restart of the helper.
+
 ## [1.2.1] - 2026-12-22
 
 ### Added

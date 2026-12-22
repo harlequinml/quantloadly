@@ -239,8 +239,13 @@ public final class AppViewModel {
                 let hello = try await client.hello()
                 supportsDeviceWatch = hello.supportsInstallIdentity == true
                 usesStdio = hello.transport == "stdio"
+                // After an update the previous daemon may still be running. Keep it only
+                // while it may own a job that this launch has to recover.
+                let outdated = savedJobID() == nil
+                    && Self.isAnotherRelease(hello.version)
                 if hello.transport != "stdio"
-                    && (hello.supportsJobStatus != true || hello.supportsAnisetteServerLists != true || !supportsDeviceWatch) {
+                    && (outdated || hello.supportsJobStatus != true
+                        || hello.supportsAnisetteServerLists != true || !supportsDeviceWatch) {
                     await client.disconnect()
                     try await connectBundledDaemon()
                 }

@@ -165,7 +165,7 @@ public struct SettingsView: View {
             ) {
                 Button(helperRunning ? String(localized: "Stop helper") : String(localized: "Start helper")) {
                     if helperRunning {
-                        for app in DaemonLauncher.running { app.terminate() }
+                        DaemonLauncher.stop()
                     } else {
                         DaemonLauncher.ensureDaemonRunning()
                     }

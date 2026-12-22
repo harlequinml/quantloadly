@@ -4,6 +4,10 @@
 
 [**v1.2.1**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.1) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.2
+
+Updating the app in place replaces the running Auto-Refresh helper and does not keep using the previous daemon. The database remains at schema 3. See the [release notes](release-notes/v1.2.2.md).
+
 ## Version 1.2.1
 
 Auto-Refresh keeps retrying after device, account-limit and temporary Apple errors, and an app stopped by another error can be resumed with **Try again**. The database remains at schema 3. See the [release notes](release-notes/v1.2.1.md).
@@ -54,6 +58,12 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.2
+
+On 2026-12-22 the 1.2.2 working tree passed on macOS 27.3 arm64: 227 Rust tests (the same two ignored), 27 Swift tests and 16 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks`, and the hygiene checks. The launcher code was run in a test bundle with its own identifier: it kept a current helper, replaced one whose file had changed, and waited for a busy one. Installing 1.2.2 over an earlier version, a daemon left from another release, Rust 1.89, physical devices and VoiceOver were not checked.
+
+On the maintainer's Mac the installed 1.2.1 app recorded two completed installations with a live Apple ID on 2026-12-22. The device model, iOS version and connection type were not recorded.
 
 ## Local verification of 1.2.1
 
