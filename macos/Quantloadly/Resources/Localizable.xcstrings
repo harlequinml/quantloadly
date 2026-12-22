@@ -5807,6 +5807,83 @@
           }
         }
       }
+    },
+    "Status check timed out": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка состояния не завершилась вовремя"
+          }
+        }
+      }
+    },
+    "Auto-Refresh status unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Состояние автообновления недоступно"
+          }
+        }
+      }
+    },
+    "Refreshed %lld · Failed %lld · Skipped %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено: %lld · Ошибок: %lld · Пропущено: %lld"
+          }
+        }
+      }
+    },
+    "launchctl %@ failed with exit status %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда launchctl %@ завершилась с кодом %lld."
+          }
+        }
+      }
+    },
+    "launchctl %@ failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка команды launchctl %@: %@"
+          }
+        }
+      }
+    },
+    "Only .ipa files can be opened here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Здесь можно открыть только файлы .ipa."
+          }
+        }
+      }
+    },
+    "Try again": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторить"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

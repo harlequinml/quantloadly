@@ -29,6 +29,22 @@ struct DesktopTests {
     }
 
     @Test
+    func helperRecognizesTheRefreshSummary() {
+        #expect(RefreshSummaryText.localized(from: "noise\nRefreshed 2 · Failed 1 · Skipped 3\n")?.isEmpty == false)
+        #expect(RefreshSummaryText.counts(in: "Refreshed 2 · Failed 1 · Skipped 3") == [2, 1, 3])
+        #expect(RefreshSummaryText.localized(from: "Refreshed soon") == nil)
+        #expect(RefreshSummaryText.localized(from: "") == nil)
+    }
+
+    @Test
+    func waitingForLaunchdStopsAtTheLimit() {
+        var checks = 0
+        #expect(LaunchAgentManager.wait(attempts: 5, interval: 0) { checks += 1; return checks == 3 })
+        #expect(checks == 3)
+        #expect(!LaunchAgentManager.wait(attempts: 2, interval: 0) { false })
+    }
+
+    @Test
     func helperPreservesLastError() async {
         let output = await SubprocessRunner().run(
             binaryPath: "/bin/sh",

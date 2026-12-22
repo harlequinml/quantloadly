@@ -235,7 +235,7 @@ public struct DevicesAndAppsView: View {
             .controlSize(.small)
             .disabled(
                 !vm.hasConnectedIOSDevice
-                    || vm.activeJobId != nil
+                    || vm.isJobBusy
                     || vm.managedApps.isEmpty
             )
         }
@@ -327,9 +327,11 @@ public struct DevicesAndAppsView: View {
         HStack {
             if app.status == "needs_reauth" {
                 Button("Sign in again") { vm.reauthenticate = app.appleId }
-            } else if app.status == "active" && app.autoRefresh {
-                Button("Refresh") { Task { await vm.triggerRefreshNow(force: true, appId: app.id) } }
-                    .disabled(!connected || vm.isJobBusy)
+            } else if ["active", "fatal_error"].contains(app.status) && app.autoRefresh {
+                Button(app.status == "active" ? "Refresh" : "Try again") {
+                    Task { await vm.triggerRefreshNow(force: true, appId: app.id) }
+                }
+                .disabled(!connected || vm.isJobBusy)
             }
             Button("Replace IPA…") { vm.replaceSource(app) }.disabled(vm.isJobBusy || !connected)
             if let bytes = app.cacheBytes {

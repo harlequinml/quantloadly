@@ -1,5 +1,20 @@
 import AppKit
 
+/// Reads the summary line printed by `quantloadlyd refresh`
+/// ("Refreshed 1 · Failed 0 · Skipped 2") and shows it in the user's language.
+enum RefreshSummaryText {
+    static func localized(from output: String) -> String? {
+        guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix("Refreshed ") }),
+              let counts = counts(in: line) else { return nil }
+        return String(localized: "Refreshed \(counts[0]) · Failed \(counts[1]) · Skipped \(counts[2])")
+    }
+
+    static func counts(in line: some StringProtocol) -> [Int]? {
+        let counts = line.split(separator: " ").compactMap { Int($0) }
+        return counts.count == 3 ? counts : nil
+    }
+}
+
 extension DaemonAppDelegate {
     func rebuildMenu() {
         menu.removeAllItems()

@@ -166,7 +166,8 @@ impl JobProgress {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let persist = progress.terminal || status.progress.stage != progress.stage;
-        if progress.stage == "unpacking" {
+        // Both stages come before any installation request for the current app.
+        if matches!(progress.stage.as_str(), "connecting" | "unpacking") {
             status.installation_started = false;
         }
         status.installation_started |= progress.stage == "installing";
@@ -282,6 +283,37 @@ mod tests {
         assert_eq!(response["stage"], "completed");
         assert_eq!(response["terminal"], true);
         assert_eq!(response["installation_started"], true);
+    }
+
+    #[tokio::test]
+    async fn cancelling_before_the_next_app_does_not_doubt_the_finished_one() {
+        for (stages, expected) in [
+            (
+                &["connecting", "unpacking", "installing", "connecting"][..],
+                "cancelled",
+            ),
+            (
+                &["connecting", "unpacking", "installing"][..],
+                "outcome_unknown",
+            ),
+        ] {
+            let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+            let (sender, receiver) = mpsc::channel(1);
+            let (progress, callback) = JobProgress::new("refresh", &sender, Some(store.clone()));
+            drop(receiver);
+            for stage in stages {
+                callback(StageProgress {
+                    stage: (*stage).to_owned(),
+                    percent: 50,
+                    message: "fixture".into(),
+                    terminal: false,
+                });
+            }
+            let cancelled = QlError::new(ErrorCode::JobCancelled, "cancelled", false);
+            progress.finish(Err(cancelled)).await;
+            let status = store.job_status::<JobStatus>("refresh").unwrap().unwrap();
+            assert_eq!(status.response("refresh", false)["stage"], expected);
+        }
     }
 
     #[tokio::test]

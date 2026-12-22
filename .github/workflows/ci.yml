@@ -13,6 +13,7 @@ permissions:
 jobs:
   msrv:
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -46,16 +47,14 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Check shell scripts and scan the checkout for secrets
-        run: |
-          brew install shellcheck gitleaks
-          shellcheck scripts/*.sh
-          gitleaks dir --redact --no-banner .
-
       - name: Install CLI tools
         env:
           SWIFTLINT_VERSION: "0.65.1"
           SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
+          SHELLCHECK_VERSION: "0.12.0"
+          SHELLCHECK_SHA256: "4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a"
           XCODEGEN_VERSION: "2.49.0"
           XCODEGEN_SHA256: "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
         run: |
@@ -78,7 +77,26 @@ jobs:
           echo "${XCODEGEN_SHA256}  $tools/xcodegen.zip" | shasum -a 256 -c -
           unzip -o -q "$tools/xcodegen.zip" -d "$tools/xcodegen"
           install -m 0755 "$tools/xcodegen/xcodegen/bin/xcodegen" "$HOME/.local/bin/xcodegen"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_darwin_arm64.tar.gz" \
+            -o "$tools/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256}  $tools/gitleaks.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$tools/gitleaks.tar.gz" -C "$tools" gitleaks
+          install -m 0755 "$tools/gitleaks" "$HOME/.local/bin/gitleaks"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.darwin.aarch64.tar.xz" \
+            -o "$tools/shellcheck.tar.xz"
+          echo "${SHELLCHECK_SHA256}  $tools/shellcheck.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools"
+          install -m 0755 "$tools/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check shell scripts and scan the checkout for secrets
+        run: |
+          shellcheck scripts/*.sh
+          gitleaks dir --redact --no-banner .
 
       - name: Rust format check
         run: cargo fmt --all -- --check

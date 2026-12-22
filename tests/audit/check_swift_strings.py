@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ROOT / "macos/Quantloadly/Sources"
+SOURCES = [ROOT / "macos/Quantloadly/Sources", ROOT / "macos/Quantloadly/DaemonSources"]
 CATALOG = ROOT / "macos/Quantloadly/Resources/Localizable.xcstrings"
 
 # Calls whose first string literal argument is a LocalizedStringKey or
@@ -175,10 +175,11 @@ def verbatim_literals(path: Path):
                 yield line_of(text, match.start()), literal
 
 
-def check(sources: Path, catalog: dict) -> list[str]:
+def check(sources: list[Path], catalog: dict) -> list[str]:
+    files = sorted(path for root in sources for path in root.rglob("*.swift"))
     keys = {normalize_key(key) for key in catalog["strings"]}
     missing = []
-    for path in sorted(sources.rglob("*.swift")):
+    for path in files:
         for number, literal in literals(path):
             text = literal
             # Symbols, numbers and empty strings need no translation.
@@ -187,7 +188,7 @@ def check(sources: Path, catalog: dict) -> list[str]:
             if text not in keys:
                 shown = literal.replace("\u0000", "\\(…)")
                 missing.append(f"{path.relative_to(ROOT)}:{number}: {shown}")
-    for path in sorted(sources.rglob("*.swift")):
+    for path in files:
         for number, literal in verbatim_literals(path):
             shown = literal.replace("\u0000", "\\(…)")
             missing.append(f"{path.relative_to(ROOT)}:{number}: shown untranslated: {shown}")

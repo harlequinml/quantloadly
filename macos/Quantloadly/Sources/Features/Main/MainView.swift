@@ -390,6 +390,7 @@ public struct MainView: View {
         _ = first.loadObject(ofClass: URL.self) { url, _ in
             guard let url else { return }
             Task { @MainActor in
+                guard vm.acceptsDroppedFile(url) else { return }
                 selectedPane = .sideload
                 await vm.inspectIPA(url: url)
             }

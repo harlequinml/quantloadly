@@ -37,9 +37,9 @@ public enum LaunchAgentManagerError: LocalizedError, Sendable {
         case .launchctlFailed(let command, let status, let message):
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                return "launchctl \(command) failed with exit status \(status)."
+                return String(localized: "launchctl \(command) failed with exit status \(Int(status)).")
             }
-            return "launchctl \(command) failed: \(trimmed)"
+            return String(localized: "launchctl \(command) failed: \(trimmed)")
         }
     }
 }
@@ -239,7 +239,13 @@ public final class LaunchAgentManager {
             return (smStatus == .notRegistered || smStatus == .notFound) && isUserPlistStale(for: kind)
         }
         guard !staleKinds.isEmpty else { return }
-        try? installUserAgents(for: staleKinds, smFailures: [])
+        do {
+            try installUserAgents(for: staleKinds, smFailures: [])
+        } catch {
+            // The agents were registered before and are now gone. Allow another
+            // automatic attempt. An explicit unregister leaves no plist to replace.
+            UserDefaults.standard.removeObject(forKey: registrationAttemptedKey)
+        }
     }
 
     private static func isUserPlistStale(for kind: LaunchAgentKind) -> Bool {
@@ -308,6 +314,9 @@ public final class LaunchAgentManager {
             for (index, kind) in pendingKinds.enumerated() {
                 if isJobLoaded(label: kind.label) {
                     try? bootout(label: kind.label)
+                    // launchd removes a running job asynchronously. Until it is gone,
+                    // bootstrap fails or finds the outdated job.
+                    _ = wait(attempts: 50, interval: 0.1) { !isJobLoaded(label: kind.label) }
                 }
                 try bootstrapAgent(label: kind.label, plistURL: plistURLs[index])
                 bootstrappedLabels.append(kind.label)

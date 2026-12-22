@@ -26,6 +26,9 @@ use tracing::{debug, warn};
 
 const LABEL: &str = "quantloadly";
 const AFC_OP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Limit for a single request outside an installation. It must stay below the
+/// app's 45-second IPC deadline, so that a silent device ends in a device error.
+const DEVICE_QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_PROXY_TIMEOUT: Duration = Duration::from_secs(600);
 /// Short shared cache for device enumeration. `list_devices` opens usbmuxd and a
 /// Lockdown session per device, and status refreshes arrive in bursts.
@@ -86,6 +89,19 @@ where
             )),
         },
     }
+}
+
+async fn device_query<T>(
+    timeout: Duration,
+    query: impl std::future::Future<Output = Result<T, QlError>>,
+) -> Result<T, QlError> {
+    with_cancel_timeout(
+        &CancellationToken::new(),
+        timeout,
+        "The device did not answer. Unlock it or reconnect it via USB, then retry.",
+        query,
+    )
+    .await
 }
 
 /// Chunk message sent into [`DeviceService::install_streaming_ipa`].
@@ -319,15 +335,19 @@ impl DeviceService for IdeviceService {
         if let Some(cached) = cached_devices() {
             return Ok((*cached).clone());
         }
-        let mut conn = connect_usbmuxd().await?;
-        let raw_devices = conn.get_devices().await.map_err(map_idevice_error)?;
-        let mut pair_records = HashMap::with_capacity(raw_devices.len());
-        for dev in &raw_devices {
-            if !pair_records.contains_key(&dev.udid) {
-                pair_records.insert(dev.udid.clone(), conn.get_pair_record(&dev.udid).await.ok());
+        let (raw_devices, pair_records) = device_query(DEVICE_QUERY_TIMEOUT, async {
+            let mut conn = connect_usbmuxd().await?;
+            let raw_devices = conn.get_devices().await.map_err(map_idevice_error)?;
+            let mut pair_records = HashMap::with_capacity(raw_devices.len());
+            for dev in &raw_devices {
+                if !pair_records.contains_key(&dev.udid) {
+                    pair_records
+                        .insert(dev.udid.clone(), conn.get_pair_record(&dev.udid).await.ok());
+                }
             }
-        }
-        drop(conn);
+            Ok((raw_devices, pair_records))
+        })
+        .await?;
 
         let addr = UsbmuxdAddr::from_env_var().unwrap_or_default();
         let queries = raw_devices.into_iter().map(|dev| {
@@ -628,14 +648,16 @@ impl DeviceService for IdeviceService {
     }
 
     async fn list_installed_apps(&self, udid: &str) -> Result<Vec<InstalledAppInfo>, QlError> {
-        let provider = resolve_provider(udid).await?;
-        let mut inst = InstallationProxyClient::connect(&provider)
-            .await
-            .map_err(map_idevice_error)?;
-        let apps = inst
-            .get_apps(Some("User"), None)
-            .await
-            .map_err(map_idevice_error)?;
+        let apps = device_query(DEVICE_QUERY_TIMEOUT, async {
+            let provider = resolve_provider(udid).await?;
+            let mut inst = InstallationProxyClient::connect(&provider)
+                .await
+                .map_err(map_idevice_error)?;
+            inst.get_apps(Some("User"), None)
+                .await
+                .map_err(map_idevice_error)
+        })
+        .await?;
         let mut result = Vec::with_capacity(apps.len());
         for (bundle_id, val) in apps {
             let dict = val.as_dictionary();
@@ -661,12 +683,15 @@ impl DeviceService for IdeviceService {
     }
 
     async fn export_pairing_file(&self, udid: &str) -> Result<Vec<u8>, QlError> {
-        let mut conn = connect_usbmuxd().await?;
-        let pair = conn
-            .get_pair_record(udid)
-            .await
-            .map_err(map_idevice_error)?;
-        pair.serialize().map_err(map_idevice_error)
+        device_query(DEVICE_QUERY_TIMEOUT, async {
+            let mut conn = connect_usbmuxd().await?;
+            let pair = conn
+                .get_pair_record(udid)
+                .await
+                .map_err(map_idevice_error)?;
+            pair.serialize().map_err(map_idevice_error)
+        })
+        .await
     }
 
     async fn inject_pairing_file(
@@ -677,21 +702,23 @@ impl DeviceService for IdeviceService {
         data: &[u8],
     ) -> Result<(), QlError> {
         validate_pairing_destination(remote_path)?;
-        let provider = resolve_provider(udid).await?;
-        let house_arrest = HouseArrestClient::connect(&provider)
-            .await
-            .map_err(map_idevice_error)?;
-        let mut afc = house_arrest
-            .vend_documents(bundle_id.to_owned())
-            .await
-            .map_err(map_idevice_error)?;
-        let mut file = afc
-            .open(remote_path, AfcFopenMode::WrOnly)
-            .await
-            .map_err(map_idevice_error)?;
-        file.write_entire(data).await.map_err(map_idevice_error)?;
-        file.close().await.map_err(map_idevice_error)?;
-        Ok(())
+        device_query(DEVICE_QUERY_TIMEOUT, async {
+            let provider = resolve_provider(udid).await?;
+            let house_arrest = HouseArrestClient::connect(&provider)
+                .await
+                .map_err(map_idevice_error)?;
+            let mut afc = house_arrest
+                .vend_documents(bundle_id.to_owned())
+                .await
+                .map_err(map_idevice_error)?;
+            let mut file = afc
+                .open(remote_path, AfcFopenMode::WrOnly)
+                .await
+                .map_err(map_idevice_error)?;
+            file.write_entire(data).await.map_err(map_idevice_error)?;
+            file.close().await.map_err(map_idevice_error)
+        })
+        .await
     }
 }
 
@@ -1116,6 +1143,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((route, attempts, notified), (ConnectionKind::Usb, 3, 1));
+    }
+
+    #[tokio::test]
+    async fn silent_device_query_ends_before_the_ipc_deadline() {
+        assert!(DEVICE_QUERY_TIMEOUT < Duration::from_secs(45));
+        let error = device_query(
+            Duration::from_millis(20),
+            std::future::pending::<Result<(), QlError>>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DeviceWifiAsleep);
+        assert!(error.retryable);
     }
 
     #[tokio::test]

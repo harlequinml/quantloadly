@@ -130,10 +130,14 @@ struct RefreshAppStatus {
 }
 
 fn sweep_orphaned_daemon_temp_files() {
+    sweep_orphaned_temp_files_in(&std::env::temp_dir());
+}
+
+fn sweep_orphaned_temp_files_in(directory: &std::path::Path) {
     let cutoff = std::time::SystemTime::now()
         .checked_sub(Duration::from_secs(24 * 3600))
         .unwrap_or(std::time::UNIX_EPOCH);
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+    let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
@@ -141,7 +145,7 @@ fn sweep_orphaned_daemon_temp_files() {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        let is_job_dir = name_str.starts_with("ql-job-");
+        let is_job_dir = name_str.starts_with("ql-job-") || name_str.starts_with("ql-inspect-");
         let is_signed_ipa = name_str.starts_with("ql-signed-") && name_str.ends_with(".ipa");
         if !is_job_dir && !is_signed_ipa {
             continue;
@@ -508,4 +512,45 @@ async fn async_main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_removes_only_stale_quantloadly_files() {
+        let root = std::env::temp_dir().join(format!("ql-sweep-test-{}", std::process::id()));
+        let day = Duration::from_secs(24 * 3600);
+        let stale = std::time::SystemTime::now().checked_sub(day * 2).unwrap();
+        for name in [
+            "ql-job-old",
+            "ql-inspect-old",
+            "ql-inspect-new",
+            "other-old",
+        ] {
+            std::fs::create_dir_all(root.join(name).join("nested")).unwrap();
+        }
+        std::fs::write(root.join("ql-signed-old.ipa"), b"fixture").unwrap();
+        for name in [
+            "ql-job-old",
+            "ql-inspect-old",
+            "other-old",
+            "ql-signed-old.ipa",
+        ] {
+            let entry = std::fs::File::open(root.join(name)).unwrap();
+            entry.set_modified(stale).unwrap();
+        }
+
+        sweep_orphaned_temp_files_in(&root);
+
+        let mut left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(left, ["other-old", "ql-inspect-new"]);
+    }
 }

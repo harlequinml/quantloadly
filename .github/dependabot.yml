@@ -1,10 +1,17 @@
 version: 2
 
 updates:
+  # fuzz/ is a separate workspace that builds the main crates. CI checks both lock
+  # files with --locked, so one pull request must update a dependency in both.
   - package-ecosystem: "cargo"
-    directory: "/"
+    directories:
+      - "/"
+      - "/fuzz"
     schedule:
       interval: "weekly"
+    groups:
+      cargo:
+        group-by: dependency-name
     target-branch: "main"
     open-pull-requests-limit: 3
 

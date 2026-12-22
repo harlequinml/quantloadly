@@ -38,6 +38,15 @@ extension LaunchAgentManager {
         )
     }
 
+    /// Checks `condition` up to `attempts` times and returns whether it became true.
+    static func wait(attempts: Int, interval: TimeInterval, until condition: () -> Bool) -> Bool {
+        for attempt in 0..<attempts {
+            if attempt > 0 { Thread.sleep(forTimeInterval: interval) }
+            if condition() { return true }
+        }
+        return false
+    }
+
     static func isJobLoaded(label: String) -> Bool {
         guard let result = try? runLaunchctl(["print", "\(guiDomain)/\(label)"]) else {
             return false

@@ -9,7 +9,7 @@
 | Verify a physical device, Apple account, or clean Mac | [Manual verification matrix](manual-tests.md) |
 | Build from source or contribute | [Contributor guide](../CONTRIBUTING.md) |
 | Understand the trust model or report a vulnerability | [Security policy](../SECURITY.md) |
-| Package or publish a release | [Release process](releasing.md) · [Release notes for 1.2.0](release-notes/v1.2.0.md) |
+| Package or publish a release | [Release process](releasing.md) · [Release notes for 1.2.1](release-notes/v1.2.1.md) |
 | Understand processes, data and Auto-Refresh | [Architecture](architecture.md) |
 | Integrate with the daemon | [IPC reference](ipc.md) · [Apple protocol profile](protocol-profile.md) |
 

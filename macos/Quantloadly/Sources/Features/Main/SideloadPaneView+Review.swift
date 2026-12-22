@@ -56,10 +56,15 @@ extension SideloadPaneView {
                 }
             }
             if vm.updateIdentity?.pending == true {
-                Text("Check the installed version on your device before retrying.").foregroundStyle(.orange).padding()
+                Text("Check the installed version on your device before retrying.")
+                    .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
+                    .padding()
             }
             if let issue = vm.blockingIssue {
-                Text(vm.redactDiagnostic(issue)).foregroundStyle(.red).font(QLType.caption).padding()
+                Text(vm.redactDiagnostic(issue))
+                    .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
+                    .font(QLType.caption)
+                    .padding()
             }
         }
     }

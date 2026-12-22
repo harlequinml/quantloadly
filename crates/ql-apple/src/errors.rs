@@ -21,6 +21,11 @@ pub fn map_apple_error(ec: i64, em: &str) -> QlError {
     QlError::new(code, em, retryable).with_raw_code(ec.to_string())
 }
 
+/// Whether an HTTP status from Apple describes a passing condition: rate limiting or a server fault.
+pub(crate) fn is_transient_http_status(status: u16) -> bool {
+    status == 429 || (500..600).contains(&status)
+}
+
 /// Maps HTTP-level Apple responses (e.g., `503` vs edge HTML `403`).
 #[must_use]
 pub fn map_apple_http_error(status: u16, is_html: bool) -> QlError {
@@ -43,7 +48,7 @@ pub fn map_apple_http_error(status: u16, is_html: bool) -> QlError {
     QlError::new(
         ErrorCode::AppleGrandSlamUnavailable,
         format!("Apple server returned HTTP {status}"),
-        status >= 500,
+        is_transient_http_status(status),
     )
     .with_raw_code(format!("HTTP_{status}"))
 }
@@ -58,7 +63,12 @@ mod tests {
             let err = map_apple_error(ec, "apple error");
             assert!(!err.retryable, "error {ec} must never auto-retry");
         }
-        assert!(map_apple_http_error(503, false).retryable);
+        for status in [429, 500, 502, 503, 504] {
+            assert!(map_apple_http_error(status, false).retryable, "{status}");
+        }
+        for status in [400, 401, 403, 404] {
+            assert!(!map_apple_http_error(status, false).retryable, "{status}");
+        }
         assert!(!map_apple_http_error(403, true).retryable);
         assert_eq!(
             map_apple_http_error(403, true).code,

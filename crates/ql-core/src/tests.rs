@@ -791,6 +791,139 @@ fn refresh_failures_pause_for_sign_in_when_the_saved_session_is_gone() {
 }
 
 #[test]
+fn refresh_failures_the_user_can_fix_elsewhere_keep_the_schedule() {
+    use crate::refresh::refresh_failure_status;
+    for code in [
+        ErrorCode::DeviceUntrusted,
+        ErrorCode::DeviceDeveloperModeDisabled,
+        ErrorCode::DeviceInsufficientStorage,
+        ErrorCode::AppleActiveAppLimitReached,
+        ErrorCode::AppleAppIdLimitReached,
+        ErrorCode::RemoteAnisetteConsentRequired,
+        ErrorCode::EnvAnisetteUnavailable,
+    ] {
+        let error = QlError::new(code, "fixture", false);
+        assert_eq!(refresh_failure_status(&error), "active", "{code:?}");
+    }
+    for code in [
+        ErrorCode::DeviceInstallProhibited,
+        ErrorCode::AppleGrandSlamUnavailable,
+        ErrorCode::Internal,
+    ] {
+        let error = QlError::new(code, "fixture", false);
+        assert_eq!(refresh_failure_status(&error), "fatal_error", "{code:?}");
+    }
+}
+
+#[test]
+fn turning_auto_refresh_on_resumes_a_stopped_app() {
+    let store = StateStore::open_in_memory().unwrap();
+    let app = sample_app("stopped", 1, "active", true);
+    store.upsert_managed_app(&app).unwrap();
+    let (_, revision) = store.managed_app_version(&app.id).unwrap().unwrap();
+    record_refresh_retry(&store, &app.id, Utc::now()).unwrap();
+    assert!(
+        store
+            .set_refresh_failure(&app.id, &revision, "fatal_error", "fixture")
+            .unwrap()
+    );
+    let due = || AutoRefreshScheduler::apps_due_for_refresh(&store, Utc::now(), 48).unwrap();
+    assert!(due().is_empty());
+
+    store.set_managed_app_auto_refresh(&app.id, false).unwrap();
+    let paused = store.managed_app(&app.id).unwrap().unwrap();
+    assert_eq!(paused.status, "fatal_error");
+    assert_eq!(paused.last_error.as_deref(), Some("fixture"));
+
+    store.set_managed_app_auto_refresh(&app.id, true).unwrap();
+    assert_eq!(due(), std::slice::from_ref(&app));
+    assert!(
+        store
+            .get_setting::<RefreshRetry>(&retry_key(&app.id))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn turning_auto_refresh_on_does_not_replace_a_required_sign_in() {
+    let store = StateStore::open_in_memory().unwrap();
+    let app = sample_app("signed-out", 1, "needs_reauth", false);
+    store.upsert_managed_app(&app).unwrap();
+    store.set_managed_app_auto_refresh(&app.id, true).unwrap();
+    let saved = store.managed_app(&app.id).unwrap().unwrap();
+    assert_eq!(saved.status, "needs_reauth");
+}
+
+#[test]
+fn installed_refresh_survives_a_switch_flipped_during_installation() {
+    let refreshed = |app: &ManagedAppRecord| ManagedAppRecord {
+        profile_expires_at: app.profile_expires_at + Duration::days(7),
+        last_refreshed_at: Some(Utc::now()),
+        ..app.clone()
+    };
+    let identity = |app: &ManagedAppRecord, revision: String| RefreshIdentity {
+        app: app.clone(),
+        revision,
+        extensions: None,
+        cached_inputs: false,
+        imported_key: None,
+    };
+
+    for global in [false, true] {
+        let store = StateStore::open_in_memory().unwrap();
+        store
+            .upsert_managed_app(&sample_app("app", 1, "active", true))
+            .unwrap();
+        let (app, revision) = store.managed_app_version("app").unwrap().unwrap();
+        let new = refreshed(&app);
+        if global {
+            store
+                .save_app_settings(&serde_json::json!({"auto_refresh_enabled": false}), false)
+                .unwrap();
+        } else {
+            store.set_managed_app_auto_refresh("app", false).unwrap();
+        }
+        let refresh = identity(&app, revision);
+        assert!(refresh.check_current(&store).is_err());
+        assert_eq!(
+            finish_install(&store, Some(new.clone()), None, Some(&refresh), None),
+            SideloadOutcome::Installed
+        );
+        let saved = store.managed_app("app").unwrap().unwrap();
+        assert_eq!(saved.status, "active");
+        assert_eq!(saved.profile_expires_at, new.profile_expires_at);
+        // The user's latest choice stays.
+        assert_eq!(saved.auto_refresh, global);
+        store.set_managed_app_auto_refresh("app", true).unwrap();
+    }
+
+    // Another source for the same app still wins over the running refresh.
+    let store = StateStore::open_in_memory().unwrap();
+    store
+        .upsert_managed_app(&sample_app("app", 1, "active", true))
+        .unwrap();
+    let (app, revision) = store.managed_app_version("app").unwrap().unwrap();
+    let replacement = ManagedAppRecord {
+        ipa_storage_path: "/tmp/other.ipa".to_owned(),
+        ..app.clone()
+    };
+    store.upsert_managed_app(&replacement).unwrap();
+    assert!(matches!(
+        finish_install(
+            &store,
+            Some(refreshed(&app)),
+            None,
+            Some(&identity(&app, revision)),
+            None
+        ),
+        SideloadOutcome::InstalledWithoutRefresh(_)
+    ));
+    let saved = store.managed_app("app").unwrap().unwrap();
+    assert_eq!(saved.ipa_storage_path, replacement.ipa_storage_path);
+}
+
+#[test]
 #[ignore = "manual scheduler benchmark"]
 fn benchmark_refresh_scan() {
     for (total, enabled) in [(10, 10), (100, 10), (1000, 10), (100, 100)] {

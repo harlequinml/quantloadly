@@ -15,7 +15,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 use x509_certificate::X509Certificate;
 
-use crate::errors::{map_apple_error, map_apple_http_error};
+use crate::errors::{is_transient_http_status, map_apple_error, map_apple_http_error};
 use crate::gsa::AuthenticatedSession;
 use crate::profile::{
     ProtocolProfile, apple_http_builder, read_response_body, service_retry_delay,
@@ -254,7 +254,7 @@ impl DeveloperClient {
                         "Developer Services {endpoint} HTTP {}{preview}",
                         status.as_u16()
                     ),
-                    status.as_u16() == 503,
+                    is_transient_http_status(status.as_u16()),
                 ));
             }
 
@@ -998,6 +998,69 @@ mod tests {
         assert!(!teams[0].is_paid);
         assert!(teams[1].is_paid);
         assert!(teams[2].is_paid);
+    }
+
+    #[tokio::test]
+    async fn rate_limits_and_server_faults_are_retryable() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let cases = [
+            (429, true),
+            (500, true),
+            (502, true),
+            (504, true),
+            (400, false),
+        ];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for (status, _) in cases {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let response = format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = DeveloperClient {
+            http: apple_http_builder()
+                .https_only(false)
+                .no_proxy()
+                .retry(reqwest::retry::never())
+                .build()
+                .unwrap(),
+            profile: ProtocolProfile::compiled_default().unwrap(),
+            session: AuthenticatedSession {
+                apple_id: "test@example.com".to_owned(),
+                adsid: "adsid".to_owned(),
+                gs_idms_token: "gs".to_owned(),
+                xcode_token: "xcode".to_owned(),
+                client_info: "ci".to_owned(),
+                user_agent: "ua".to_owned(),
+            },
+        };
+        let url = format!("http://{addr}/listTeams");
+        for (status, retryable) in cases {
+            let error = client
+                .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::AppleGrandSlamUnavailable);
+            assert_eq!(error.retryable, retryable, "HTTP {status}");
+        }
+        server.await.unwrap();
     }
 
     #[tokio::test]

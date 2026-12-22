@@ -132,9 +132,10 @@ fn removing_managed_app_rows_releases_only_owned_cache_and_last_references() {
     let (_, old_revision) = store.managed_app_version(&row.id).unwrap().unwrap();
     other.set_managed_app_auto_refresh(&row.id, false).unwrap();
     other.set_managed_app_auto_refresh(&row.id, true).unwrap();
+    // Before installation the change stops the running refresh.
     assert!(
         store
-            .publish_managed_app(&row, Some(&old_revision))
+            .check_refresh_revision(&row.id, &old_revision)
             .is_err()
     );
     let (_, revision_before_toggle) = store.managed_app_version(&row.id).unwrap().unwrap();
@@ -146,9 +147,8 @@ fn removing_managed_app_rows_releases_only_owned_cache_and_last_references() {
             .check_refresh_revision(&row.id, &revision_before_toggle)
             .is_err()
     );
-    let (_, revision) = store.managed_app_version(&row.id).unwrap().unwrap();
     remove_managed_app(&other, &row.id).unwrap();
-    assert!(store.publish_managed_app(&row, Some(&revision)).is_err());
+    assert!(store.publish_installed_refresh(&row, &row).is_err());
     assert!(store.managed_app(&row.id).unwrap().is_none());
     assert!(arbitrary.exists());
 }

@@ -30,6 +30,8 @@ Enable **Settings → Auto-Refresh → Enable Auto-Refresh** and keep refresh en
 
 Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks every five minutes while enabled and requires a reachable device. Alerts are off by default.
 
+If an error stops one app, fix the cause shown under it and choose **Try again**. Turning Auto-Refresh for the app off and on has the same effect. Both use the saved IPA.
+
 Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Version 1.2.0 keeps your threshold and ignores old minute schedules, including the diagnostic override. Use **Refresh all** for a manual attempt.
 
 ## CLI
@@ -61,7 +63,7 @@ quantloadlyd cli profile-reset --confirm
 | Sign-in stalls or fails | Check the Remote Anisette provider and consent in Settings. If using a self-hosted localhost or LAN server, opt in to **Allow custom local Anisette** and enter its URL in Settings. Review which data the provider receives and complete any 2FA prompt. See the [security policy](../SECURITY.md). |
 | Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise use **Manage…** in Settings (or **Manage Certificates** on the error notice) to inspect and revoke an unused Apple Development certificate, or review pending requests in your Apple Developer account or Xcode before retrying. |
 | Device disconnected before upload | Auto-Refresh checks connectivity for up to 8 seconds before preparing each app. When opening the upload connection, it allows up to 30 seconds to reconnect. Unlock the device and connect it over USB. If the timeout expires before transfer, wait for the device to appear and choose **Refresh all**. |
-| Auto-Refresh is inactive | Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
+| Auto-Refresh is inactive | Choose **Try again** if the app shows an error. Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
 | macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. Verify the SHA-256 digest published on the release page and use a [source build](../CONTRIBUTING.md#build-and-test) if needed. |
 | Vault fails after moving to another Mac | Its key is tied to the original Mac. Auto-Refresh pauses affected apps and asks you to sign in. Quit Quantloadly, run `quantloadlyd cli vault-recover --confirm`, then sign in again. The old files stay in place under a new name. |
 | Quantloadly fails after an update with a database error | Before a schema upgrade Quantloadly saves `state.db.schema<N>-<time>.bak` next to `state.db` and keeps the three newest copies. See [Restore the database](#restore-the-database). |

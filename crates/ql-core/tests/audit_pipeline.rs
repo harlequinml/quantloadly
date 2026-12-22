@@ -721,7 +721,7 @@ async fn refresh_missing_source_preserves_identity_and_dates_and_stops_retrying(
         ManagedAppRecord {
             status: persisted.status.clone(),
             last_error: persisted.last_error.clone(),
-            ..app
+            ..app.clone()
         }
     );
     assert_eq!(refresh().await.unwrap().unwrap(), 0);
@@ -729,6 +729,19 @@ async fn refresh_missing_source_preserves_identity_and_dates_and_stops_retrying(
         device.state.lock().unwrap().events,
         ["discover", "discover"]
     );
+
+    // Only an explicit request for this app retries it, and only when forced.
+    for (force, id, expected) in [
+        (true, Some(app.id.as_str()), 1),
+        (true, Some("another"), 0),
+        (true, None, 0),
+        (false, Some(app.id.as_str()), 0),
+    ] {
+        let plan = ql_core::plan_refresh(&store, &settings, &device, force, id)
+            .await
+            .unwrap();
+        assert_eq!(plan.candidates.len(), expected, "{force} {id:?}");
+    }
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct AdvancedOptionsView: View {
+    @Environment(\.colorScheme) var colorScheme
     @Bindable var vm: AppViewModel
     @State var showPluginsSheet = false
     @State var showPlistEditor = false

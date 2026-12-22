@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-22
+
+### Added
+
+- **Try again** resumes an app whose Auto-Refresh stopped on an error, using the saved IPA. Turning Auto-Refresh for the app off and on does the same.
+
+### Changed
+
+- Auto-Refresh keeps retrying after problems that are fixed outside the app: an untrusted device, Developer Mode off, no free space, Apple app and App ID limits, and an unavailable Anisette server.
+
+### Fixed
+
+- Apple responses with HTTP 429, and Developer Services responses with HTTP 500, 502 and 504, are treated as temporary.
+- Turning Auto-Refresh off while an app is being installed no longer marks it as replaced or loses its new signing dates.
+- A slow request no longer stops the fallback daemon during an installation. Device queries end after 30 seconds.
+- Cancelling a refresh before the next app starts no longer reports the finished app as uncertain.
+- Replacing an outdated login agent waits for the old one to stop, and a failed replacement is attempted again.
+- Dropping a file other than an IPA shows a message and keeps the current package. Startup removes stale inspection folders.
+- Improved the contrast of warnings in Review and translated the remaining helper messages.
+
 ## [1.2.0] - 2026-12-20
 
 ### Changed
@@ -70,6 +90,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.1
 [1.2.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.0
 [1.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0
 [1.0.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.0.1

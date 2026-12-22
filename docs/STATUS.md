@@ -4,6 +4,10 @@
 
 [**v1.2.0**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.0) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.1
+
+Auto-Refresh keeps retrying after device, account-limit and temporary Apple errors, and an app stopped by another error can be resumed with **Try again**. The database remains at schema 3. See the [release notes](release-notes/v1.2.1.md).
+
 ## Version 1.2.0
 
 The macOS app groups settings by task and supports opening an IPA with ⌘O. Auto-Refresh uses the earliest verified expiry, with a default window of 120 hours. The menu offers six-hour steps down to 6 hours. Existing minute schedules are ignored. The database remains at schema 3. See the [release notes](release-notes/v1.2.0.md).
@@ -50,6 +54,10 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.1
+
+On 2026-12-22 the 1.2.1 working tree passed on macOS 27.3 arm64: 227 Rust tests (the same two ignored), 25 Swift tests and 16 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck` and the hygiene checks. Resuming a stopped app was also exercised over RPC on the Release daemon with a synthetic record. The updated CI and Dependabot configuration has not run on GitHub. Physical devices, live Apple accounts, replacement of an outdated login agent and VoiceOver were not checked.
 
 ## Local verification of 1.2.0
 

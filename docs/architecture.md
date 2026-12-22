@@ -40,8 +40,10 @@ Failures are recorded per app:
 | Status | Cause | What happens |
 | --- | --- | --- |
 | `needs_reauth` | Expired or rejected Apple session, or a vault this Mac cannot decrypt | Paused until the user signs in again |
-| `fatal_error` | Damaged IPA, invalid profile or certificate, changed signing identity, or any non-retryable error | Waits for the user |
-| `active` | Retryable error such as an unreachable device | Retried after 5 minutes, doubling up to about 10.7 hours |
+| `fatal_error` | Damaged IPA, invalid profile or certificate, changed signing identity, or another error that a retry cannot fix | Waits until the user chooses **Try again**, turns Auto-Refresh for the app off and on, or replaces the IPA |
+| `active` | Unreachable or untrusted device, Developer Mode off, no free space, an Apple app or App ID limit, Anisette unavailable, or a passing Apple error (HTTP 429 or 5xx) | Retried after 5 minutes, doubling up to about 10.7 hours |
+
+Turning Auto-Refresh off, for one app or globally, stops a running refresh before installation. Once the device has the new build, its signing dates are saved in any case.
 
 ## Upgrading and restoring data
 

@@ -1033,8 +1033,11 @@ pub(super) fn finish_install(
     let Some(record) = record else {
         return SideloadOutcome::Installed;
     };
-    let revision = refresh.map(|refresh| refresh.revision.as_str());
-    match store.publish_managed_app(&record, revision) {
+    let published = match refresh {
+        Some(refresh) => store.publish_installed_refresh(&record, &refresh.app),
+        None => store.publish_managed_app(&record),
+    };
+    match published {
         Ok(previous) => {
             if let Some(inputs) = staged {
                 inputs.publish();

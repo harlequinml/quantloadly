@@ -10,8 +10,8 @@ pub(super) struct RefreshRetry {
 }
 
 /// How a failed refresh is recorded: `needs_reauth` pauses the account until
-/// the user signs in again, `fatal_error` waits for the user, and `active`
-/// schedules a bounded retry.
+/// the user signs in again, `fatal_error` waits until the user retries, and
+/// `active` schedules a bounded retry.
 pub(super) fn refresh_failure_status(error: &QlError) -> &'static str {
     match error.code {
         // An unreadable vault lost the saved session; after recovery the user
@@ -31,6 +31,18 @@ pub(super) fn refresh_failure_status(error: &QlError) -> &'static str {
         | ErrorCode::SigningCertificateInvalid
         | ErrorCode::SigningProfileInvalid
         | ErrorCode::AppleSigningIdentityChanged => "fatal_error",
+        // The user or time clears these without touching the saved app, and
+        // nothing tells the scheduler when that happens. Keep checking.
+        ErrorCode::DeviceUntrusted
+        | ErrorCode::DeviceDeveloperModeDisabled
+        | ErrorCode::DeviceInsufficientStorage
+        | ErrorCode::AppleActiveAppLimitReached
+        | ErrorCode::AppleAppIdLimitReached
+        | ErrorCode::RemoteAnisetteConsentRequired
+        | ErrorCode::EnvAnisetteUnavailable
+        | ErrorCode::EnvClockSkew
+        | ErrorCode::EnvOffline
+        | ErrorCode::EnvKeychainLocked => "active",
         _ if !error.retryable => "fatal_error",
         _ => "active",
     }
@@ -134,6 +146,8 @@ impl RefreshSummary {
     }
 }
 
+/// A forced plan for one app also retries it after a `fatal_error`: the user asked
+/// for exactly this app. Forcing every app leaves stopped ones alone.
 pub async fn plan_refresh(
     store: &StateStore,
     settings: &AppSettings,
@@ -151,9 +165,16 @@ pub async fn plan_refresh(
     }
     let local_udid = local_mac::local_mac_udid();
     let raw_candidates: Vec<ManagedAppRecord> = if force_all {
+        let stopped = match app_id {
+            Some(id) => store
+                .managed_app(id)?
+                .filter(|app| app.auto_refresh && app.status == "fatal_error"),
+            None => None,
+        };
         store
             .refresh_candidates()?
             .into_iter()
+            .chain(stopped)
             .filter(|a| {
                 !local_udid
                     .as_deref()
@@ -333,6 +354,16 @@ pub async fn execute_refresh(
         let error = match run_sideload_job(req, store, device_svc, inner_cb, cancel.clone()).await {
             Ok(SideloadOutcome::Installed) => {
                 refreshed += 1;
+                if idx + 1 < total {
+                    // Leave the installation stage, so that stopping before the next
+                    // app does not report this finished one as uncertain.
+                    on_progress(StageProgress {
+                        stage: "connecting".to_owned(),
+                        percent: (((idx + 1) * 100) / total) as u8,
+                        message: format!("Auto-Refresh finished {}", app.app_name),
+                        terminal: false,
+                    });
+                }
                 continue;
             }
             Ok(SideloadOutcome::InstalledWithoutRefresh(error)) => error,

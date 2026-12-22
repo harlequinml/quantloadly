@@ -27,6 +27,8 @@ public actor IPCClient {
     private let childProcess = OSAllocatedUnfairLock<Process?>(initialState: nil)
     private var pending: [Int: PendingRequest] = [:]
     private var appleChallengeDeadline: ContinuousClock.Instant?
+    /// Jobs that reported progress on this connection and have not finished yet.
+    private var runningJobs: Set<String> = []
     private var deviceContinuation: AsyncStream<Void>.Continuation?
     private var notificationContinuations: [UUID: AsyncStream<JobProgressNotification>.Continuation] = [:]
 
@@ -101,6 +103,7 @@ public actor IPCClient {
     public func disconnect() {
         connectionID &+= 1
         appleChallengeDeadline = nil
+        runningJobs.removeAll()
         if let writer = writeHandle {
             if case .unixSocket = mode {
                 _ = Darwin.shutdown(writer.fileDescriptor, SHUT_RDWR)
@@ -319,6 +322,11 @@ public actor IPCClient {
             deviceContinuation?.yield(())
         } else if envelope.method == "job.progress",
                   let progress = try? JSONDecoder().decode(JobProgressEnvelope.self, from: lineData) {
+            if progress.params.terminal {
+                runningJobs.remove(progress.params.jobId)
+            } else {
+                runningJobs.insert(progress.params.jobId)
+            }
             for cont in notificationContinuations.values {
                 cont.yield(progress.params)
             }
@@ -363,6 +371,8 @@ public actor IPCClient {
         let challengePending = appleChallengeDeadline.map { $0 > ContinuousClock.now } ?? false
         let otherAuthInProgress = pending.contains { $0.key != id && $0.value.isAppleAuth }
         failRequest(id, error: IPCClientError.requestTimedOut)
+        // Closing stdio stops the child daemon together with its installation.
+        if case .stdio = mode, !runningJobs.isEmpty { return }
         // Requests on this connection are processed in order. A queued request can
         // hit its deadline while the daemon is still waiting on Apple.
         if !otherAuthInProgress && (request.isAppleAuth || !challengePending) {

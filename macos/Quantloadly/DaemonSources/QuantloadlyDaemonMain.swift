@@ -263,7 +263,9 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return true
         }
-        let message = output.timedOut ? "Status check timed out" : "Auto-Refresh status unavailable"
+        let message = output.timedOut
+            ? String(localized: "Status check timed out")
+            : String(localized: "Auto-Refresh status unavailable")
         reportFailure(message, output)
         statusFailure = message
         return false
@@ -315,8 +317,7 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let output = await runner.run(
             binaryPath: quantloadlydPath, arguments: args, timeout: 30 * 60, trackAsRefresh: true
         )
-        lastSummary = String(data: output.stdout, encoding: .utf8)?
-            .split(separator: "\n").last(where: { $0.hasPrefix("Refreshed ") }).map(String.init)
+        lastSummary = String(data: output.stdout, encoding: .utf8).flatMap(RefreshSummaryText.localized)
         if output.timedOut || output.status != 0 {
             let message = output.timedOut
                 ? String(localized: "Refresh timed out. Check the app on your device.")

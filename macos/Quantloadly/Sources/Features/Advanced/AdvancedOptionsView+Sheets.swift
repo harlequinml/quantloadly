@@ -198,8 +198,9 @@ extension AdvancedOptionsView {
             .labelsHidden()
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
+            let isInvalid = entry.valueType.wrappedValue == "Int" && Int(entry.value.wrappedValue) == nil
             TextField("Value", text: entry.value)
-                .foregroundStyle(entry.valueType.wrappedValue == "Int" && Int(entry.value.wrappedValue) == nil ? Color.red : Color.primary)
+                .foregroundStyle(isInvalid ? QLPalette.toneColor(.danger, for: colorScheme) : Color.primary)
                 .textFieldStyle(.roundedBorder)
                 .font(QLType.captionMono)
                 .frame(maxWidth: .infinity, alignment: .leading)

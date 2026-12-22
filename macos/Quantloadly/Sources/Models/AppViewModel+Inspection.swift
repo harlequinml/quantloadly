@@ -92,6 +92,15 @@ extension AppViewModel {
         currentAppIcon = nil
     }
 
+    /// Refuses other files before the current package and its edits are cleared.
+    func acceptsDroppedFile(_ url: URL) -> Bool {
+        guard url.pathExtension.lowercased() == "ipa" else {
+            errorBanner = String(localized: "Only .ipa files can be opened here.")
+            return false
+        }
+        return true
+    }
+
     public func inspectIPA(url: URL, replacing app: ManagedAppDTO? = nil) async {
         guard let client else { return }
         let requestID = UUID()
