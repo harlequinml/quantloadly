@@ -104,8 +104,9 @@ jobs:
       - name: Rust clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # Without --locked: Dependabot may update the root lock file but not fuzz/Cargo.lock.
       - name: Compile parser fuzz targets
-        run: cargo check --manifest-path fuzz/Cargo.toml --locked --bins
+        run: cargo check --manifest-path fuzz/Cargo.toml --bins
 
       - name: Rust tests
         run: cargo test --locked --workspace

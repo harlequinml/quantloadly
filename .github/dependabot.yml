@@ -1,8 +1,8 @@
 version: 2
 
 updates:
-  # fuzz/ is a separate workspace that builds the main crates. CI checks both lock
-  # files with --locked, so one pull request must update a dependency in both.
+  # fuzz/ is a separate workspace that builds the main crates. The group updates a
+  # dependency in both lock files where Dependabot can.
   - package-ecosystem: "cargo"
     directories:
       - "/"
