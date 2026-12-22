@@ -82,7 +82,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
 uuid = { version = "1.16", features = ["v4"] }
-walkdir = "2"
+walkdir = "3"
 x509-certificate = "0.24"
 zeroize = { version = "1.8", features = ["derive"] }
 zip = { version = "9.7.2", default-features = false, features = ["deflate-flate2"] }
