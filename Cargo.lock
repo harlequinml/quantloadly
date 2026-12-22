@@ -158,7 +158,7 @@ dependencies = [
  "bytes",
  "chrono",
  "clap",
- "cryptographic-message-syntax",
+ "cryptographic-message-syntax 0.27.0",
  "der",
  "dialoguer",
  "difference",
@@ -213,7 +213,7 @@ dependencies = [
  "widestring",
  "windows-sys 0.59.0",
  "x509",
- "x509-certificate",
+ "x509-certificate 0.24.0",
  "xml-rs",
  "yasna 0.5.2",
  "zeroize",
@@ -246,7 +246,7 @@ dependencies = [
  "bcder",
  "bzip2",
  "chrono",
- "cryptographic-message-syntax",
+ "cryptographic-message-syntax 0.27.0",
  "digest 0.10.7",
  "flate2",
  "log",
@@ -261,7 +261,7 @@ dependencies = [
  "signature",
  "thiserror 2.0.21",
  "url",
- "x509-certificate",
+ "x509-certificate 0.24.0",
  "xml-rs",
  "xz2",
 ]
@@ -948,7 +948,23 @@ dependencies = [
  "reqwest",
  "ring",
  "signature",
- "x509-certificate",
+ "x509-certificate 0.24.0",
+]
+
+[[package]]
+name = "cryptographic-message-syntax"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2c67889c5743b5987961460fbc999dbfa1bb4c7a8e5bfe37eb4d5e678ccb6d1"
+dependencies = [
+ "bcder",
+ "bytes",
+ "chrono",
+ "hex",
+ "pem 3.0.6",
+ "ring",
+ "signature",
+ "x509-certificate 0.25.0",
 ]
 
 [[package]]
@@ -2693,7 +2709,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "x509-certificate",
+ "x509-certificate 0.24.0",
  "zeroize",
 ]
 
@@ -2797,7 +2813,7 @@ dependencies = [
  "apple-codesign",
  "base64 0.22.1",
  "chrono",
- "cryptographic-message-syntax",
+ "cryptographic-message-syntax 0.28.0",
  "p12",
  "pkcs8",
  "plist",
@@ -2808,7 +2824,7 @@ dependencies = [
  "serde",
  "serde_json",
  "walkdir",
- "x509-certificate",
+ "x509-certificate 0.24.0",
  "zeroize",
 ]
 
@@ -4855,6 +4871,25 @@ dependencies = [
  "signature",
  "spki",
  "thiserror 1.0.69",
+ "zeroize",
+]
+
+[[package]]
+name = "x509-certificate"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca9eb9a0c822c67129d5b8fcc2806c6bc4f50496b420825069a440669bcfbf7f"
+dependencies = [
+ "bcder",
+ "bytes",
+ "chrono",
+ "der",
+ "hex",
+ "pem 3.0.6",
+ "ring",
+ "signature",
+ "spki",
+ "thiserror 2.0.21",
  "zeroize",
 ]
 
