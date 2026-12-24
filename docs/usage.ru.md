@@ -1,6 +1,6 @@
 # Quantloadly на Mac
 
-Для Quantloadly 1.2.3 нужен Mac с Apple Silicon и macOS 14 или новее.
+Для Quantloadly 1.2.4 нужен Mac с Apple Silicon и macOS 14 или новее.
 
 ## Первая установка
 

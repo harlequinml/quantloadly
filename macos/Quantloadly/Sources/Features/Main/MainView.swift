@@ -57,7 +57,7 @@ public struct MainView: View {
             CertificateManagementSheet(vm: vm)
         }
         .task {
-            await vm.bootstrap()
+            await vm.bootstrap { await LaunchAgentManager.startRenewal(of: .socketAgent) }
             if vm.settingsLoaded && vm.settings.autoRefreshEnabled {
                 DaemonLauncher.startForAutoRefresh()
             }

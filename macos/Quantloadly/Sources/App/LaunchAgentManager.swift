@@ -150,7 +150,12 @@ public final class LaunchAgentManager {
 
     // MARK: - Registration
 
+    /// Several background tasks change registrations. Each of them has to see a finished state.
+    static let changes = NSRecursiveLock()
+
     public static func register() throws {
+        changes.lock()
+        defer { changes.unlock() }
         var fallbackKinds: [LaunchAgentKind] = []
         var smFailures: [String] = []
 
@@ -162,6 +167,7 @@ public final class LaunchAgentManager {
             case .notRegistered, .notFound:
                 do {
                     try service.register()
+                    UserDefaults.standard.set(runningCopy, forKey: kind.registeredCopyKey)
                 } catch {
                     fallbackKinds.append(kind)
                     smFailures.append("\(kind.label): \(error.localizedDescription)")
@@ -173,14 +179,18 @@ public final class LaunchAgentManager {
 
         guard !fallbackKinds.isEmpty else { return }
         try installUserAgents(for: fallbackKinds, smFailures: smFailures)
+        for kind in fallbackKinds { UserDefaults.standard.set(runningCopy, forKey: kind.registeredCopyKey) }
     }
 
     public static func unregister() throws {
+        changes.lock()
+        defer { changes.unlock() }
         // Remember the explicit decision so the launch-time attempt never re-registers.
         UserDefaults.standard.set(true, forKey: registrationAttemptedKey)
 
         var errors: [String] = []
         for kind in LaunchAgentKind.allCases {
+            UserDefaults.standard.removeObject(forKey: kind.registeredCopyKey)
             let service = SMAppService.agent(plistName: kind.plistName)
             switch service.status {
             case .enabled, .requiresApproval:
@@ -221,7 +231,8 @@ public final class LaunchAgentManager {
     /// A user who explicitly unregistered is never auto-registered again, and a
     /// failed attempt is retried on the next launch.
     public static func ensureRegisteredIfNeeded(autoRefreshEnabled: Bool = true) {
-        reconcileStaleUserAgentsIfNeeded()
+        changes.lock()
+        defer { changes.unlock() }
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: registrationAttemptedKey) else { return }
         guard autoRefreshEnabled else { return }
@@ -236,22 +247,7 @@ public final class LaunchAgentManager {
         }
     }
 
-    private static func reconcileStaleUserAgentsIfNeeded() {
-        let staleKinds = LaunchAgentKind.allCases.filter { kind in
-            let smStatus = SMAppService.agent(plistName: kind.plistName).status
-            return (smStatus == .notRegistered || smStatus == .notFound) && isUserPlistStale(for: kind)
-        }
-        guard !staleKinds.isEmpty else { return }
-        do {
-            try installUserAgents(for: staleKinds, smFailures: [])
-        } catch {
-            // The agents were registered before and are now gone. Allow another
-            // automatic attempt. An explicit unregister leaves no plist to replace.
-            UserDefaults.standard.removeObject(forKey: registrationAttemptedKey)
-        }
-    }
-
-    private static func isUserPlistStale(for kind: LaunchAgentKind) -> Bool {
+    static func isUserPlistStale(for kind: LaunchAgentKind) -> Bool {
         let url = userLaunchAgentsDirectory.appendingPathComponent(kind.plistName)
         guard let data = try? Data(contentsOf: url), let expected = try? fallbackPlist(for: kind) else { return false }
         return isOutdated(data, expected: expected)
@@ -267,7 +263,7 @@ public final class LaunchAgentManager {
 
     // MARK: - Fallback LaunchAgents
 
-    private static func installUserAgents(
+    static func installUserAgents(
         for kinds: [LaunchAgentKind],
         smFailures: [String]
     ) throws {

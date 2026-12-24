@@ -10,7 +10,7 @@
 | `quantloadlyd` | Rust daemon and CLI. Owns the SQLite database and the vault, talks to Apple and to devices, signs and installs IPAs. | Started by launchd on the first socket connection; exits when idle. Without a registered agent, the GUI starts it over stdio. |
 | `QuantloadlyDaemon.app` | Login-item helper inside the app bundle. Checks Auto-Refresh state and asks the daemon to refresh due apps. | From login while Auto-Refresh is registered; independent of the GUI |
 
-The GUI and helper reach the daemon through a per-user Unix socket (`0600`, peer UID checked). See [ADR 0004](adr/0004-ipc-and-launchd-lifecycle.md).
+The GUI reaches the daemon through a per-user Unix socket (`0600`, peer UID checked). The helper runs `quantloadlyd` commands. After an update the app registers both services again, because macOS keeps the launchd settings that they were registered with. See [ADR 0004](adr/0004-ipc-and-launchd-lifecycle.md).
 
 ## Local data
 

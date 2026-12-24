@@ -53,7 +53,22 @@ These need a physical device, live Apple services or a clean Mac and were not ru
 These need launchd, live Apple services or a physical device and were not run for this build.
 
 1. Install 1.2.3 over 1.2.2 with Auto-Refresh on and open it. Log out and in again. Each time check that exactly one `QuantloadlyDaemon` process runs and that Settings shows both services as registered.
-2. With the socket agent registered, start an export and read the daemon's priority with `ps -o pri= -p PID`. Under the background limit macOS reports 4. Then start an installation and check that the notice appears and that the path it names exists on the device.
+2. With the socket agent registered by 1.2.3 itself, start an export and read the daemon's priority with `ps -o pri= -p PID`. Under the background limit macOS reports 4. Then start an installation and check that the notice appears and that the path it names exists on the device.
 3. Stop the agent with `launchctl kill SIGTERM gui/$(id -u)/com.quantloadly.app.agent` while an installation is being signed. The app must not stay unconfirmed, and its Auto-Refresh must go on. Repeat during the transfer and check the device before retrying.
 4. Give a new name to an app that has translated names, and install it on a device set to one of those languages. Check the name on the Home Screen.
 5. Enter a Bundle ID that belongs to another developer. Check that the message is about the Bundle ID and not about the App ID limit.
+
+## Checks for 1.2.4
+
+These need `SMAppService` and launchd on a real update and were not run for this build. The first command shows the steps and any error codes, the second one what launchd uses for the socket agent.
+
+```sh
+/usr/bin/log show --last 10m --predicate 'subsystem == "com.quantloadly.app" AND category == "services"'
+launchctl print gui/$(id -u)/com.quantloadly.app.agent | grep -E 'exit timeout|spawn type'
+```
+
+1. Install 1.2.4 over 1.2.3 with Auto-Refresh on and open it. After about ten seconds the log must say `registered again` for both services. launchd must show `exit timeout = 20` and a `spawn type` other than `background`. Check that exactly one `QuantloadlyDaemon` process runs and that Settings shows both services as registered. Note whether macOS announces the background items again.
+2. Quit and open the app again. `quantloadlyd serve --launchd-socket` must run with parent process 1. Start an export and check with `ps -o pri= -p PID` that its priority is not 4. Log out and in and repeat.
+3. Start a long installation through the socket agent, quit the app, install the update and open it. The app must recover the job. The services are registered again only at a later launch without a saved job.
+4. Remove the services in Settings, install the update and open it. The services must stay removed. Repeat with the items turned off in System Settings → General → Login Items.
+5. With an older copy in `/Applications`, open the new version from the disk image. The services must keep pointing to `/Applications`.

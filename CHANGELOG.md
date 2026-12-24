@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4] - 2026-12-24
+
+### Changed
+
+- The first session after an update runs its own daemon while the background services are registered again. The app asks before you quit during a job, because the job would stop.
+
+### Fixed
+
+- After an update the app registers its socket agent and Auto-Refresh helper again. Before, macOS kept the settings of the version that had registered them, so an app updated in place to 1.2.3 still installed and exported at background priority.
+- Login agents that another version saved in `~/Library/LaunchAgents` are replaced before the app connects to them, also when Auto-Refresh is off.
+- A copy opened from the disk image no longer rewrites login agents in `~/Library/LaunchAgents` that belong to an installed copy.
+
 ## [1.2.3] - 2026-12-24
 
 ### Added

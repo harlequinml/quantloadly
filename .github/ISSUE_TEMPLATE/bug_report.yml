@@ -50,7 +50,7 @@ body:
     attributes:
       label: App version / commit
       description: Version from the About screen, or the commit SHA if built from source.
-      placeholder: "1.2.3 (commit abc1234)"
+      placeholder: "1.2.4 (commit abc1234)"
     validations:
       required: true
 

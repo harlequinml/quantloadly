@@ -21,7 +21,7 @@ enum DaemonLauncher {
         var replaced: [NSRunningApplication] = []
         for app in running {
             if app.bundleURL?.standardizedFileURL.path == targetPath, !app.isTerminated {
-                if RunningExecutable.isReplaced(pid: app.processIdentifier, executable: executable) {
+                if isOutdated(app, executable: executable) {
                     replaced.append(app)
                 } else {
                     alreadyRunningCurrent = true
@@ -33,20 +33,30 @@ enum DaemonLauncher {
         }
         guard !alreadyRunningCurrent else { return }
         relaunchTask?.cancel()
-        relaunchTask = Task { @MainActor in
-            // Stopping the helper also stops a refresh it started. Let it finish first.
-            while replaced.contains(where: { !$0.isTerminated && RunningExecutable.hasChildren(pid: $0.processIdentifier) }) {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-            }
-            for app in replaced where !app.isTerminated { app.terminate() }
-            await waitForTermination(obsolete + replaced)
+        relaunchTask = Task { await relaunch(url, obsolete: obsolete, replaced: replaced) }
+    }
+
+    private static func relaunch(_ url: URL, obsolete: [NSRunningApplication], replaced: [NSRunningApplication]) async {
+        // Stopping the helper also stops a refresh it started. Let it finish first.
+        while replaced.contains(where: { !$0.isTerminated && RunningExecutable.hasChildren(pid: $0.processIdentifier) }) {
+            try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = false
-            cfg.createsNewApplicationInstance = false
-            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
         }
+        for app in replaced where !app.isTerminated { app.terminate() }
+        await waitForTermination(obsolete + replaced)
+        guard !Task.isCancelled else { return }
+        await Task.detached(priority: .utility) { LaunchAgentManager.renewAfterUpdate(.helper) }.value
+        guard !Task.isCancelled else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = false
+        cfg.createsNewApplicationInstance = false
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
+    /// Whether the helper runs the program or the launchd settings of another version.
+    private static func isOutdated(_ helper: NSRunningApplication, executable: URL) -> Bool {
+        LaunchAgentManager.needsRenewal(.helper)
+            || RunningExecutable.isReplaced(pid: helper.processIdentifier, executable: executable)
     }
 
     static func stop() {

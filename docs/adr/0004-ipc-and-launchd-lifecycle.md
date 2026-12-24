@@ -13,6 +13,12 @@ Since 1.2.3 point 2 of the decision no longer sets the priority of the socket ag
 - The helper stays `Background`. A scheduled `quantloadlyd refresh` sets `PRIO_DARWIN_BG` for itself. `refresh --force` does not, unless `--background-qos true` is given.
 - `ExitTimeOut` is 20 seconds. On `SIGTERM` the daemon cancels its jobs and waits up to 15 seconds for them to record a result.
 
+macOS keeps the launchd settings that a service had when it was registered. `SMAppService.h` asks to register a service again after its plist or executable changes. Version 1.2.3 did not do this, so an app updated in place kept the old priority. Since 1.2.4:
+
+- The app records its version and location for each service that it registers. If the record differs, it unregisters the service and registers it again. If macOS refuses, it installs the per-user plist. A renewal that was cut short is finished at the next launch.
+- Unregistering stops the service. The socket agent is renewed before the GUI connects to it, unless a saved job may still run in its daemon. For the rest of that session the GUI uses its stdio child, because launchd creates a new socket. The helper is renewed after its refresh has ended.
+- Services that the user removed in Settings or turned off in System Settings stay off. A copy of the app on a read-only volume, such as the disk image, does not renew services.
+
 ## Context
 `Quantloadly.app` (Swift 6 + SwiftUI) and `quantloadlyd` (Rust) must communicate without UniFFI Swift 6 concurrency conflicts, avoid dual SQLite ownership, and consume **0 MB RAM / 0% CPU** when idle.
 

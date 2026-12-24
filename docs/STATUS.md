@@ -4,6 +4,10 @@
 
 [**v1.2.3**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.4
+
+After an update in place the app registers its background services again, so launchd uses their new settings. In that first session the app runs its own daemon. The database remains at schema 3. See the [release notes](release-notes/v1.2.4.md).
+
 ## Version 1.2.3
 
 Installations and exports run at normal priority when launchd starts the daemon, and a notice reports a finished job. Two helpers that start together no longer both quit. The database remains at schema 3. See the [release notes](release-notes/v1.2.3.md).
@@ -62,6 +66,16 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.4
+
+On 2026-12-24 the 1.2.4 working tree passed on macOS 27.3 arm64: 232 Rust tests (the same two ignored), 41 Swift tests and 17 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks` and the hygiene checks. The Rust sources are those of 1.2.3, whose release commit passed the Rust 1.89 check.
+
+- **The problem.** On the maintainer's Mac 1.2.3 had been installed over an earlier version. The system log shows that macOS reported both services to the new app as enabled. launchd still used `spawn type = background` and `exit timeout = 5`, the settings of the earlier registration.
+- **launchd.** A temporary job was removed and loaded again with other settings. launchd used the new settings and created a new socket. A program that launchd started afterwards received the new socket path.
+- **The renewal.** Its steps, refusals by macOS and an interrupted run are tested against a stand-in for macOS.
+
+Registering the services again through `SMAppService` was not run on a real update. Live Apple accounts, physical devices, a restart of the Mac and VoiceOver were not checked. See the [checks for 1.2.4](manual-tests.md#checks-for-124).
 
 ## Local verification of 1.2.3
 
