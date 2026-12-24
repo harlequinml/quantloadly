@@ -17,7 +17,7 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 
 ## Téléchargement
 
-**Version `1.2.2`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. L’application est signée ad hoc. Le DMG et le PKG sont non signés et non notarisés par Apple.
+**Version `1.2.3`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. L’application est signée ad hoc. Le DMG et le PKG sont non signés et non notarisés par Apple.
 
 ## Démarrage rapide
 
@@ -26,7 +26,7 @@ Quantloadly est un outil libre d’installation d’apps hors de l’App Store d
 3. Connectez-vous avec un identifiant Apple et effectuez, si nécessaire, l’authentification à deux facteurs depuis un appareil de confiance ou par SMS. Remote Anisette est activé par défaut sur les nouvelles installations. Vous pouvez le désactiver dans les réglages. Vous pouvez aussi utiliser un certificat `.p12` avec un profil `.mobileprovision` correspondant.
 4. Lancez l’installation. Pour utiliser le Wi-Fi, activez la connexion Wi-Fi de l’appareil dans le Finder après l’avoir jumelé en USB.
 
-Pour une mise à jour, conservez le Bundle ID d’origine, le même appareil et la même équipe. Vérifiez le Bundle ID signé avant de continuer. De nouvelles extensions peuvent nécessiter des App ID supplémentaires. [v1.2.2](../release-notes/v1.2.2.md)
+Pour une mise à jour, conservez le Bundle ID d’origine, le même appareil et la même équipe. Vérifiez le Bundle ID signé avant de continuer. De nouvelles extensions peuvent nécessiter des App ID supplémentaires. [v1.2.3](../release-notes/v1.2.3.md)
 
 ## Fonctionnalités
 

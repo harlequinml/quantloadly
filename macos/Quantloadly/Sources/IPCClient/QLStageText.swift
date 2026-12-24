@@ -49,6 +49,14 @@ public enum QLStageText {
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let summary = outcome(for: stage) else { return detail }
         guard !detail.isEmpty else { return summary }
-        return String(localized: "\(summary)\nDetails: \(detail)")
+        return String(localized: "\(summary)\nDetails: \(refreshSummary(in: detail) ?? detail)")
+    }
+
+    /// The daemon's "Refreshed 1 · Failed 0 · Skipped 2" line in the app's language.
+    public static func refreshSummary(in detail: String) -> String? {
+        guard detail.hasPrefix("Refreshed ") else { return nil }
+        let counts = detail.split(separator: " ").compactMap { Int($0) }
+        guard counts.count == 3 else { return nil }
+        return String(localized: "Refreshed \(counts[0]) · Failed \(counts[1]) · Skipped \(counts[2])")
     }
 }

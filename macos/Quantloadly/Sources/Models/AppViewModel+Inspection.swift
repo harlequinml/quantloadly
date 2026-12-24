@@ -6,7 +6,7 @@ extension AppViewModel {
     public var signingSummary: String {
         if usesAppleID && reuseDevelopmentP12 { return String(localized: "Apple ID with imported development key") }
         guard signingMode == .exportIpa else { return signingMode.label }
-        return exportSigned ? String(localized: "Export with \(exportSigning.rawValue) signing") : String(localized: "Unsigned export")
+        return exportSigned ? String(localized: "Export with \(exportSigning.label) signing") : String(localized: "Unsigned export")
     }
 
     public var anisetteProviderTitle: String {
@@ -111,6 +111,7 @@ extension AppViewModel {
         removedPluginPaths = []
         currentAppIcon = nil
         errorBanner = nil
+        finishedJob = nil
         do {
             var report = try await client.inspectIPA(
                 path: url.path,
@@ -144,6 +145,7 @@ extension AppViewModel {
             appendLog("Inspected \(report.displayName) (\(report.bundleId))")
         } catch {
             guard inspectionID == requestID else { return }
+            selectedIPAPath = nil
             self.errorBanner = error.localizedDescription
             appendLog("IPA inspection failed: \(error.localizedDescription)")
         }

@@ -1,5 +1,15 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
+
+enum IPAChooser {
+    @MainActor static func open() -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
+        panel.allowsMultipleSelection = false
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}
 
 struct PackageEdits {
     let source: String
@@ -164,9 +174,7 @@ extension AppViewModel {
     }
 
     func replaceSource(_ app: ManagedAppDTO) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = IPAChooser.open() else { return }
         Task { await inspectIPA(url: url, replacing: app) }
     }
 

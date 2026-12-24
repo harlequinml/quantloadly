@@ -26,6 +26,9 @@ public enum QLErrorText {
         "APPLE_APP_ID_LIMIT_REACHED":
             String(localized: "The free team has no App IDs left for this week.")
             + " " + String(localized: "Update an installed app instead or wait until Apple releases them."),
+        "APPLE_BUNDLE_ID_UNAVAILABLE":
+            String(localized: "Apple does not allow this Bundle ID. It may belong to another team.")
+            + " " + String(localized: "Choose a different Bundle ID."),
         "APPLE_ACTIVE_APP_LIMIT_REACHED":
             String(localized: "The free team already has the maximum number of apps on this device. Remove one before installing another."),
         "APPLE_ACCOUNT_LOCKED":

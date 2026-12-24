@@ -3070,17 +3070,6 @@
         }
       }
     },
-    "· Expires %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "· Действует до %@"
-          }
-        }
-      }
-    },
     "Managed apps: %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -4217,7 +4206,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Экспорт с подписью %@"
+            "value": "Экспорт с подписью: %@"
           }
         }
       }
@@ -5881,6 +5870,182 @@
           "stringUnit": {
             "state": "translated",
             "value": "Повторить"
+          }
+        }
+      }
+    },
+    "Apple does not allow this Bundle ID. It may belong to another team.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple не разрешает этот Bundle ID: возможно, он занят другой командой."
+          }
+        }
+      }
+    },
+    "Choose a different Bundle ID.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите другой Bundle ID."
+          }
+        }
+      }
+    },
+    "Exported: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортировано: %@"
+          }
+        }
+      }
+    },
+    "Installed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлено: %@"
+          }
+        }
+      }
+    },
+    "Updated: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено: %@"
+          }
+        }
+      }
+    },
+    "The app is in the Applications folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение находится в папке «Программы»."
+          }
+        }
+      }
+    },
+    "If the app does not open, trust its developer on the device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Если приложение не открывается, подтвердите на устройстве доверие его разработчику."
+          }
+        }
+      }
+    },
+    "Open Settings › General › VPN & Device Management.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте «Настройки» › «Основные» › «VPN и управление устройством»."
+          }
+        }
+      }
+    },
+    "Show in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать в Finder"
+          }
+        }
+      }
+    },
+    "Using %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется %@"
+          }
+        }
+      }
+    },
+    "Ad-hoc": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad Hoc"
+          }
+        }
+      }
+    },
+    ".p12 certificate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертификат .p12"
+          }
+        }
+      }
+    },
+    "Sign in again to resume Auto-Refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите повторно, чтобы возобновить автообновление"
+          }
+        }
+      }
+    },
+    "Check the installed version on your device before replacing the saved IPA.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте версию на устройстве, прежде чем заменять сохранённый IPA."
+          }
+        }
+      }
+    },
+    "Installed a replacement. Reinstall with Auto-Refresh to use the new source.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлена замена. Чтобы использовать новый IPA, переустановите приложение с автообновлением."
+          }
+        }
+      }
+    },
+    "Saved modification recipe is invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые изменения приложения повреждены"
           }
         }
       }

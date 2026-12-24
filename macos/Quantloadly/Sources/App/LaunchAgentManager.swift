@@ -77,6 +77,9 @@ enum LaunchAgentKind: CaseIterable, Sendable {
 public final class LaunchAgentManager {
     public static let agentPlistName = LaunchAgentKind.socketAgent.plistName
     public static let helperPlistName = LaunchAgentKind.helper.plistName
+    /// Seconds launchd gives the daemon to stop its jobs and save their outcome before it
+    /// kills it. The daemon itself waits up to 15 (`SHUTDOWN_TIMEOUT` in `ql-ipc`).
+    static let agentExitTimeout = 20
     /// Set once an automatic or explicit registration decision has been made for this install.
     public static let registrationAttemptedKey = "ql.backgroundAgentRegistrationAttempted"
 
@@ -250,33 +253,16 @@ public final class LaunchAgentManager {
 
     private static func isUserPlistStale(for kind: LaunchAgentKind) -> Bool {
         let url = userLaunchAgentsDirectory.appendingPathComponent(kind.plistName)
-        guard let data = try? Data(contentsOf: url),
-              let plist = (try? PropertyListSerialization.propertyList(
-                  from: data,
-                  format: nil
-              )) as? [String: Any] else {
+        guard let data = try? Data(contentsOf: url), let expected = try? fallbackPlist(for: kind) else { return false }
+        return isOutdated(data, expected: expected)
+    }
+
+    /// Whether another version or another copy of the app wrote this plist.
+    static func isOutdated(_ data: Data, expected: [String: Any]) -> Bool {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary else {
             return false
         }
-        let expectedPath: String?
-        switch kind {
-        case .socketAgent:
-            expectedPath = daemonExecutableURL?.path
-        case .helper:
-            expectedPath = helperExecutableURL?.path
-        }
-        guard let expectedPath else { return false }
-        if (plist["Program"] as? String) != expectedPath {
-            return true
-        }
-        if kind == .socketAgent {
-            if (plist["ProgramArguments"] as? [String])?.first != expectedPath {
-                return true
-            }
-            if plist["LaunchEvents"] != nil {
-                return true
-            }
-        }
-        return false
+        return !plist.isEqual(to: expected)
     }
 
     // MARK: - Fallback LaunchAgents
@@ -316,7 +302,7 @@ public final class LaunchAgentManager {
                     try? bootout(label: kind.label)
                     // launchd removes a running job asynchronously. Until it is gone,
                     // bootstrap fails or finds the outdated job.
-                    _ = wait(attempts: 50, interval: 0.1) { !isJobLoaded(label: kind.label) }
+                    _ = wait(attempts: agentExitTimeout * 10 + 10, interval: 0.1) { !isJobLoaded(label: kind.label) }
                 }
                 try bootstrapAgent(label: kind.label, plistURL: plistURLs[index])
                 bootstrappedLabels.append(kind.label)
@@ -343,23 +329,33 @@ public final class LaunchAgentManager {
             guard let helper = helperExecutableURL else {
                 throw LaunchAgentManagerError.missingBundleExecutable("QuantloadlyDaemon")
             }
+            return userAgentPlist(for: kind, executable: helper)
+        case .socketAgent:
+            guard let daemon = daemonExecutableURL else {
+                throw LaunchAgentManagerError.missingBundleExecutable("quantloadlyd")
+            }
+            return userAgentPlist(for: kind, executable: daemon)
+        }
+    }
+
+    /// The bundled plist with absolute paths in place of `BundleProgram`.
+    static func userAgentPlist(for kind: LaunchAgentKind, executable: URL) -> [String: Any] {
+        switch kind {
+        case .helper:
             return [
                 "Label": kind.label,
-                "Program": helper.path,
+                "Program": executable.path,
                 "RunAtLoad": true,
                 "KeepAlive": ["SuccessfulExit": false],
                 "ProcessType": "Background",
                 "LowPriorityIO": true,
             ]
         case .socketAgent:
-            guard let daemon = daemonExecutableURL else {
-                throw LaunchAgentManagerError.missingBundleExecutable("quantloadlyd")
-            }
             return [
                 "Label": kind.label,
-                "Program": daemon.path,
+                "Program": executable.path,
                 "ProgramArguments": [
-                    daemon.path,
+                    executable.path,
                     "serve",
                     "--launchd-socket",
                     "QuantloadlyIPC",
@@ -368,8 +364,10 @@ public final class LaunchAgentManager {
                 ],
                 "RunAtLoad": false,
                 "KeepAlive": false,
-                "ProcessType": "Background",
-                "LowPriorityIO": true,
+                "ExitTimeOut": agentExitTimeout,
+                // The daemon runs what the user has just started. As a "Background" job it
+                // signs several times slower.
+                "ProcessType": "Standard",
                 "Sockets": [
                     "QuantloadlyIPC": [
                         "SecureSocketWithKey": "QUANTLOADLY_LAUNCHD_SOCKET",

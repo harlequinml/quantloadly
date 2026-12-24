@@ -148,6 +148,12 @@ class BundleSmoke(unittest.TestCase):
     def test_view_model_drops_stale_inspection_and_recovers(self):
         self.invoke_view_model_probe("inspection", ["ipa.inspect"] * 4 + ["anisette.reset", "ipa.inspect", "ipa.inspect"])
 
+    def test_view_model_reports_a_finished_installation(self):
+        self.invoke_view_model_probe("job-outcome", [
+            "ipa.inspect", "job.start", "settings.get", "devices.list", "accounts.list",
+            "apps.list", "profile.status", "ipa.inspect",
+        ])
+
     def test_view_model_log_privacy_follows_history_changes(self):
         self.invoke_view_model_probe("log-privacy", [])
 
@@ -267,6 +273,10 @@ class BundleSmoke(unittest.TestCase):
         self.assertEqual(socket["SecureSocketWithKey"], "QUANTLOADLY_LAUNCHD_SOCKET")
         self.assertEqual(socket["SockPathMode"], 0o600)
         self.assertFalse(agent["RunAtLoad"])
+        # launchd must not kill the daemon while it still records how its jobs ended.
+        server = (REPO / "crates/ql-ipc/src/lib.rs").read_text()
+        shutdown = re.search(r"SHUTDOWN_TIMEOUT: Duration = Duration::from_secs\((\d+)\)", server)
+        self.assertGreater(agent["ExitTimeOut"], int(shutdown.group(1)))
         self.assertTrue(helper["RunAtLoad"])
         self.assertFalse(helper["KeepAlive"]["SuccessfulExit"])
 

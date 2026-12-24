@@ -48,20 +48,14 @@ public struct CertificateManagementSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(cert.name)
                                 .font(QLType.body)
-                            HStack(spacing: QLSpacing.sm) {
-                                Text(cert.serialNumber)
-                                    .font(QLType.captionMono)
+                            Text(cert.serialNumber)
+                                .font(QLType.captionMono)
+                                .foregroundStyle(.secondary)
+                            let summary = details(of: cert)
+                            if !summary.isEmpty {
+                                Text(summary)
+                                    .font(QLType.caption)
                                     .foregroundStyle(.secondary)
-                                if let machine = cert.machineName, !machine.isEmpty {
-                                    Text("· \(machine)")
-                                        .font(QLType.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let expires = cert.expirationDate, !expires.isEmpty {
-                                    Text("· Expires \(expires)")
-                                        .font(QLType.caption)
-                                        .foregroundStyle(.secondary)
-                                }
                             }
                         }
                         Spacer()
@@ -92,5 +86,15 @@ public struct CertificateManagementSheet: View {
         } message: { cert in
             Text("Revoke \(cert.name) (\(cert.serialNumber))? Apps signed with this certificate may stop opening until re-signed.")
         }
+    }
+
+    /// The Mac that requested the certificate and the day it expires.
+    private func details(of certificate: DevelopmentCertificateDTO) -> String {
+        var parts = [certificate.machineName ?? ""]
+        if let expires = certificate.expirationDate, !expires.isEmpty {
+            let date = QLFormat.parseISO8601(expires)?.formatted(date: .abbreviated, time: .omitted)
+            parts.append(String(localized: "Expires \(date ?? expires)"))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

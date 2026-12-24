@@ -504,6 +504,7 @@ fn partition_bundle_files_separates_static_assets_from_signing_files() {
 
     std::fs::write(dir.join("Assets.car"), b"asset-bytes").unwrap();
     std::fs::write(dir.join("en.lproj/Localizable.strings"), b"strings").unwrap();
+    std::fs::write(dir.join("en.lproj/InfoPlist.strings"), b"names").unwrap();
     std::fs::write(dir.join("Info.plist"), b"<plist/>").unwrap();
     std::fs::write(dir.join("embedded.mobileprovision"), b"prov").unwrap();
     std::fs::write(dir.join("_CodeSignature/CodeResources"), b"sig").unwrap();
@@ -529,6 +530,7 @@ fn partition_bundle_files_separates_static_assets_from_signing_files() {
     assert_eq!(static_set.len(), 2);
 
     assert!(mutable_set.contains("Info.plist"));
+    assert!(mutable_set.contains("en.lproj/InfoPlist.strings"));
     assert!(mutable_set.contains("embedded.mobileprovision"));
     assert!(mutable_set.contains("_CodeSignature/CodeResources"));
     assert!(mutable_set.contains("Frameworks/helper.dylib"));

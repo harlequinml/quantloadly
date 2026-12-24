@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct QLInlineNotice<Trailing: View>: View {
@@ -46,7 +47,7 @@ public struct QLInlineNotice<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let title, !title.isEmpty {
                     Text(verbatim: title)
-                        .font(QLType.captionMedium)
+                        .font(QLType.caption.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(message)
@@ -65,6 +66,49 @@ public struct QLInlineNotice<Trailing: View>: View {
         .padding(.vertical, QLSpacing.md)
         .background(QLPalette.raisedSurface(for: colorScheme), in: shape)
         .overlay(shape.strokeBorder(QLPalette.hairline(for: colorScheme), lineWidth: 0.75))
+    }
+}
+
+/// The notices above the content of the main window.
+struct QLNoticeStrip<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: QLSpacing.sm) { content }
+                .frame(maxWidth: 700)
+                .padding(.horizontal, QLSpacing.xl)
+                .padding(.top, QLSpacing.md)
+                .padding(.bottom, QLSpacing.sm)
+                // The split view asks for the smallest height at zero width. Text wrapped that
+                // tightly is taller than the window and pushes the bottom bar out of it.
+                .frame(minWidth: 500, maxWidth: .infinity)
+
+            QLHairline()
+        }
+        .background(.bar)
+    }
+}
+
+struct QLFinishedJobNotice: View {
+    let job: FinishedJob
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        QLInlineNotice(
+            icon: job.succeeded ? .success : .console,
+            tone: job.succeeded ? .positive : .neutral,
+            title: job.title,
+            message: message,
+            onDismiss: onDismiss,
+            trailing: {
+                if let file = job.file {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        .controlSize(.small)
+                }
+            }
+        )
     }
 }
 

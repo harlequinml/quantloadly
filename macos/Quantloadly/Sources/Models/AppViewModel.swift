@@ -25,10 +25,16 @@ public enum SigningModeUI: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum ExportSigning: String, CaseIterable, Identifiable {
-    case adHoc = "Ad-hoc"
-    case appleID = "Apple ID"
-    case pkcs12 = ".p12 certificate"
+    case adHoc, appleID, pkcs12
     public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .adHoc: return String(localized: "Ad-hoc")
+        case .appleID: return "Apple ID"
+        case .pkcs12: return String(localized: ".p12 certificate")
+        }
+    }
 }
 
 public struct InfoPlistEntry: Identifiable, Sendable, Equatable {
@@ -125,9 +131,9 @@ public final class AppViewModel {
     public internal(set) var activeJobId: String?
     public internal(set) var recoveryJobId: String?
     public internal(set) var failedJob: JobProgressNotification?
-    public var recoveredJobResult: String?
-    /// Whether `recoveredJobResult` reports an Auto-Refresh run.
-    public var recoveredJobIsRefresh = false
+    /// Shown until it is dismissed, another job starts or another IPA is opened.
+    public internal(set) var finishedJob: FinishedJob?
+    var submittedOutcome: FinishedJob?
     public internal(set) var canCheckInstallation = false
     public var progressStage: String = ""
     public var progressPercent: Int = 0

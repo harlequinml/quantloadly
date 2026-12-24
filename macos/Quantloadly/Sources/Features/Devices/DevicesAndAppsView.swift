@@ -313,12 +313,12 @@ public struct DevicesAndAppsView: View {
             }
             appActions(app, connected: connected)
             if let err = app.lastError, !err.isEmpty {
-                Text(vm.redactDiagnostic(err))
+                Text(vm.refreshErrorText(err))
                     .font(QLType.caption)
                     .foregroundStyle(QLPalette.toneColor(.danger, for: colorScheme))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .help(vm.redactDiagnostic(err))
+                    .help(vm.refreshErrorText(err))
             }
         }
     }

@@ -30,4 +30,6 @@ gh release create "$tag" --verify-tag \
   build/Quantloadly-arm64.dmg build/Quantloadly-arm64.pkg build/SHA256SUMS
 ```
 
+After publication, update the version of the latest published release in this page, [STATUS.md](STATUS.md) and the [security policy](../SECURITY.md).
+
 Quantloadly is published exclusively on GitHub Releases. Downloads and updates come from GitHub Releases or a local source build.

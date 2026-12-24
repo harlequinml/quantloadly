@@ -42,9 +42,10 @@ public struct AdvancedOptionsView: View {
 
     private var customRuntimeSubtitle: String {
         if !vm.hookingRuntimePath.isEmpty {
-            return vm.isPrivacyMode
-                ? "Using \(vm.redactPath(vm.hookingRuntimePath))"
-                : "Using \(URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent)"
+            let file = vm.isPrivacyMode
+                ? vm.redactPath(vm.hookingRuntimePath)
+                : URL(fileURLWithPath: vm.hookingRuntimePath).lastPathComponent
+            return String(localized: "Using \(file)")
         }
         return String(localized: "Optional local .dylib override")
     }

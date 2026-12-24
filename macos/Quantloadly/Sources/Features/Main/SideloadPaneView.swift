@@ -262,7 +262,7 @@ public struct SideloadPaneView: View {
             QLSettingsDivider()
             QLSettingsRow(String(localized: "Export identity")) {
                 Picker("Export identity", selection: $vm.exportSigning) {
-                    ForEach(ExportSigning.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(ExportSigning.allCases) { Text($0.label).tag($0) }
                 }
                 .alignedMenuPicker()
             }

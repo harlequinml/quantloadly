@@ -39,9 +39,10 @@ enum Command {
 
     /// One-shot background refresh wakeup.
     Refresh {
-        /// Demote process to macOS background E-core QoS (`PRIO_DARWIN_BG`).
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-        background_qos: bool,
+        /// Run at background priority (`PRIO_DARWIN_BG`): Efficiency cores and throttled I/O.
+        /// On by default, except with `--force`.
+        #[arg(long, action = clap::ArgAction::Set)]
+        background_qos: Option<bool>,
 
         /// Refresh all auto-refresh apps on connected iOS devices even if not yet due.
         #[arg(long, default_value_t = false)]
@@ -183,12 +184,15 @@ fn spawn_shutdown_signal_watcher(
     }))
 }
 
+/// Moves this process to Efficiency cores and low-priority disk and network I/O.
 #[allow(unsafe_code)]
-fn apply_background_qos() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        // Demote to Efficiency cores and low-priority disk/network I/O.
-        let _ = libc::setpriority(libc::PRIO_DARWIN_BG, 0, 1);
+fn apply_background_qos() -> std::io::Result<()> {
+    // SAFETY: `setpriority` takes integers only and changes nothing but this process.
+    let status = unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, libc::PRIO_DARWIN_BG) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
     }
 }
 
@@ -285,8 +289,10 @@ async fn async_main() -> Result<()> {
             background_qos,
             force,
         } => {
-            if background_qos {
-                apply_background_qos();
+            if background_qos.unwrap_or(!force)
+                && let Err(error) = apply_background_qos()
+            {
+                tracing::warn!(%error, "Cannot lower the refresh priority");
             }
             sweep_orphaned_daemon_temp_files();
             let store = ql_store::StateStore::open_default()?;
@@ -518,6 +524,38 @@ async fn async_main() -> Result<()> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn background_priority_takes_effect() {
+        apply_background_qos().unwrap();
+        // SAFETY: both calls take integers only and concern this process.
+        let (background, restored) = unsafe {
+            (
+                libc::getpriority(libc::PRIO_DARWIN_PROCESS, 0),
+                libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, 0),
+            )
+        };
+        assert_eq!((background, restored), (1, 0));
+    }
+
+    #[test]
+    fn only_a_scheduled_refresh_runs_in_the_background() {
+        let runs_in_background = |arguments: &[&str]| {
+            let line = ["quantloadlyd", "refresh"].iter().chain(arguments);
+            match Cli::try_parse_from(line).unwrap().command {
+                Command::Refresh {
+                    background_qos,
+                    force,
+                } => background_qos.unwrap_or(!force),
+                other => panic!("parsed {other:?}"),
+            }
+        };
+        assert!(runs_in_background(&[]));
+        assert!(!runs_in_background(&["--force"]));
+        assert!(runs_in_background(&["--force", "--background-qos", "true"]));
+        assert!(!runs_in_background(&["--background-qos", "false"]));
+    }
 
     #[test]
     fn sweep_removes_only_stale_quantloadly_files() {

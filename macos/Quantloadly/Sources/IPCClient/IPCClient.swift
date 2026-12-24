@@ -373,8 +373,8 @@ public actor IPCClient {
         failRequest(id, error: IPCClientError.requestTimedOut)
         // Closing stdio stops the child daemon together with its installation.
         if case .stdio = mode, !runningJobs.isEmpty { return }
-        // Requests on this connection are processed in order. A queued request can
-        // hit its deadline while the daemon is still waiting on Apple.
+        // Disconnecting fails every request on this connection. Keep it while another
+        // one still waits for Apple or the user has yet to enter a verification code.
         if !otherAuthInProgress && (request.isAppleAuth || !challengePending) {
             disconnect()
         }

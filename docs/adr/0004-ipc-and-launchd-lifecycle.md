@@ -7,6 +7,12 @@
 
 The socket-activated Rust daemon and the Swift Auto-Refresh helper are separate launch agents. The Rust daemon can exit when idle. The helper schedules background checks while enabled. The current [IPC reference](../ipc.md) describes path limits, permissions, and transport fallback. Signed login and restart behavior remains in the [manual verification matrix](../manual-tests.md).
 
+Since 1.2.3 point 2 of the decision no longer sets the priority of the socket agent:
+
+- The socket agent runs as `ProcessType = Standard` without `LowPriorityIO`, because it carries out installations that a person is waiting for. With a synthetic 296 MiB IPA, an ad-hoc export took 2.5 s at normal or utility priority and 10.5 to 12.2 s at background priority.
+- The helper stays `Background`. A scheduled `quantloadlyd refresh` sets `PRIO_DARWIN_BG` for itself. `refresh --force` does not, unless `--background-qos true` is given.
+- `ExitTimeOut` is 20 seconds. On `SIGTERM` the daemon cancels its jobs and waits up to 15 seconds for them to record a result.
+
 ## Context
 `Quantloadly.app` (Swift 6 + SwiftUI) and `quantloadlyd` (Rust) must communicate without UniFFI Swift 6 concurrency conflicts, avoid dual SQLite ownership, and consume **0 MB RAM / 0% CPU** when idle.
 

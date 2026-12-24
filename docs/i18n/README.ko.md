@@ -17,7 +17,7 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 
 ## 다운로드
 
-**버전 `1.2.2`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
+**버전 `1.2.3`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. 앱에는 ad-hoc 서명이 적용되며, DMG와 PKG는 서명되지 않았고 Apple 공증을 받지 않았습니다.
 
 ## 빠른 시작
 
@@ -26,7 +26,7 @@ Quantloadly는 **macOS 14 이상을 실행하는 Apple Silicon Mac**용 오픈 �
 3. Apple ID로 로그인합니다. 요청이 표시되면 신뢰하는 기기나 SMS로 이중 인증을 완료합니다. 새로 설치하면 Remote Anisette가 기본적으로 활성화되며 설정에서 끌 수 있습니다. 대신 `.p12` 인증서와 그에 맞는 `.mobileprovision` 프로파일을 사용할 수도 있습니다.
 4. 설치를 시작합니다. Wi-Fi로 연결하려면 USB로 페어링한 뒤 Finder에서 해당 기기의 Wi-Fi 연결을 활성화합니다.
 
-업데이트할 때는 원래 Bundle ID가 같은 IPA와 기존 기기 및 팀을 선택하세요. 서명에 사용할 Bundle ID를 확인하세요. 새 확장 프로그램에는 추가 App ID가 필요할 수 있습니다. [v1.2.2](../release-notes/v1.2.2.md)
+업데이트할 때는 원래 Bundle ID가 같은 IPA와 기존 기기 및 팀을 선택하세요. 서명에 사용할 Bundle ID를 확인하세요. 새 확장 프로그램에는 추가 App ID가 필요할 수 있습니다. [v1.2.3](../release-notes/v1.2.3.md)
 
 ## 주요 기능
 

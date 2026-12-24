@@ -98,6 +98,18 @@ if __name__ == "__main__":
                     "message": "Fixture job interrupted", "terminal": True,
                 })
             continue
+        if method == "job.start":
+            assert params["target_udid"] == "fixture" and params["signing_mode"] == "normal_install"
+            job = params["client_job_id"]
+            assert (HOME / "pending-job").read_text() == job
+            # The daemon can report progress before it answers the request.
+            for stage, percent, message in (("uploading", 40, "Fixture upload"),
+                                            ("completed", 100, "Installation complete")):
+                progress = {"job_id": job, "stage": stage, "percent": percent, "message": message,
+                            "terminal": stage == "completed"}
+                print(json.dumps({"jsonrpc": "2.0", "method": "job.progress", "params": progress}), flush=True)
+            reply(request["id"], result={"job_id": job})
+            continue
         if method == "settings.set":
             assert "refresh_interval_minutes" not in params
             assert params["refresh_window_hours"] == 36

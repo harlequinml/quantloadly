@@ -107,6 +107,7 @@ extension AppViewModel {
             appendLog("Job parameters could not be encoded: \(error.localizedDescription)")
             return
         }
+        submittedOutcome = expectedOutcome(exportPath: exportPath)
         do {
             try recordJobSubmission(requestedJobID)
             let jobId = try await client.startJob(paramsJSON: paramsData)
@@ -192,7 +193,12 @@ extension AppViewModel {
 
     private func beginJob() -> UUID {
         let id = UUID()
-        recoveredJobResult = nil
+        finishedJob = nil
+        submittedOutcome = nil
+        // The previous job left its last stage here.
+        progressStage = "queued"
+        progressPercent = 0
+        progressMessage = ""
         jobStartID = id
         return id
     }
@@ -353,10 +359,7 @@ extension AppViewModel {
             errorBanner = QLStageText.describeOutcome(stage: note.stage, detail: note.message)
         } else {
             errorBanner = nil
-            if recoveryJobId != nil || note.message.hasPrefix("Refreshed ") {
-                recoveredJobIsRefresh = note.message.hasPrefix("Refreshed ")
-                recoveredJobResult = QLStageText.describeOutcome(stage: note.stage, detail: note.message)
-            }
+            finishedJob = finishedNotice(for: note)
         }
         canCheckInstallation = ["outcome_unknown", "interrupted"].contains(note.stage)
         submittedJobId = nil

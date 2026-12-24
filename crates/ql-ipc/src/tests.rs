@@ -283,6 +283,50 @@ async fn unix_socket_permissions_hello_stream_cancel_and_idle_exit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn stopping_a_socket_server_waits_until_jobs_record_their_outcome() {
+    fn job(state: &Arc<ServerState>, id: &'static str, finished: &Arc<AtomicUsize>) {
+        let cancel = state.register_job(id).unwrap();
+        let slot = JobSlotGuard::new(Arc::clone(state), id.to_owned());
+        let (state, finished) = (Arc::clone(state), Arc::clone(finished));
+        tokio::spawn(async move {
+            let _slot = slot;
+            cancel.cancelled().await;
+            if id == "running" {
+                // An open connection starts one more job while the server stops.
+                job(&state, "late", &finished);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            finished.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+
+    let path = PathBuf::from(format!("/tmp/ql-stop-{}.sock", Uuid::new_v4()));
+    let listener = UnixListener::bind(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+    let state = Arc::new(ServerState::new("fixture", "test".to_owned(), store));
+    let finished = Arc::new(AtomicUsize::new(0));
+    job(&state, "running", &finished);
+
+    let shutdown = CancellationToken::new();
+    shutdown.cancel();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        serve_unix_listener(
+            &listener,
+            Arc::clone(&state),
+            Duration::from_secs(60),
+            shutdown,
+        ),
+    )
+    .await
+    .expect("a cancelled job must not hold the server until the deadline")
+    .unwrap();
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
+    assert!(state.background_empty());
+}
+
 #[test]
 fn rejects_overlong_socket_path() {
     let long_path = PathBuf::from(format!("/tmp/{}/d.sock", "a".repeat(120)));

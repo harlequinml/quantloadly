@@ -20,6 +20,7 @@ public enum QLIcon: String, CaseIterable, Sendable {
     case copy = "ql-icon-copy"
     case search = "ql-icon-search"
     case shield = "ql-icon-shield"
+    case success = "ql-icon-success"
 }
 
 public enum QLIconSize {
@@ -67,6 +68,7 @@ extension QLIcon {
         case .copy: "doc.on.doc"
         case .search: "magnifyingglass"
         case .shield: "checkmark.shield"
+        case .success: "checkmark.circle"
         }
     }
 }

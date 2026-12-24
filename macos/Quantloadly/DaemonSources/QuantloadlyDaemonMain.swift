@@ -68,22 +68,31 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainAppURL.appendingPathComponent("Contents/MacOS/quantloadlyd").path
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    /// Other running copies: those from this bundle and those from another location.
+    private func otherCopies() -> (same: [NSRunningApplication], elsewhere: [NSRunningApplication]) {
         let myPID = ProcessInfo.processInfo.processIdentifier
         let myPath = Bundle.main.bundleURL.standardizedFileURL.path
         let others = NSRunningApplication
             .runningApplications(withBundleIdentifier: "com.quantloadly.app.daemon")
-            .filter { $0.processIdentifier != myPID }
-        let samePathOthers = others.filter {
-            $0.bundleURL?.standardizedFileURL.path == myPath && !$0.isTerminated
-        }
-        if !samePathOthers.isEmpty {
-            NSApp.terminate(nil)
-            return
-        }
-        for old in others where !old.isTerminated {
-            old.terminate()
-        }
+            .filter { $0.processIdentifier != myPID && !$0.isTerminated }
+        return (
+            others.filter { $0.bundleURL?.standardizedFileURL.path == myPath },
+            others.filter { $0.bundleURL?.standardizedFileURL.path != myPath }
+        )
+    }
+
+    /// The app and launchd can start the helper at the same moment. The earlier copy stays:
+    /// if each one only saw the other and quit, no helper would be left.
+    private func yieldsToEarlierCopy() -> Bool {
+        let copies = otherCopies().same.map(\.processIdentifier)
+        guard ProcessStart.isAnyEarlier(copies, than: getpid()) else { return false }
+        NSApp.terminate(nil)
+        return true
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !yieldsToEarlierCopy() else { return }
+        for old in otherCopies().elsewhere { old.terminate() }
 
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -231,6 +240,8 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 guard !Task.isCancelled else { break }
                 guard !self.isRefreshing else { continue }
+                // An earlier copy may not have been visible yet when this one launched.
+                guard !self.yieldsToEarlierCopy() else { return }
                 let statusIsCurrent = await self.fetchStatus()
                 self.setMenuBarIconVisible(self.snapshot?.showMenuBarIcon ?? true)
                 if statusIsCurrent, let snap = self.snapshot,

@@ -4,6 +4,10 @@
 
 [**v1.2.2**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.2) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.3
+
+Installations and exports run at normal priority when launchd starts the daemon, and a notice reports a finished job. Two helpers that start together no longer both quit. The database remains at schema 3. See the [release notes](release-notes/v1.2.3.md).
+
 ## Version 1.2.2
 
 Updating the app in place replaces the running Auto-Refresh helper and does not keep using the previous daemon. The database remains at schema 3. See the [release notes](release-notes/v1.2.2.md).
@@ -58,6 +62,16 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.3
+
+On 2026-12-24 the 1.2.3 working tree passed on macOS 27.3 arm64: 232 Rust tests (the same two ignored), 32 Swift tests and 17 Release bundle, DMG and PKG smoke checks, plus formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks` and the hygiene checks. Three more checks used isolated copies with synthetic data:
+
+- **Export time.** The 1.2.2 Release daemon exported a 296 MiB IPA with an ad-hoc signature in 2.5 s at normal or utility priority and in 10.5 to 12.2 s at background priority.
+- **Helper start.** Two copies of the helper were started together, 0.05 seconds apart and 0.3 seconds apart, five times each. Only the first copy stayed every time. With the 1.2.2 helper both copies quit in all five starts made together.
+- **Interface.** The main window, the app list, the certificate list and the settings were drawn offscreen, in Russian with the light appearance and in English with the dark one. The main window and the console were also drawn at the smallest size with a notice. The sidebar list is missing from such pictures.
+
+The daemon under launchd with its new settings, live Apple accounts, physical devices, installing 1.2.3 over an earlier version, a Rust 1.89 build and VoiceOver were not checked. See the [checks for 1.2.3](manual-tests.md#checks-for-123).
 
 ## Local verification of 1.2.2
 

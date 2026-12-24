@@ -64,7 +64,9 @@ quantloadlyd cli profile-reset --confirm
 | Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise use **Manage…** in Settings (or **Manage Certificates** on the error notice) to inspect and revoke an unused Apple Development certificate, or review pending requests in your Apple Developer account or Xcode before retrying. |
 | Device disconnected before upload | Auto-Refresh checks connectivity for up to 8 seconds before preparing each app. When opening the upload connection, it allows up to 30 seconds to reconnect. Unlock the device and connect it over USB. If the timeout expires before transfer, wait for the device to appear and choose **Refresh all**. |
 | Auto-Refresh is inactive | Choose **Try again** if the app shows an error. Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
-| macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. Verify the SHA-256 digest published on the release page and use a [source build](../CONTRIBUTING.md#build-and-test) if needed. |
+| macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. First verify the SHA-256 digest published on the release page. If it matches, try to open the app once, then choose **Open Anyway** in **System Settings → Privacy & Security**. macOS offers the button for about an hour. You can also use a [source build](../CONTRIBUTING.md#build-and-test). |
+| The installed app does not open on the device | On the device, open **Settings → General → VPN & Device Management**, select the developer and confirm trust. The device may need an internet connection for this or ask for a restart. |
+| Apple refuses the Bundle ID | The identifier may belong to another team. For an update, select the team that signed the installed copy. For a new installation, enter a different ID in **Advanced options → Bundle ID**. |
 | Vault fails after moving to another Mac | Its key is tied to the original Mac. Auto-Refresh pauses affected apps and asks you to sign in. Quit Quantloadly, run `quantloadlyd cli vault-recover --confirm`, then sign in again. The old files stay in place under a new name. |
 | Quantloadly fails after an update with a database error | Before a schema upgrade Quantloadly saves `state.db.schema<N>-<time>.bak` next to `state.db` and keeps the three newest copies. See [Restore the database](#restore-the-database). |
 
@@ -89,6 +91,6 @@ To go back to the saved copy, for example before reinstalling 1.0.1:
 
 Earlier versions refuse a schema 3 database instead of changing it.
 
-## App Groups in the development build
+## App Groups
 
 For Apple ID signing enter the complete comma-separated set of groups for the main App ID. Leave the field empty to avoid changing group membership. A foreground job reuses matching team groups, creates missing groups and submits the complete list. Include previously required groups. Apple-side changes may survive a failed installation. Extensions need their own grants. Background refresh checks the profile without registering groups.

@@ -45,6 +45,7 @@ enum ViewModelProbe {
         case "authentication": try await checkAuthentication(model, in: directory)
         case "job-recovery": try await checkJobRecovery(model, pendingJobFile: pendingJobFile)
         case "job-failure": try await checkJobFailure(model, pendingJobFile: pendingJobFile)
+        case "job-outcome": try await checkJobOutcome(model, in: directory)
         case "log-privacy": try checkLogPrivacy(model)
         default: throw BehaviorMismatch("Unknown view-model probe scenario")
         }
@@ -78,6 +79,33 @@ enum ViewModelProbe {
         reopened.dismissFailedJob()
         guard reopened.failedJob == nil, reopened.savedJobID() == nil else {
             throw BehaviorMismatch("Dismissing the certificate notice did not clear the saved job")
+        }
+    }
+
+    @MainActor
+    private static func checkJobOutcome(_ model: AppViewModel, in directory: URL) async throws {
+        let package = directory.appendingPathComponent("newest.ipa")
+        await model.inspectIPA(url: package)
+        model.devices = [DeviceSummaryDTO(
+            udid: "fixture", name: "Fixture", productType: nil, iosVersion: nil, architecture: nil,
+            connection: "usb", paired: true, developerModeEnabled: true
+        )]
+        model.selectedDeviceUDID = "fixture"
+        model.signingMode = .normalInstall
+        // The reload after an installation ends with the profile status.
+        model.profileStatus = nil
+        await model.startJob()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while (model.finishedJob == nil || model.profileStatus == nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard let finished = model.finishedJob, finished.title == "Installed: Newest", finished.succeeded,
+              finished.file == nil, model.errorBanner == nil, !model.isJobBusy, model.savedJobID() == nil else {
+            throw BehaviorMismatch("A successful installation was not reported")
+        }
+        await model.inspectIPA(url: package)
+        guard model.finishedJob == nil else {
+            throw BehaviorMismatch("Another package kept the previous installation notice")
         }
     }
 
@@ -214,6 +242,9 @@ enum ViewModelProbe {
         await model.inspectIPA(url: directory.appendingPathComponent("invalid.ipa"))
         guard model.preflight == nil, model.errorBanner?.contains("fixture inspection failed") == true else {
             throw BehaviorMismatch("An invalid selection left a usable preflight report")
+        }
+        guard model.selectedIPAPath == nil else {
+            throw BehaviorMismatch("A failed inspection still looks as if it were running")
         }
         await model.startJob()
         guard model.activeJobId == nil else {

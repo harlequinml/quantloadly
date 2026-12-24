@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-24
+
+### Added
+
+- A notice reports a finished installation, update or export. It offers **Show in Finder** for an exported IPA and says where to trust the developer on the device.
+
+### Changed
+
+- Installations and exports run at normal priority when macOS starts the daemon. Before, they ran in the background: exporting a 296 MiB test IPA took 10 to 12 seconds instead of 2.5.
+- Scheduled refreshes run at background priority. The call meant to do this had no effect.
+- A daemon that is stopped during a job waits up to 15 seconds for the job to record its result. Before, the app could stay marked as unconfirmed, which pauses its Auto-Refresh.
+
+### Fixed
+
+- Two copies of the Auto-Refresh helper that start at the same moment no longer both quit.
+- Changing the name of an app also replaces the translated names inside the IPA.
+- When Apple refuses a Bundle ID, the message no longer blames the App ID limit. A rejected password is no longer reported as an expired session.
+- A refresh summary or a request to check an installation no longer pushes the bottom of the window out of view. The problem was seen on macOS 27.3.
+- After a failed inspection the window no longer shows an endless progress indicator.
+- Login agents that another version saved in `~/Library/LaunchAgents` are replaced.
+- **Replace IPA…** offers only IPA files. Certificates show a readable expiration date.
+- Refresh results, saved refresh errors and export options are translated into Russian.
+
 ## [1.2.2] - 2026-12-22
 
 ### Fixed
@@ -98,6 +121,8 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.3]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3
+[1.2.2]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.2
 [1.2.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.1
 [1.2.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.0
 [1.1.0]: https://github.com/harlequinml/quantloadly/releases/tag/v1.1.0

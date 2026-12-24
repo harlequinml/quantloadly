@@ -47,3 +47,13 @@ These need a physical device, live Apple services or a clean Mac and were not ru
 4. Install an IPA that uses App Groups and check that each extension reads the shared container.
 5. Move the Quantloadly folder to another Mac. Check that Auto-Refresh pauses for sign-in, that `quantloadlyd cli vault-recover --confirm` renames the vault, and that signing in again resumes refresh.
 6. With VoiceOver on and the interface in Russian, sign in, install an app and read an error. Check that no English text appears outside **Details**.
+
+## Checks for 1.2.3
+
+These need launchd, live Apple services or a physical device and were not run for this build.
+
+1. Install 1.2.3 over 1.2.2 with Auto-Refresh on and open it. Log out and in again. Each time check that exactly one `QuantloadlyDaemon` process runs and that Settings shows both services as registered.
+2. With the socket agent registered, start an export and read the daemon's priority with `ps -o pri= -p PID`. Under the background limit macOS reports 4. Then start an installation and check that the notice appears and that the path it names exists on the device.
+3. Stop the agent with `launchctl kill SIGTERM gui/$(id -u)/com.quantloadly.app.agent` while an installation is being signed. The app must not stay unconfirmed, and its Auto-Refresh must go on. Repeat during the transfer and check the device before retrying.
+4. Give a new name to an app that has translated names, and install it on a device set to one of those languages. Check the name on the Home Screen.
+5. Enter a Bundle ID that belongs to another developer. Check that the message is about the Bundle ID and not about the App ID limit.

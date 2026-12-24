@@ -1,6 +1,8 @@
 import Foundation
 @testable import QuantloadlyDesktop
 @testable import QuantloadlyHelper
+@testable import QuantloadlyIPC
+import SwiftUI
 import Testing
 
 @Suite("Desktop and helper")
@@ -21,11 +23,95 @@ struct DesktopTests {
     }
 
     @Test
+    func userAgentsMatchTheBundledOnes() throws {
+        let resources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources")
+        for kind in LaunchAgentKind.allCases {
+            let data = try Data(contentsOf: resources.appendingPathComponent(kind.plistName))
+            var bundled = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            // A user agent names its program by absolute path and belongs to no bundle.
+            let program = try #require(bundled.removeValue(forKey: "BundleProgram") as? String)
+            bundled["AssociatedBundleIdentifiers"] = nil
+            bundled["Program"] = program
+            let user = LaunchAgentManager.userAgentPlist(for: kind, executable: URL(fileURLWithPath: "/" + program))
+            var relative = user
+            relative["Program"] = program
+            if let arguments = user["ProgramArguments"] as? [String] {
+                relative["ProgramArguments"] = [program] + arguments.dropFirst()
+            }
+            #expect(relative as NSDictionary == bundled as NSDictionary, "\(kind.label)")
+        }
+    }
+
+    @Test
+    func userAgentsOfAnotherVersionAreReplaced() throws {
+        let daemon = URL(fileURLWithPath: "/Applications/Quantloadly.app/Contents/MacOS/quantloadlyd")
+        let current = LaunchAgentManager.userAgentPlist(for: .socketAgent, executable: daemon)
+        // Only the helper works on its own schedule. The daemon serves the user's requests.
+        #expect(current["ProcessType"] as? String == "Standard")
+        #expect(current["LowPriorityIO"] == nil)
+
+        func isOutdated(_ plist: [String: Any]) throws -> Bool {
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            return LaunchAgentManager.isOutdated(data, expected: current)
+        }
+        #expect(try !isOutdated(current))
+        #expect(try isOutdated(current.merging(["ProcessType": "Background", "LowPriorityIO": true]) { $1 }))
+        #expect(try isOutdated(LaunchAgentManager.userAgentPlist(
+            for: .socketAgent, executable: URL(fileURLWithPath: "/Volumes/Quantloadly/quantloadlyd")
+        )))
+        #expect(!LaunchAgentManager.isOutdated(Data("not a plist".utf8), expected: current))
+    }
+
+    @Test
     func timestampsWithAndWithoutFractions() {
         let instant = QLFormat.parseISO8601("2026-12-01T10:00:00Z")
         #expect(instant != nil)
         #expect(instant == QLFormat.parseISO8601("2026-12-01T15:00:00.000+05:00"))
         #expect(QLFormat.parseISO8601("invalid") == nil)
+    }
+
+    @Test @MainActor
+    func finishedJobsAreDescribed() {
+        func note(_ stage: String, _ message: String) -> JobProgressNotification {
+            JobProgressNotification(
+                jobId: "job", stage: stage, percent: 100, message: message, terminal: true,
+                installationStarted: nil, errorCode: nil
+            )
+        }
+        let model = AppViewModel()
+        model.customName = "Demo"
+        model.submittedOutcome = model.expectedOutcome(exportPath: "/tmp/Demo.ipa")
+        let exported = model.finishedNotice(for: note("completed", "Exported Ad-hoc signed IPA to /tmp/Demo.ipa"))
+        #expect(exported?.title.contains("Demo") == true)
+        #expect(exported?.file?.path == "/tmp/Demo.ipa")
+        #expect(exported?.succeeded == true)
+
+        // The user has just cancelled the job, so nothing needs to be said.
+        #expect(model.finishedNotice(for: note("cancelled", "Job cancelled")) == nil)
+
+        let refreshed = model.finishedNotice(for: note("completed", "Refreshed 1 · Failed 0 · Skipped 2"))
+        #expect(refreshed?.succeeded == true)
+        #expect(refreshed?.title != exported?.title)
+        #expect(model.finishedNotice(for: note("completed", "Refreshed 0 · Failed 0 · Skipped 2"))?.succeeded == false)
+
+        // After a relaunch only the saved job ID is known.
+        model.submittedOutcome = nil
+        #expect(model.finishedNotice(for: note("completed", "Installation complete")) == nil)
+        model.recoveryJobId = "job"
+        #expect(model.finishedNotice(for: note("completed", "Installation complete"))?.succeeded == true)
+        #expect(model.finishedNotice(for: note("cancelled", "Job cancelled"))?.succeeded == false)
+    }
+
+    @Test @MainActor
+    func noticesStayCompactWhenTheWindowAsksForTheirSmallestSize() {
+        let message = String(repeating: "Trust the developer on the device. ", count: 5)
+        let strip = QLNoticeStrip {
+            QLFinishedJobNotice(job: FinishedJob(title: "Installed", message: message), message: message) {}
+        }
+        // Taller notices push the bottom bar out of a window of the smallest size.
+        #expect(NSHostingController(rootView: strip).sizeThatFits(in: .zero).height < 160)
     }
 
     @Test
@@ -68,6 +154,28 @@ struct DesktopTests {
         #expect(!RunningExecutable.isReplaced(pid: pid, executable: program))
         try files.copyItem(at: source, to: program)
         #expect(RunningExecutable.isReplaced(pid: pid, executable: program))
+    }
+
+    @Test
+    func helperCopiesAgreeOnTheEarlierOne() throws {
+        let copies = try (0..<2).map { _ in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["30"]
+            try process.run()
+            return process
+        }
+        defer { for copy in copies where copy.isRunning { copy.terminate() } }
+        let first = copies[0].processIdentifier
+        let second = copies[1].processIdentifier
+        #expect(!ProcessStart.isAnyEarlier([second], than: first))
+        #expect(ProcessStart.isAnyEarlier([first], than: second))
+        #expect(!ProcessStart.isAnyEarlier([], than: second))
+
+        // A copy that is already gone must not take the last one with it.
+        copies[0].terminate()
+        copies[0].waitUntilExit()
+        #expect(!ProcessStart.isAnyEarlier([first], than: second))
     }
 
     @Test

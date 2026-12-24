@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
     case sideload, devices, settings, console
@@ -23,7 +22,7 @@ enum SidebarPane: String, CaseIterable, Identifiable, Hashable {
 }
 
 let pipelineStages = [
-    "queued", "refreshing", "unpacking", "patching", "authenticating", "provisioning",
+    "queued", "refreshing", "connecting", "unpacking", "patching", "authenticating", "provisioning",
     "signing", "packing", "uploading", "installing", "exporting"
 ]
 
@@ -65,14 +64,5 @@ struct WorkspaceMenu: Commands {
             }
             .disabled(workspace == nil)
         }
-    }
-}
-
-enum IPAChooser {
-    @MainActor static func open() -> URL? {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
-        panel.allowsMultipleSelection = false
-        return panel.runModal() == .OK ? panel.url : nil
     }
 }

@@ -510,6 +510,8 @@ pub fn partition_bundle_files(app_dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathB
 
         let is_mutable = rel_str == "Info.plist"
             || rel_str == "embedded.mobileprovision"
+            // A custom name also replaces its translations.
+            || rel_str.ends_with(".lproj/InfoPlist.strings")
             || rel_str == "CodeResources"
             || rel_str.starts_with("_CodeSignature/")
             || rel_str.contains("/_CodeSignature/")

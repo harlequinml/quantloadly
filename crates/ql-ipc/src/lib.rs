@@ -250,6 +250,25 @@ impl ServerState {
         self.lock_jobs().is_empty() && self.lock_syslog().is_empty()
     }
 
+    /// Cancels every job and stream and waits for them to stop. An installation
+    /// records its outcome while it stops: exiting earlier leaves the app marked as
+    /// unconfirmed, which pauses its Auto-Refresh.
+    async fn stop_background(&self) {
+        let stopped = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            loop {
+                // A connection that is still open can start another job meanwhile.
+                self.cancel_all_background();
+                if self.background_empty() {
+                    break;
+                }
+                self.activity_notify.notified().await;
+            }
+        });
+        if stopped.await.is_err() {
+            warn!("background cleanup exceeded the shutdown deadline");
+        }
+    }
+
     async fn is_idle(&self) -> bool {
         self.active_clients.load(Ordering::SeqCst) == 0
             && self.background_empty()
@@ -347,17 +366,7 @@ async fn run_server_with_store(
                     info!("received shutdown signal on stdio transport; stopping active jobs");
                 }
             }
-            state.cancel_all_background();
-            if tokio::time::timeout(WRITE_TIMEOUT, async {
-                while !state.background_empty() {
-                    state.activity_notify.notified().await;
-                }
-            })
-            .await
-            .is_err()
-            {
-                warn!("background cleanup exceeded the stdio shutdown deadline");
-            }
+            state.stop_background().await;
             Ok(())
         }
         TransportMode::UnixSocket(path) => {
@@ -407,7 +416,7 @@ async fn serve_unix_listener(
         tokio::select! {
             () = shutdown.cancelled() => {
                 info!("received shutdown signal; stopping IPC listener");
-                state.cancel_all_background();
+                state.stop_background().await;
                 return Ok(());
             }
             accept_res = listener.accept() => {
@@ -461,6 +470,9 @@ fn check_job_capacity(count: usize) -> Result<(), QlError> {
 
 const MAX_ACTIVE_JOBS: usize = 16;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+/// launchd has to wait longer than this before it kills the daemon: see `ExitTimeOut`
+/// in the launch agent plist and in `LaunchAgentManager.swift`.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
 async fn read_request_frame(
     reader: &mut (impl AsyncBufRead + Unpin),

@@ -555,6 +555,59 @@ pub struct PatchRecipe {
     pub hooking_runtime_path: Option<PathBuf>,
 }
 
+/// Reads a compiled (binary or XML) or plain-text strings file.
+fn read_strings(path: &Path) -> Option<Value> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let compiled = Value::from_reader(Cursor::new(&bytes)).ok();
+    if let Some(strings @ Value::Dictionary(_)) = compiled {
+        return Some(strings);
+    }
+    // Plain text is an old-style property list without the outer braces.
+    let text = std::str::from_utf8(&bytes).ok()?;
+    Value::from_reader_ascii(Cursor::new(format!("{{{text}\n}}"))).ok()
+}
+
+/// Replaces the translations of `names`. iOS prefers them to `Info.plist`, so without this
+/// a new name would not show up in any language that translates the old one.
+fn rename_translations(app_dir: &Path, names: &[(&str, Value)]) -> Result<(), QlError> {
+    let failed = |e: &dyn std::fmt::Display| {
+        QlError::new(
+            ErrorCode::IpaInvalidPlist,
+            format!("failed to rename a translation: {e}"),
+            false,
+        )
+    };
+    if names.is_empty() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(app_dir).map_err(|e| failed(&e))? {
+        let folder = entry.map_err(|e| failed(&e))?.path();
+        if folder.extension() != Some(OsStr::new("lproj")) {
+            continue;
+        }
+        let path = folder.join("InfoPlist.strings");
+        let Some(mut strings) = read_strings(&path) else {
+            continue;
+        };
+        let mut renamed = false;
+        if let Some(translations) = strings.as_dictionary_mut() {
+            for (key, name) in names {
+                if let Some(translation) = translations.get_mut(key) {
+                    *translation = name.clone();
+                    renamed = true;
+                }
+            }
+        }
+        if renamed {
+            strings.to_file_binary(&path).map_err(|e| failed(&e))?;
+        }
+    }
+    Ok(())
+}
+
 /// Applies all §7.4 modifications to an unpacked `.app` bundle.
 pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<String>, QlError> {
     let mut notes = Vec::new();
@@ -635,6 +688,15 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
         .to_owned();
 
     let executable_path = bundle_executable_path(app_dir, &executable)?;
+
+    let names: Vec<(&str, Value)> = ["CFBundleDisplayName", "CFBundleName"]
+        .into_iter()
+        .filter(|key| {
+            recipe.custom_name.is_some() || recipe.info_plist_overrides.contains_key(*key)
+        })
+        .filter_map(|key| Some((key, dict.get(key)?.clone())))
+        .collect();
+    rename_translations(app_dir, &names)?;
 
     info_val.to_file_xml(&info_path).map_err(|e| {
         QlError::new(
@@ -1554,6 +1616,79 @@ mod tests {
     }
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_new_name_replaces_its_translations() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path();
+        let mut info = Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "com.example.demo".into());
+        info.insert("CFBundleDisplayName".into(), "Demo".into());
+        Value::Dictionary(info)
+            .to_file_xml(app.join("Info.plist"))
+            .unwrap();
+        for language in ["en", "ru", "de", "fr", "Base"] {
+            std::fs::create_dir(app.join(format!("{language}.lproj"))).unwrap();
+        }
+        let strings = |language: &str| app.join(format!("{language}.lproj/InfoPlist.strings"));
+        let mut english = Dictionary::new();
+        english.insert("CFBundleDisplayName".into(), "Demo app".into());
+        english.insert("NSCameraUsageDescription".into(), "Scan a code".into());
+        Value::Dictionary(english)
+            .to_file_binary(strings("en"))
+            .unwrap();
+        std::fs::write(
+            strings("ru"),
+            "/* Имя */\nCFBundleDisplayName = \"Демо\";\n\"CFBundleName\" = \"Демо 2\"; // конец",
+        )
+        .unwrap();
+        // Neither a file without a name nor one that cannot be read is touched.
+        std::fs::write(strings("de"), "\"NSCameraUsageDescription\" = \"Code\";").unwrap();
+        std::fs::write(strings("fr"), b"\xff\xfeC\0F\0").unwrap();
+
+        let untouched = PatchRecipe::default();
+        let english_before = std::fs::read(strings("en")).unwrap();
+        apply_patch_recipe(app, &untouched).unwrap();
+        assert_eq!(std::fs::read(strings("en")).unwrap(), english_before);
+
+        let recipe = PatchRecipe {
+            custom_name: Some("Моё «имя»".into()),
+            ..Default::default()
+        };
+        apply_patch_recipe(app, &recipe).unwrap();
+
+        let read = |language: &str, key: &str| {
+            let value = Value::from_file(strings(language)).unwrap();
+            let translations = value.into_dictionary().unwrap();
+            translations
+                .get(key)
+                .and_then(Value::as_string)
+                .map(str::to_owned)
+        };
+        let name = recipe.custom_name.as_deref();
+        assert_eq!(read("en", "CFBundleDisplayName").as_deref(), name);
+        assert_eq!(read("en", "CFBundleName"), None);
+        assert_eq!(
+            read("en", "NSCameraUsageDescription").as_deref(),
+            Some("Scan a code")
+        );
+        assert_eq!(read("ru", "CFBundleDisplayName").as_deref(), name);
+        assert_eq!(read("ru", "CFBundleName").as_deref(), name);
+        assert_eq!(
+            std::fs::read_to_string(strings("de")).unwrap(),
+            "\"NSCameraUsageDescription\" = \"Code\";"
+        );
+        assert_eq!(std::fs::read(strings("fr")).unwrap(), b"\xff\xfeC\0F\0");
+
+        // The Info.plist editor can set the name as well.
+        let edited = PatchRecipe {
+            info_plist_overrides: [("CFBundleDisplayName".to_owned(), "Edited".into())].into(),
+            ..Default::default()
+        };
+        apply_patch_recipe(app, &edited).unwrap();
+        assert_eq!(read("ru", "CFBundleDisplayName").as_deref(), Some("Edited"));
+        assert_eq!(read("ru", "CFBundleName").as_deref(), name);
+    }
 
     #[test]
     fn custom_version_updates_display_and_build_versions() {

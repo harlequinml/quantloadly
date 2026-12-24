@@ -196,38 +196,23 @@ public struct MainView: View {
         let activeError: String? = vm.errorBanner ?? (selectedPane == .sideload ? vm.deviceDiscoveryError : nil)
         let hasRecovery = selectedPane != .devices && (vm.recoveryJobId != nil || vm.canCheckInstallation)
 
-        if activeError != nil || hasRecovery || vm.recoveredJobResult != nil || vm.failedJob != nil {
-            VStack(spacing: 0) {
-                VStack(spacing: QLSpacing.sm) {
-                    if let err = activeError {
-                        errorNoticeBar(err)
-                    }
-                    if let job = vm.failedJob {
-                        errorNoticeBar(QLErrorText.describe(code: job.errorCode, detail: job.message), job: job)
-                    }
-                    if let result = vm.recoveredJobResult {
-                        QLInlineNotice(
-                            icon: .console,
-                            title: vm.recoveredJobIsRefresh ? String(localized: "Auto-Refresh") : String(localized: "Previous job"),
-                            message: vm.redactDiagnostic(result),
-                            onDismiss: { vm.recoveredJobResult = nil }
-                        )
-                    }
-                    if hasRecovery {
-                        QLRecoveryNoticeBar(vm: vm, checkLabel: String(localized: "Check installation on device")) {
-                            selectedPane = .devices
-                        }
+        if activeError != nil || hasRecovery || vm.finishedJob != nil || vm.failedJob != nil {
+            QLNoticeStrip {
+                if let err = activeError {
+                    errorNoticeBar(err)
+                }
+                if let job = vm.failedJob {
+                    errorNoticeBar(QLErrorText.describe(code: job.errorCode, detail: job.message), job: job)
+                }
+                if let job = vm.finishedJob {
+                    QLFinishedJobNotice(job: job, message: vm.redactDiagnostic(job.message)) { vm.finishedJob = nil }
+                }
+                if hasRecovery {
+                    QLRecoveryNoticeBar(vm: vm, checkLabel: String(localized: "Check installation on device")) {
+                        selectedPane = .devices
                     }
                 }
-                .frame(maxWidth: 700)
-                .padding(.horizontal, QLSpacing.xl)
-                .padding(.top, QLSpacing.md)
-                .padding(.bottom, QLSpacing.sm)
-                .frame(maxWidth: .infinity)
-
-                QLHairline()
             }
-            .background(.bar)
         }
     }
 
@@ -326,7 +311,7 @@ public struct MainView: View {
                     percent: vm.progressPercent,
                     onCancel: { Task { await vm.cancelActiveJob() } }
                 )
-            } else {
+            } else if vm.selectedIPAPath != nil {
                 Button(vm.signingMode == .exportIpa ? String(localized: "Export IPA") : vm.installButtonTitle) {
                     Task { await vm.startJob() }
                 }
@@ -335,8 +320,7 @@ public struct MainView: View {
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(
-                    vm.selectedIPAPath == nil
-                        || vm.preflight == nil
+                    vm.preflight == nil
                         || vm.blockingIssue != nil
                         || vm.isJobBusy
                         || (vm.signingMode != .exportIpa && vm.selectedDeviceUDID == nil)
@@ -349,7 +333,7 @@ public struct MainView: View {
         if vm.recoveryJobId != nil {
             return vm.progressMessage.isEmpty ? String(localized: "Waiting for job status") : vm.localizedProgress
         }
-        if vm.activeJobId != nil {
+        if vm.isJobBusy {
             return vm.progressMessage.isEmpty ? String(localized: "Working…") : vm.localizedProgress
         }
         if vm.preflight == nil { return String(localized: "Inspecting IPA…") }

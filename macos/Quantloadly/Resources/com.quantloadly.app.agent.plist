@@ -20,13 +20,13 @@
         <string>60</string>
     </array>
     <key>ProcessType</key>
-    <string>Background</string>
-    <key>LowPriorityIO</key>
-    <true/>
+    <string>Standard</string>
     <key>RunAtLoad</key>
     <false/>
     <key>KeepAlive</key>
     <false/>
+    <key>ExitTimeOut</key>
+    <integer>20</integer>
     <key>Sockets</key>
     <dict>
         <key>QuantloadlyIPC</key>

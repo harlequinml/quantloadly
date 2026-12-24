@@ -43,6 +43,7 @@ pub enum ErrorCode {
     AppleGrandSlamUnavailable,
     AppleEdgeRejected,
     AppleAppIdLimitReached,
+    AppleBundleIdUnavailable,
     AppleActiveAppLimitReached,
     AppleAccountLocked,
     AppleTwoFactorFailed,
