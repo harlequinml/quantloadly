@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.2.2**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.2) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+[**v1.2.3**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
 ## Version 1.2.3
 
@@ -71,7 +71,7 @@ On 2026-12-24 the 1.2.3 working tree passed on macOS 27.3 arm64: 232 Rust tests 
 - **Helper start.** Two copies of the helper were started together, 0.05 seconds apart and 0.3 seconds apart, five times each. Only the first copy stayed every time. With the 1.2.2 helper both copies quit in all five starts made together.
 - **Interface.** The main window, the app list, the certificate list and the settings were drawn offscreen, in Russian with the light appearance and in English with the dark one. The main window and the console were also drawn at the smallest size with a notice. The sidebar list is missing from such pictures.
 
-The daemon under launchd with its new settings, live Apple accounts, physical devices, installing 1.2.3 over an earlier version, a Rust 1.89 build and VoiceOver were not checked. See the [checks for 1.2.3](manual-tests.md#checks-for-123).
+The daemon under launchd with its new settings, live Apple accounts, physical devices, installing 1.2.3 over an earlier version and VoiceOver were not checked. On the release commit GitHub Actions passed the Rust 1.89 check, and its main job did not start. See the [checks for 1.2.3](manual-tests.md#checks-for-123).
 
 ## Local verification of 1.2.2
 
