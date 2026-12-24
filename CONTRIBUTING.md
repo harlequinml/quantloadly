@@ -6,10 +6,10 @@
 
 - Apple Silicon Mac (arm64), macOS 14 or later.
 - Xcode 16.4+ with Swift 6 and the macOS SDK, XcodeGen 2.49.0, SwiftLint 0.65.1.
-- Rust 1.89+ (CI pins 1.100.1), `cargo-deny` 0.22.2.
+- Rust 1.89+ (releases use 1.100.1), `cargo-deny` 0.22.2.
 - `just` 1.59+, Python 3, and the Rust `aarch64-apple-darwin` target.
 
-See the [CI workflow](.github/workflows/ci.yml) for the tool versions, download sources, and checksums used by GitHub Actions.
+The [GitHub Actions workflow](.github/workflows/ci.yml) is disabled. It still lists the tool versions, download sources, and checksums.
 
 ## Build and test
 

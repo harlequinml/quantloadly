@@ -24,7 +24,7 @@ export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 | Everything CI-like (slow: also builds the Release app, DMG and PKG) | `just ci` |
 
 - Swift IPC tests need a daemon built with `--features test-rpc`. `just build-rust` and `just build-app` overwrite `target/debug/quantloadlyd` without it.
-- CI also runs two checks that `just ci` does not: `cargo check --manifest-path fuzz/Cargo.toml --bins` and `cargo check --locked -p ql-store --features keychain`. `fuzz/` is a separate workspace with its own `Cargo.lock`.
+- The GitHub Actions workflow is disabled, so nothing checks a push or a pull request. Two checks are not part of `just ci`: `cargo check --manifest-path fuzz/Cargo.toml --bins` and `cargo check --locked -p ql-store --features keychain`. `docs/releasing.md` lists the rest. `fuzz/` is a separate workspace with its own `Cargo.lock`.
 
 ## Architecture
 

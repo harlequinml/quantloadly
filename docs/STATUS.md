@@ -38,7 +38,7 @@ Automated tests cover log privacy, Remote Anisette consent, SMS 2FA retry and ex
 
 ## Compatibility and verification
 
-The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.3 on arm64 with SIP disabled, Xcode 27.3, and Rust 1.100.1. GitHub Actions runs the automated pipeline on the `macos-15` runner. On an earlier build the maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
+The app targets Apple Silicon and macOS 14 or later. The documented local build and packaging environment is macOS 27.3 on arm64 with SIP disabled, Xcode 27.3, and Rust 1.100.1. The automated checks run locally. The GitHub Actions workflow has been disabled since 2026-12-24. On an earlier build the maintainer confirmed the end-to-end workflow on a clean Mac with SIP and Gatekeeper enabled. The [manual verification record](manual-tests.md#maintainer-verification) documents the scope.
 
 | Area | Implemented | Pending manual verification |
 | --- | --- | --- |

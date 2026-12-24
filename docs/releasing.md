@@ -6,7 +6,7 @@ Quantloadly publishes tagged source through GitHub Releases. Public releases inc
 
 1. Update `workspace.package.version` in [Cargo.toml](../Cargo.toml), the XcodeGen `MARKETING_VERSION` in [project.yml](../macos/Quantloadly/project.yml), and the workspace package entries in `Cargo.lock` and `fuzz/Cargo.lock`.
 2. Update the [changelog](../CHANGELOG.md), add `docs/release-notes/v<version>.md`, and update the release references in the [English README](../README.md), its [translations](i18n/), and [implementation status](STATUS.md). The bundle smoke test checks the README version and matching release-note heading.
-3. Run `just ci` on Apple Silicon. Record what the automated checks cover, and use the [manual verification matrix](manual-tests.md) for any compatibility claims that require live devices or services.
+3. Run `just ci` on Apple Silicon. The GitHub Actions workflow is disabled, so also run the checks that only it covered: `shellcheck scripts/*.sh`, `cargo check --manifest-path fuzz/Cargo.toml --bins`, `cargo check --locked -p ql-store --features keychain`, `cargo check --locked --workspace --all-targets` with Rust 1.89, and `gitleaks dir --redact --no-banner .` in a clean checkout. Record what the automated checks cover, and use the [manual verification matrix](manual-tests.md) for any compatibility claims that require live devices or services.
 4. Check that the release commit and assets contain no credentials, private signing material, or personal device data. Commit the changes and create an annotated `v<version>` tag. Publish a new version if an existing tag needs a correction.
 
 ## Build the release installers
