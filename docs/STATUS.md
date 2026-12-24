@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Changelog](../CHANGELOG.md) · [Manual verification matrix](manual-tests.md)
 
-[**v1.2.3**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
+[**v1.2.4**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.4) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
 ## Version 1.2.4
 
