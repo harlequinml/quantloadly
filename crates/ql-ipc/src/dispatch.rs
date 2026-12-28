@@ -347,8 +347,8 @@ pub(super) async fn dispatch_request(
             if let Err(error) = job_req.validate() {
                 return Some(domain_error_response(id, -32602, error));
             }
-            let cancel = match state.register_tracked_job(&job_id).await {
-                Ok(Some(cancel)) => cancel,
+            let (guard, cancel) = match state.register_tracked_job(&job_id).await {
+                Ok(Some(slot)) => slot,
                 Ok(None) => return Some(ok_response(id, json!({ "job_id": job_id }))),
                 Err(error) => return Some(domain_error_response(id, -32060, error)),
             };
@@ -356,10 +356,14 @@ pub(super) async fn dispatch_request(
             let job_id_bg = job_id.clone();
             let state_bg = Arc::clone(&state);
             tokio::spawn(async move {
-                let _guard = JobSlotGuard::new(Arc::clone(&state_bg), job_id_bg.clone());
+                let _guard = guard;
                 let svc = ql_device::IdeviceService::new();
-                let (progress, callback) =
-                    JobProgress::new(&job_id_bg, &tx, Some(state_bg.store.clone()));
+                let (progress, callback) = JobProgress::new(
+                    &job_id_bg,
+                    &tx,
+                    Some(state_bg.store.clone()),
+                    !job_req.install_on_local_mac,
+                );
                 let result =
                     ql_core::run_sideload_job(job_req, &state_bg.store, &svc, callback, cancel)
                         .await;

@@ -138,6 +138,36 @@ async fn settings_get_surfaces_corrupt_config_instead_of_defaults() {
     assert!(data.message.contains("app_settings"));
 }
 
+#[tokio::test]
+async fn a_refused_or_repeated_job_leaves_no_slot_or_status_behind() {
+    let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+    let state = Arc::new(ServerState::new("fixture", "test".to_owned(), store));
+    for index in 0..MAX_ACTIVE_JOBS {
+        state.register_job(&index.to_string()).unwrap();
+    }
+    let refused = state.register_tracked_job("late").await;
+    assert!(refused.is_err_and(|error| error.retryable));
+    assert!(
+        state
+            .store
+            .job_status::<JobStatus>("late")
+            .unwrap()
+            .is_none()
+    );
+
+    state.lock_jobs().remove("0");
+    let slot = state.register_tracked_job("late").await.unwrap();
+    assert!(slot.is_some());
+    assert!(state.register_tracked_job("late").await.unwrap().is_none());
+    assert!(state.lock_jobs().contains_key("late"));
+
+    drop(slot);
+    assert!(!state.lock_jobs().contains_key("late"));
+    // The saved status outlives the job, so its ID still counts as used.
+    assert!(state.register_tracked_job("late").await.unwrap().is_none());
+    assert!(!state.lock_jobs().contains_key("late"));
+}
+
 #[test]
 fn response_preserves_domain_error_metadata() {
     let error =
@@ -149,7 +179,7 @@ fn response_preserves_domain_error_metadata() {
 #[tokio::test]
 async fn terminal_job_progress_waits_for_queue_space() {
     let (tx, mut rx) = mpsc::channel(1);
-    let (progress, callback) = JobProgress::new("fixture-job", &tx, None);
+    let (progress, callback) = JobProgress::new("fixture-job", &tx, None, true);
     callback(ql_core::StageProgress {
         stage: "installing".to_owned(),
         percent: 70,

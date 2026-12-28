@@ -16,6 +16,7 @@ public struct SettingsView: View {
     @State var isCheckingAnisette = false
     @State var isUpdatingAgent = false
     @State var showCustomCerts = false
+    @State private var showCertificates = false
 
     public init(vm: AppViewModel, isEmbedded: Bool = false) {
         self.vm = vm
@@ -44,8 +45,8 @@ public struct SettingsView: View {
             refreshAgentStatus()
         }
         .sheet(isPresented: Binding(
-            get: { !isEmbedded && vm.showCertificateManagerSheet },
-            set: { if !isEmbedded { vm.showCertificateManagerSheet = $0 } }
+            get: { !isEmbedded && showCertificates },
+            set: { showCertificates = $0 }
         )) {
             CertificateManagementSheet(vm: vm)
         }
@@ -100,6 +101,16 @@ public struct SettingsView: View {
                 }
             }
         )
+    }
+
+    /// The main window has its own sheet. Sharing one flag would open it in both windows.
+    func manageCertificates() {
+        if isEmbedded {
+            vm.openCertificateManager()
+        } else {
+            showCertificates = true
+            Task { await vm.loadCertificates() }
+        }
     }
 
     func refreshAgentStatus() {

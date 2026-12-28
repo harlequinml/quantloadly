@@ -2,6 +2,23 @@
 
 use ql_types::{ErrorCode, QlError};
 
+/// Apple refused the machine identity ("possible environment mismatch").
+const IDENTITY_REJECTED: i64 = -29004;
+
+/// Marks a refused machine identity as worth replacing. Only the first login request may use
+/// this: Apple answers it before it sees any proof of the password, so another attempt cannot
+/// count as a failed password.
+pub(crate) fn identity_may_be_replaced(error: QlError) -> QlError {
+    let retryable = error.retryable || is_identity_rejection(&error);
+    QlError { retryable, ..error }
+}
+
+/// Whether Apple refused the machine identity rather than the account.
+#[must_use]
+pub fn is_identity_rejection(error: &QlError) -> bool {
+    error.code == ErrorCode::AppleClientInfoMismatch && error.raw_code.as_deref() == Some("-29004")
+}
+
 /// Maps an Apple GrandSlam / Developer Services numeric error code to a stable `QlError`.
 ///
 /// Apple does not document these numbers. The App ID ones follow AltSign, an open-source
@@ -9,9 +26,9 @@ use ql_types::{ErrorCode, QlError};
 #[must_use]
 pub fn map_apple_error(ec: i64, em: &str) -> QlError {
     let (code, retryable) = match ec {
-        -80045 => (ErrorCode::AppleClientInfoMismatch, false),
+        -80045 | IDENTITY_REJECTED => (ErrorCode::AppleClientInfoMismatch, false),
         -80046 => (ErrorCode::AppleTokenPlatformRejected, false),
-        -20101 | -22406 => (ErrorCode::AppleInvalidCredentials, false),
+        -20101 | -20970 | -22406 => (ErrorCode::AppleInvalidCredentials, false),
         -22411 => (ErrorCode::AppleTwoFactorFailed, false),
         -20209 => (ErrorCode::AppleAccountLocked, false),
         -80009 | -45061 | -22421 => (ErrorCode::EnvAnisetteUnavailable, true),
@@ -78,7 +95,7 @@ mod tests {
     #[test]
     fn lockout_sensitive_errors_are_never_retryable() {
         for ec in [
-            -80045, -80046, -20101, -22406, -22411, -20209, 7460, 9120, 9401, 9412,
+            -29004, -20970, -80045, -80046, -20101, -22406, -22411, -20209, 7460, 9120, 9401, 9412,
         ] {
             let err = map_apple_error(ec, "apple error");
             assert!(!err.retryable, "error {ec} must never auto-retry");
@@ -97,9 +114,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refused_identity_becomes_replaceable() {
+        let refused = map_apple_error(-29004, "possible environment mismatch");
+        assert_eq!(refused.code, ErrorCode::AppleClientInfoMismatch);
+        assert!(is_identity_rejection(&refused));
+        assert!(identity_may_be_replaced(refused).retryable);
+        for ec in [-20970, -22406, -20209, -80045] {
+            let error = map_apple_error(ec, "apple error");
+            assert!(!is_identity_rejection(&error), "{ec}");
+            assert!(!identity_may_be_replaced(error).retryable, "{ec}");
+        }
+    }
+
+    #[test]
     fn app_id_and_password_refusals_are_told_apart() {
         for (ec, expected) in [
             (-22406, ErrorCode::AppleInvalidCredentials),
+            (-20970, ErrorCode::AppleInvalidCredentials),
             (1100, ErrorCode::AppleSessionExpired),
             (9120, ErrorCode::AppleAppIdLimitReached),
             (9401, ErrorCode::AppleBundleIdUnavailable),

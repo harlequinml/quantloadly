@@ -15,7 +15,7 @@ use srp::groups::G2048;
 use tracing::{debug, info, warn};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::errors::{map_apple_error, map_apple_http_error};
+use crate::errors::{identity_may_be_replaced, map_apple_error, map_apple_http_error};
 use crate::profile::{
     ProtocolProfile, apple_http_builder, read_response_text, service_retry_delay,
     validate_apple_url,
@@ -25,6 +25,30 @@ const URL_BAG_ENDPOINT: &str = "https://gsa.apple.com/grandslam/GsService2/looku
 const GSA_AUTH_URL: &str = "https://gsa.apple.com/auth";
 const GSA_VERIFY_PHONE_URL: &str = "https://gsa.apple.com/auth/verify/phone";
 const GSA_VERIFY_PHONE_CODE_URL: &str = "https://gsa.apple.com/auth/verify/phone/securitycode";
+
+/// Name and bundle identifier of the client. Since 2026-12-25 Apple answers a login request
+/// that names no app with `-20970`, the code for wrong account details.
+pub const CLIENT_APP_NAME: &str = "Quantloadly";
+const CLIENT_BUNDLE_ID: &str = "com.quantloadly.app";
+
+/// Placeholder serial number. Other clients report that Apple refuses the former `0`.
+pub const CLIENT_SERIAL_NUMBER: &str = "C02000000000";
+
+/// Adds the headers that name the client to a GrandSlam request.
+fn insert_client_app(headers: &mut HeaderMap) {
+    headers.insert(
+        "X-Apple-Client-App-Name",
+        HeaderValue::from_static(CLIENT_APP_NAME),
+    );
+    headers.insert(
+        "X-Apple-I-Client-Bundle-Id",
+        HeaderValue::from_static(CLIENT_BUNDLE_ID),
+    );
+    headers.insert(
+        "X-Apple-I-SRL-NO",
+        HeaderValue::from_static(CLIENT_SERIAL_NUMBER),
+    );
+}
 
 /// Trusted phone number registered on an Apple Account for SMS/voice 2FA.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +230,7 @@ impl GrandSlamClient {
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
+        insert_client_app(&mut headers);
         headers.insert("Connection", HeaderValue::from_static("close"));
         if let Some(extra) = extra_headers {
             for (k, v) in extra {
@@ -326,7 +351,7 @@ impl GrandSlamClient {
         req1.insert("Request".to_owned(), Value::Dictionary(req1_inner));
 
         let resp1 = self.post_plist(&gs_url, &req1, None).await?;
-        check_gsa_status(&resp1)?;
+        check_gsa_status(&resp1).map_err(identity_may_be_replaced)?;
 
         let salt = get_data(&resp1, "s")?;
         let b_pub = get_data(&resp1, "B")?;
@@ -551,6 +576,7 @@ impl GrandSlamClient {
                 header_value(&self.profile.sms_content_type, "Content-Type")?,
             );
         }
+        insert_client_app(&mut headers);
         headers.insert("Connection", HeaderValue::from_static("close"));
         if let Some(s) = scnt {
             headers.insert("scnt", header_value(s, "scnt")?);
@@ -860,6 +886,7 @@ impl GrandSlamClient {
             }
             headers.insert("security-code", header_value(trimmed, "security-code")?);
         }
+        insert_client_app(&mut headers);
         headers.insert("Connection", HeaderValue::from_static("close"));
 
         let resp = self
@@ -1265,6 +1292,11 @@ mod tests {
             .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), false)
             .unwrap();
         assert!(!get.contains_key(CONTENT_TYPE));
+        for named in [&headers, &sms, &get] {
+            assert_eq!(named["X-Apple-Client-App-Name"], CLIENT_APP_NAME);
+            assert_eq!(named["X-Apple-I-Client-Bundle-Id"], CLIENT_BUNDLE_ID);
+            assert_eq!(named["X-Apple-I-SRL-NO"], CLIENT_SERIAL_NUMBER);
+        }
         assert_eq!(get["Accept"], sms[CONTENT_TYPE]);
     }
 

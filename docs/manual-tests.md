@@ -12,6 +12,7 @@ The maintainer reports a passing run on a clean Mac with SIP and Gatekeeper enab
 |---|---|---|
 | USB and Wi-Fi discovery | Unlock and trust the test iPhone on USB. Enable Finder's Wi-Fi connection setting. Run `quantloadlyd cli devices`, unplug USB, keep both devices on the same network, then run it again. | The test device appears over USB and over Wi-Fi after the cable is removed. |
 | Anisette and 2FA | In a fresh profile, confirm that "Allow Remote Anisette" is on. Check the provider disclosure on the sign-in form, then exercise trusted-device push, SMS delivery, resend, and verification. Turn off Remote Anisette in Settings, restart the app, and try sign-in again. | A fresh profile can sign in without a separate approval step. The saved off setting blocks sign-in after restart. Each SMS delivery action sends one request. A wrong code can be retried while the challenge is active. A cancelled or expired challenge cannot be submitted. |
+| Sign-in after an update | With a device identity saved by 1.2.4 or earlier, sign in with SMS and then with a trusted device. Repeat with a single server selected in Settings. | No HTTP 503 appears. If Apple refuses the device identity, the message says so and another sign-in tries new identities. After a successful sign-in the next one reuses the saved identity. |
 | USB install and Wi-Fi refresh | Install the disposable app over USB. Write a recognizable marker through the app. Enable refresh, close the GUI, and move the device to Wi-Fi. Schedule a due refresh in the test environment and record profile expiry before and after. Open the installed app after refresh. | The helper refreshes the same installation over Wi-Fi, expiry increases, and the marker persists. Repeat with an expired sign-in and verify the app surfaces reauthentication. |
 | Job recovery | Start installing through the bundled stdio daemon and quit. Verify the confirmation. Keep the app running once, then choose Quit and reopen Quantloadly. Repeat through the socket daemon. | The GUI recovers the same job ID without submitting another installation. An interrupted or uncertain result offers a device check before retrying. |
 | Auto-Refresh diagnostics | Disconnect the target device, expire the Apple session in a disposable test profile, and make that profile's cached IPA unavailable in separate runs. | The helper shows the specific action for each condition. A failed status query shows that status is unavailable. |
@@ -72,3 +73,11 @@ launchctl print gui/$(id -u)/com.quantloadly.app.agent | grep -E 'exit timeout|s
 3. Start a long installation through the socket agent, quit the app, install the update and open it. The app must recover the job. The services are registered again only at a later launch without a saved job.
 4. Remove the services in Settings, install the update and open it. The services must stay removed. Repeat with the items turned off in System Settings → General → Login Items.
 5. With an older copy in `/Applications`, open the new version from the disk image. The services must keep pointing to `/Applications`.
+
+## Checks for 1.2.5
+
+These need a real Apple ID and a device and were not run for this build.
+
+1. Run "Sign-in after an update" from the [repeatable scenarios](#repeatable-scenarios), including the SMS code.
+2. Lock or disconnect the device after the installation stage has started. The app must report an unconfirmed result, list the app as unconfirmed and pause its Auto-Refresh. Install an app that the device refuses, for example one that needs a newer iOS version. The app must report a failure, and an app installed earlier must stay managed.
+3. Install an IPA whose `Info.plist` and executable are read-only in the archive, with a changed name and a read-only `.dylib`. The app must open and show the new name.

@@ -202,38 +202,28 @@ impl ServerState {
         Ok(token)
     }
 
-    async fn register_tracked_job(&self, id: &str) -> Result<Option<CancellationToken>, QlError> {
-        let store = Arc::clone(&self.store);
-        let id_owned = id.to_owned();
-        if run_blocking(move || store.job_status::<JobStatus>(&id_owned))
-            .await?
-            .is_some()
+    /// Takes a job slot before saving the status. A job refused for lack of capacity
+    /// must leave no status behind: a retry with the same ID would pass for accepted.
+    async fn register_tracked_job(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<Option<(JobSlotGuard, CancellationToken)>, QlError> {
+        let token = CancellationToken::new();
         {
-            return Ok(None);
-        }
-        {
-            let jobs = self.lock_jobs();
+            let mut jobs = self.lock_jobs();
             if jobs.contains_key(id) {
                 return Ok(None);
             }
             check_job_capacity(jobs.len())?;
+            jobs.insert(id.to_owned(), token.clone());
         }
-        let store = Arc::clone(&self.store);
-        let id_owned = id.to_owned();
-        let reserved =
-            run_blocking(move || store.reserve_job_status(&id_owned, &JobStatus::queued())).await?;
-        if !reserved {
-            return Ok(None);
-        }
-        let mut jobs = self.lock_jobs();
-        if jobs.contains_key(id) {
-            return Ok(None);
-        }
-        check_job_capacity(jobs.len())?;
-        let token = CancellationToken::new();
-        jobs.insert(id.to_owned(), token.clone());
+        let guard = JobSlotGuard::new(Arc::clone(self), id.to_owned());
         self.activity_notify.notify_one();
-        Ok(Some(token))
+        let store = Arc::clone(&self.store);
+        let id = id.to_owned();
+        let reserved =
+            run_blocking(move || store.reserve_job_status(&id, &JobStatus::queued())).await?;
+        Ok(reserved.then_some((guard, token)))
     }
 
     fn cancel_all_background(&self) {

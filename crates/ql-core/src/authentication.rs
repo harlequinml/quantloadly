@@ -1,5 +1,6 @@
 //! Anisette provisioning, account login and two-factor challenge binding.
 use super::*;
+use ql_apple::errors::is_identity_rejection;
 
 static ANISETTE_PROVISION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -22,11 +23,7 @@ impl AnisetteContext {
         pending: Option<&PendingTwoFactor>,
     ) -> Result<Self, QlError> {
         if !settings.has_remote_consent() {
-            return Err(QlError::new(
-                ErrorCode::RemoteAnisetteConsentRequired,
-                "Allow Remote Anisette before contacting a provider. Review the provider and data sharing in Settings.",
-                false,
-            ));
+            return Err(consent_required());
         }
         let servers = settings.effective_anisette_servers();
 
@@ -80,6 +77,57 @@ impl AnisetteContext {
         Ok(Self {
             provider,
             base_url,
+            client_info,
+            gs,
+            state,
+        })
+    }
+
+    /// Prepares a sign-in through one server with the saved machine identity, if it was
+    /// provisioned under the current client identity, or with a new one.
+    async fn connect_for_sign_in(
+        store: &StateStore,
+        settings: &AppSettings,
+        server: &str,
+        reuse_saved: bool,
+    ) -> Result<Self, QlError> {
+        let provider = RemoteV3AnisetteProvider::new_with_options(
+            vec![server.to_owned()],
+            settings.has_remote_consent(),
+            settings.allow_custom_local_anisette,
+        )?;
+        let client_info = provider.check_server_health(server).await?;
+        let gs = GrandSlamClient::connect(
+            client_info.client_info.clone(),
+            client_info.user_agent.clone(),
+        )
+        .await?;
+        let saved = store
+            .get_setting::<AnisetteV3State>("anisette_v3_state")?
+            .filter(|state| reuse_saved && state.is_provisioned_as(&client_info));
+        let state = if let Some(state) = saved {
+            state
+        } else {
+            let mut state = AnisetteV3State::generate();
+            let start_url = gs.url("midStartProvisioning")?;
+            let finish_url = gs.url("midFinishProvisioning")?;
+            tokio::time::timeout(
+                SIGN_IN_PROVISIONING_LIMIT,
+                provider.provision_state(server, &client_info, &start_url, &finish_url, &mut state),
+            )
+            .await
+            .map_err(|_| {
+                QlError::new(
+                    ErrorCode::EnvAnisetteUnavailable,
+                    "Anisette provisioning timed out",
+                    true,
+                )
+            })??;
+            state
+        };
+        Ok(Self {
+            provider,
+            base_url: server.to_owned(),
             client_info,
             gs,
             state,
@@ -228,7 +276,125 @@ pub async fn finalize_authenticated_session(
     finalize_authenticated_session_with_ctx(store, &mut ctx, session).await
 }
 
+/// Time after which sign-in stops trying further servers, so that the reply still arrives
+/// within the three minutes the app waits for it.
+const SIGN_IN_SEARCH_LIMIT: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// Provisioning normally takes a few seconds. A server that accepts the connection and then
+/// stays silent must not use up the time for the others.
+const SIGN_IN_PROVISIONING_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether another Anisette server or a new machine identity can help. Password, account and
+/// Apple service errors end the sign-in at once.
+fn another_server_may_help(error: &QlError) -> bool {
+    error.code == ErrorCode::EnvAnisetteUnavailable
+        || (error.retryable && is_identity_rejection(error))
+}
+
+/// Order of sign-in attempts. Each server gets one, until an attempt succeeds or fails for a
+/// reason that another server cannot change. The first attempts may use the saved machine
+/// identity. A refusal ends that, and the same server then gets one attempt with a new identity:
+/// it may be the only one.
+pub(super) struct ServerSearch {
+    servers: std::collections::VecDeque<String>,
+    reuse_saved: bool,
+    deadline: tokio::time::Instant,
+    refused: usize,
+    failure: Option<QlError>,
+}
+
+impl ServerSearch {
+    pub(super) fn new(servers: Vec<String>, has_saved: bool, limit: std::time::Duration) -> Self {
+        Self {
+            servers: servers.into(),
+            reuse_saved: has_saved,
+            deadline: tokio::time::Instant::now() + limit,
+            refused: 0,
+            failure: None,
+        }
+    }
+
+    /// The server to ask next and whether it may use the saved identity.
+    pub(super) fn next(&self) -> Option<(String, bool)> {
+        if self.failure.is_some() && tokio::time::Instant::now() >= self.deadline {
+            return None;
+        }
+        Some((self.servers.front()?.clone(), self.reuse_saved))
+    }
+
+    /// Records a failed attempt. Returns the error if it ends the sign-in.
+    pub(super) fn record(&mut self, error: QlError) -> Result<(), QlError> {
+        if !another_server_may_help(&error) {
+            return Err(error);
+        }
+        let refused = is_identity_rejection(&error);
+        if refused {
+            self.refused += 1;
+        }
+        if refused && self.reuse_saved {
+            self.reuse_saved = false;
+        } else {
+            self.servers.pop_front();
+        }
+        // A refusal by Apple says more than a server that did not answer.
+        if refused || self.refused == 0 {
+            self.failure = Some(error);
+        }
+        Ok(())
+    }
+
+    pub(super) fn into_error(self) -> QlError {
+        match self.failure {
+            Some(error) if self.refused > 0 => QlError {
+                message: format!(
+                    "{} Device identities refused: {}. Sign in again to register a new one.",
+                    error.message, self.refused
+                ),
+                ..error
+            },
+            Some(error) => error,
+            None => QlError::new(
+                ErrorCode::EnvAnisetteUnavailable,
+                "no remote Anisette servers configured",
+                false,
+            ),
+        }
+    }
+}
+
+async fn sign_in_through(
+    store: &StateStore,
+    settings: &AppSettings,
+    (server, reuse_saved): (&str, bool),
+    apple_id: &str,
+    password: &SecretString,
+    delivery: TwoFactorMethod,
+) -> Result<LoginOutcome, QlError> {
+    let mut context =
+        AnisetteContext::connect_for_sign_in(store, settings, server, reuse_saved).await?;
+    let anisette = context.fresh_headers(store).await?;
+    let cpd = anisette.to_cpd();
+    let mut hdrs = HeaderMap::new();
+    anisette.insert_into_headers(&mut hdrs)?;
+    let result = context
+        .gs
+        .login_srp(apple_id, password, &cpd, &hdrs, Some(delivery))
+        .await;
+    if !result.as_ref().is_err_and(is_identity_rejection) {
+        // Later requests, including the 2FA code, must come from the same machine.
+        store.set_setting("anisette_v3_state", &context.state)?;
+    }
+    let mut outcome = result?;
+    if let LoginOutcome::NeedsTwoFactor(pending) = &mut outcome {
+        pending.anisette_binding = Some((context.base_url, context.state.device_id.clone()));
+    }
+    Ok(outcome)
+}
+
 /// Starts Apple ID login via GrandSlam SRP-6a.
+///
+/// Apple refuses many machine identities from public servers. The saved identity is used first
+/// and replaced only when it no longer fits; each configured server then gets one attempt.
 pub async fn start_apple_login(
     store: &StateStore,
     settings: &AppSettings,
@@ -236,30 +402,41 @@ pub async fn start_apple_login(
     password: &SecretString,
     prefer_sms: bool,
 ) -> Result<LoginOutcome, QlError> {
-    let apple_id_owned = apple_id.to_owned();
-    let mut context = AnisetteContext::connect(store, settings).await?;
-    let anisette = context.fresh_headers(store).await?;
-    let cpd = anisette.to_cpd();
-    let mut hdrs = HeaderMap::new();
-    anisette.insert_into_headers(&mut hdrs)?;
-    let mut outcome = context
-        .gs
-        .login_srp(
-            &apple_id_owned,
-            password,
-            &cpd,
-            &hdrs,
-            Some(if prefer_sms {
-                TwoFactorMethod::Sms
-            } else {
-                TwoFactorMethod::TrustedDevice
-            }),
-        )
-        .await?;
-    if let LoginOutcome::NeedsTwoFactor(pending) = &mut outcome {
-        pending.anisette_binding = Some((context.base_url, context.state.device_id.clone()));
+    if !settings.has_remote_consent() {
+        return Err(consent_required());
     }
-    Ok(outcome)
+    let delivery = if prefer_sms {
+        TwoFactorMethod::Sms
+    } else {
+        TwoFactorMethod::TrustedDevice
+    };
+    let has_saved = store
+        .get_setting::<AnisetteV3State>("anisette_v3_state")?
+        .is_some_and(|state| state.is_provisioned());
+    let mut search = ServerSearch::new(
+        settings.effective_anisette_servers(),
+        has_saved,
+        SIGN_IN_SEARCH_LIMIT,
+    );
+    while let Some((server, reuse_saved)) = search.next() {
+        let route = (server.as_str(), reuse_saved);
+        match sign_in_through(store, settings, route, apple_id, password, delivery).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(error) => {
+                tracing::warn!(%server, %error, "sign-in through this Anisette server failed");
+                search.record(error)?;
+            }
+        }
+    }
+    Err(search.into_error())
+}
+
+fn consent_required() -> QlError {
+    QlError::new(
+        ErrorCode::RemoteAnisetteConsentRequired,
+        "Allow Remote Anisette before contacting a provider. Review the provider and data sharing in Settings.",
+        false,
+    )
 }
 
 fn changed_2fa_binding() -> QlError {

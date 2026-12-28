@@ -8,13 +8,18 @@ use url::Url;
 /// Maximum permitted size of a downloaded protocol profile (64 KiB).
 pub const MAX_PROFILE_BYTES: usize = 64 * 1024;
 
-/// Compiled-in default protocol profile (v1, verified in M0 Spike 3 on 2026-11-29).
+/// Compiled-in default protocol profile.
+///
+/// The Mac identity must stay close to a current macOS release. On 2026-12-28 the login
+/// endpoint answered HTTP 503 to most requests with the 10.12.6 identity of profile 1, to
+/// every request that spelled the system `macOS;`, and to most that paired a current system
+/// with the old user agent.
 pub const DEFAULT_PROFILE_JSON: &str = r#"{
   "schema_version": 1,
-  "profile_version": 1,
-  "published_at": "2026-11-29T00:00:00Z",
-  "mac_client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-  "mac_user_agent": "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0",
+  "profile_version": 2,
+  "published_at": "2026-12-28T00:00:00Z",
+  "mac_client_info": "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+  "mac_user_agent": "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0",
   "android_client_info": "<Motorola;Moto G (5S) Plus> <Android;8.1.0;OPSS28.65-36-14> <com.apple.android.music/3.6.0 (com.apple.android.music/1118)>",
   "android_user_agent": "AppleAuth/1.0 (Android 8.1.0; Motorola Moto G (5S) Plus)",
   "plist_content_type": "text/xml",
@@ -455,7 +460,8 @@ mod tests {
     fn default_profile_parses() {
         let p = ProtocolProfile::compiled_default().unwrap();
         assert_eq!(p.schema_version, 1);
-        assert_eq!(p.profile_version, 1);
+        assert_eq!(p.profile_version, 2);
+        assert!(p.mac_client_info.contains("<Mac OS X;"));
         assert_eq!(p.plist_content_type, "text/xml");
     }
 
@@ -464,8 +470,7 @@ mod tests {
         let sk = SigningKey::from_bytes(&[7u8; 32]);
         let vk = sk.verifying_key();
 
-        let v2_json =
-            DEFAULT_PROFILE_JSON.replace("\"profile_version\": 1", "\"profile_version\": 2");
+        let v2_json = version(DEFAULT_PROFILE_JSON, 2);
         let sig = sk.sign(v2_json.as_bytes());
 
         let now = chrono::Utc::now();
@@ -505,7 +510,7 @@ mod tests {
 
     fn version(json: &str, version: u64) -> String {
         json.replace(
-            "\"profile_version\": 1",
+            "\"profile_version\": 2",
             &format!("\"profile_version\": {version}"),
         )
     }
@@ -531,7 +536,7 @@ mod tests {
         );
         let bad_header = envelope(&key, &json.replace("text/xml", "text/xml\\r\\nX: y"));
         let bad_order = envelope(&key, &json.replace("\"sms\"]", "\"email\"]"));
-        let bad_date = envelope(&key, &json.replace("2026-11-29T00:00:00Z", "yesterday"));
+        let bad_date = envelope(&key, &json.replace("2026-12-28T00:00:00Z", "yesterday"));
         let mut oversized = json.clone();
         oversized.push_str(&" ".repeat(MAX_PROFILE_BYTES));
         let oversized = envelope(&key, &oversized);

@@ -159,8 +159,8 @@ pub(super) async fn start(
             json!({"started":false,"due_count":0,"due_app_ids":[],"waiting_for_device":plan.disconnected>0}),
         ));
     }
-    let cancel = match state.register_tracked_job(&job_id).await {
-        Ok(Some(token)) => token,
+    let (guard, cancel) = match state.register_tracked_job(&job_id).await {
+        Ok(Some(slot)) => slot,
         Ok(None) => return duplicate(),
         Err(e) => return Some(domain_error_response(id, -32060, e)),
     };
@@ -169,8 +169,8 @@ pub(super) async fn start(
         json!({"due_count":ids.len(),"started":true,"job_id":job_id,"due_app_ids":ids}),
     );
     tokio::spawn(async move {
-        let _guard = JobSlotGuard::new(Arc::clone(&state), job_id.clone());
-        let (progress, callback) = JobProgress::new(&job_id, &tx, Some(state.store.clone()));
+        let _guard = guard;
+        let (progress, callback) = JobProgress::new(&job_id, &tx, Some(state.store.clone()), true);
         let result =
             ql_core::execute_refresh(&state.store, &settings, &svc, callback, cancel, plan).await;
         progress.finish(result.map(|_| ())).await;

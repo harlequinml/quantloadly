@@ -371,6 +371,9 @@ extension AppViewModel {
                 await refreshAll()
                 await loadInstalledDeviceApps()
             }
+        } else if note.stage == "outcome_unknown" {
+            // The app is now marked as unconfirmed, which the review section warns about.
+            Task { await refreshAll() }
         }
     }
 }

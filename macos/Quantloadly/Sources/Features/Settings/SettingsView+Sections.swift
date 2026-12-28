@@ -18,7 +18,7 @@ extension SettingsView {
                 String(localized: "Development certificates"),
                 subtitle: String(localized: "Inspect or revoke Apple Development certificates for the active account")
             ) {
-                Button("Manage…") { vm.openCertificateManager() }
+                Button("Manage…") { manageCertificates() }
                     .disabled(vm.selectedAppleId == nil || !vm.settings.remoteConsentAccepted)
             }
 

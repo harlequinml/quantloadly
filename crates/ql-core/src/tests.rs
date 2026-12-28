@@ -231,6 +231,67 @@ async fn login_does_not_start_networking_when_remote_anisette_is_disabled() {
     );
 }
 
+#[test]
+fn sign_in_changes_servers_only_when_that_can_help() {
+    use crate::authentication::ServerSearch;
+    use std::time::Duration;
+
+    let refused = |retryable| {
+        QlError::new(ErrorCode::AppleClientInfoMismatch, "refused", retryable)
+            .with_raw_code("-29004")
+    };
+    let offline = || QlError::new(ErrorCode::EnvAnisetteUnavailable, "offline", true);
+    // Fails each attempt in turn. Returns the servers asked, with * for the saved identity.
+    let run = |saved: bool, limit: u64, errors: Vec<QlError>| {
+        let servers = ["a", "b", "c"].map(str::to_owned).to_vec();
+        let mut search = ServerSearch::new(servers, saved, Duration::from_secs(limit));
+        let mut asked = String::new();
+        for error in errors {
+            let Some((server, reuse)) = search.next() else {
+                break;
+            };
+            asked.push_str(&server);
+            if reuse {
+                asked.push('*');
+            }
+            if let Err(error) = search.record(error) {
+                return (asked, error);
+            }
+        }
+        assert!(search.next().is_none(), "{asked}");
+        (asked, search.into_error())
+    };
+
+    let (asked, error) = run(false, 60, vec![refused(true), offline(), offline()]);
+    assert_eq!(asked, "abc");
+    assert_eq!(error.code, ErrorCode::AppleClientInfoMismatch);
+    assert_eq!(error.raw_code.as_deref(), Some("-29004"));
+
+    // A refused saved identity is replaced on the same server, which may be the only one.
+    let (asked, _) = run(
+        true,
+        60,
+        vec![offline(), refused(true), refused(true), offline()],
+    );
+    assert_eq!(asked, "a*b*bc");
+
+    // After the password proof, or for any account or service error, nothing is sent again.
+    for error in [
+        refused(false),
+        QlError::new(ErrorCode::AppleInvalidCredentials, "password", false),
+        QlError::new(ErrorCode::AppleAccountLocked, "locked", false),
+        QlError::new(ErrorCode::AppleGrandSlamUnavailable, "503", true),
+    ] {
+        let code = error.code;
+        let (asked, error) = run(true, 60, vec![error]);
+        assert_eq!((asked.as_str(), error.code), ("a*", code));
+    }
+
+    let (asked, error) = run(false, 0, vec![offline(), offline()]);
+    assert_eq!(asked, "a");
+    assert_eq!(error.code, ErrorCode::EnvAnisetteUnavailable);
+}
+
 use proptest::prelude::*;
 
 proptest! {

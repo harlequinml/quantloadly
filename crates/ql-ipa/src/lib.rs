@@ -8,6 +8,7 @@ use deb::extract_deb_dylibs;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -810,7 +811,7 @@ pub fn apply_patch_recipe(app_dir: &Path, recipe: &PatchRecipe) -> Result<Vec<St
         if any_needs_runtime {
             if let Some(src) = runtime_src {
                 ensure_arm64_library(&src, &runtime_filename)?;
-                std::fs::copy(&src, frameworks_dir.join(&runtime_filename)).map_err(|e| {
+                copy_writable(&src, &frameworks_dir.join(&runtime_filename)).map_err(|e| {
                     QlError::new(
                         ErrorCode::Internal,
                         format!("failed copying hooking runtime {}: {e}", src.display()),
@@ -974,7 +975,7 @@ pub fn inject_tweak(
                 ));
             }
         } else {
-            std::fs::copy(tweak_path, &destination).map_err(|e| {
+            copy_writable(tweak_path, &destination).map_err(|e| {
                 QlError::new(
                     ErrorCode::Internal,
                     format!("failed to copy dylib: {e}"),
@@ -1005,6 +1006,14 @@ pub fn inject_tweak(
         }
     }
     Ok(dylib_names)
+}
+
+/// Copies a library that is rewritten later. A copy keeps the permissions of its
+/// source, and the source can be read-only.
+fn copy_writable(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::copy(source, destination)?;
+    let mode = destination.metadata()?.permissions().mode();
+    std::fs::set_permissions(destination, std::fs::Permissions::from_mode(mode | 0o600))
 }
 
 /// A library without an arm64 slice would stop the app at launch, so it is
@@ -1814,6 +1823,50 @@ mod tests {
             assert_eq!(err.code, ErrorCode::IpaUnsupportedBundle);
             assert!(err.message.contains("no arm64 code"), "{}", err.message);
         }
+    }
+
+    #[test]
+    fn read_only_files_can_be_patched_and_injected() {
+        let read_only = std::fs::Permissions::from_mode(0o444);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source/Payload/Fixture.app");
+        std::fs::create_dir_all(&source).unwrap();
+        let mut info = Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "org.example.app".into());
+        info.insert("CFBundleExecutable".into(), "Fixture".into());
+        Value::Dictionary(info)
+            .to_file_xml(source.join("Info.plist"))
+            .unwrap();
+        std::fs::write(source.join("Fixture"), synthetic_thin_arm64_macho()).unwrap();
+        for name in ["Info.plist", "Fixture"] {
+            std::fs::set_permissions(source.join(name), read_only.clone()).unwrap();
+        }
+        let ipa = dir.path().join("fixture.ipa");
+        archive::pack_ipa(&dir.path().join("source"), &ipa).unwrap();
+        let app = archive::unpack_ipa_safe(&ipa, &dir.path().join("unpacked")).unwrap();
+
+        let tweak = dir.path().join("Tweak.dylib");
+        std::fs::write(&tweak, synthetic_thin_arm64_macho()).unwrap();
+        std::fs::set_permissions(&tweak, read_only).unwrap();
+        let recipe = PatchRecipe {
+            custom_name: Some("Renamed".into()),
+            inject_tweaks: vec![tweak.clone()],
+            ..Default::default()
+        };
+        apply_patch_recipe(&app, &recipe).unwrap();
+
+        let info = Value::from_file(app.join("Info.plist")).unwrap();
+        assert_eq!(
+            info.as_dictionary().unwrap()["CFBundleDisplayName"].as_string(),
+            Some("Renamed")
+        );
+        // The signer rewrites each library in place, and the chosen file stays as it was.
+        let copy = app.join("Frameworks/Tweak.dylib");
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(
+            tweak.metadata().unwrap().permissions().mode() & 0o777,
+            0o444
+        );
     }
 
     #[test]

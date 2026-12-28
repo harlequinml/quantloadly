@@ -11,9 +11,9 @@ use chrono::{DateTime, SubsecRound, Utc};
 use futures::{SinkExt, StreamExt};
 use plist::{Dictionary, Value};
 use ql_apple::AnisetteOrigin;
-use ql_apple::gsa::check_gsa_status;
+use ql_apple::gsa::{CLIENT_APP_NAME, CLIENT_SERIAL_NUMBER, check_gsa_status};
 use ql_apple::profile::{
-    apple_http_builder, read_response_body, read_response_text, validate_apple_url,
+    ProtocolProfile, apple_http_builder, read_response_body, read_response_text, validate_apple_url,
 };
 use ql_types::{ErrorCode, QlError};
 use remote_url::{PublicDns, endpoint_with_policy, resolve_addresses, validate_url_with_policy};
@@ -71,6 +71,10 @@ pub struct AnisetteV3State {
     pub keychain_identifier: Vec<u8>,
     pub device_id: String,
     pub adi_pb: Option<String>,
+    /// Client identity that Apple saw during provisioning. Absent in states saved by 1.2.4
+    /// and earlier.
+    #[serde(default)]
+    pub client_info: Option<String>,
 }
 
 impl std::fmt::Debug for AnisetteV3State {
@@ -86,14 +90,13 @@ impl std::fmt::Debug for AnisetteV3State {
 impl AnisetteV3State {
     #[must_use]
     pub fn generate() -> Self {
-        let mut id = vec![0u8; 16];
-        for b in &mut id {
-            *b = rand::random();
-        }
+        let id: [u8; 16] = rand::random();
         Self {
-            keychain_identifier: id,
-            device_id: Uuid::new_v4().to_string().to_uppercase(),
+            keychain_identifier: id.to_vec(),
+            // Other Anisette v3 clients derive the device ID from the identifier too.
+            device_id: Uuid::from_bytes(id).to_string().to_uppercase(),
             adi_pb: None,
+            client_info: None,
         }
     }
 
@@ -106,6 +109,13 @@ impl AnisetteV3State {
     #[must_use]
     pub fn is_provisioned(&self) -> bool {
         self.adi_pb.as_deref().is_some_and(|s| !s.is_empty())
+    }
+
+    /// Whether this machine was provisioned under `client_info`. Apple refuses a login whose
+    /// claimed Mac differs from the provisioned one.
+    #[must_use]
+    pub fn is_provisioned_as(&self, client_info: &RemoteClientInfo) -> bool {
+        self.is_provisioned() && self.client_info.as_ref() == Some(&client_info.client_info)
     }
 }
 
@@ -177,7 +187,11 @@ impl AnisetteHeaders {
             "X-Apple-I-MD-RINFO".to_owned(),
             Value::String(self.routing_info.clone()),
         );
-        d.insert("X-Apple-I-SRL-NO".to_owned(), Value::String("0".to_owned()));
+        d.insert(
+            "X-Apple-I-SRL-NO".to_owned(),
+            Value::String(CLIENT_SERIAL_NUMBER.to_owned()),
+        );
+        d.insert("capp".to_owned(), Value::String(CLIENT_APP_NAME.to_owned()));
         d.insert(
             "X-Apple-I-TimeZone".to_owned(),
             Value::String("UTC".to_owned()),
@@ -374,34 +388,14 @@ impl RemoteV3AnisetteProvider {
             })?;
 
         let body = read_response_body(resp, ErrorCode::EnvAnisetteUnavailable).await?;
-        let mut info = serde_json::from_slice::<RemoteClientInfo>(&body).map_err(|e| {
+        let info = serde_json::from_slice::<RemoteClientInfo>(&body).map_err(|e| {
             QlError::new(
                 ErrorCode::EnvAnisetteUnavailable,
                 format!("invalid /v3/client_info JSON from {base_url}: {e}"),
                 true,
             )
         })?;
-        // Preserve advertised values. Fill only missing fields when the other
-        // field identifies the provider platform.
-        if info.client_info.trim().is_empty() && info.user_agent.trim().is_empty() {
-            return Err(remote_policy_error(
-                "Anisette provider omitted the client identity",
-            ));
-        }
-        let profile = ql_apple::profile::ProtocolProfile::active()?;
-        let (client, agent) = match AnisetteOrigin::advertised(&info.client_info, &info.user_agent)
-        {
-            AnisetteOrigin::Android => (profile.android_client_info, profile.android_user_agent),
-            AnisetteOrigin::Mac => (profile.mac_client_info, profile.mac_user_agent),
-            AnisetteOrigin::Windows => return Ok(info),
-        };
-        if info.client_info.trim().is_empty() {
-            info.client_info = client;
-        }
-        if info.user_agent.trim().is_empty() {
-            info.user_agent = agent;
-        }
-        Ok(info)
+        effective_identity(info, ProtocolProfile::active()?)
     }
 
     /// Picks the first reachable remote Anisette v3 server and returns `(base_url, client_info)`.
@@ -635,6 +629,7 @@ impl RemoteV3AnisetteProvider {
                 }
                 ProvisioningMsg::ProvisioningSuccess { adi_pb } => {
                     state.adi_pb = Some(adi_pb);
+                    state.client_info = Some(client_info.client_info.clone());
                     return Ok(());
                 }
                 ProvisioningMsg::Other => {}
@@ -875,6 +870,38 @@ fn anisette_service_error(message: &str) -> QlError {
     }
 }
 
+/// Chooses the client identity for requests to Apple.
+///
+/// Public Mac servers advertise a fixed identity that Apple may already refuse, so the protocol
+/// profile decides it. Values from Android and Windows servers are kept, and an Android server
+/// that sends only one of them gets the other from the profile.
+fn effective_identity(
+    mut info: RemoteClientInfo,
+    profile: ProtocolProfile,
+) -> Result<RemoteClientInfo, QlError> {
+    if info.client_info.trim().is_empty() && info.user_agent.trim().is_empty() {
+        return Err(remote_policy_error(
+            "Anisette provider omitted the client identity",
+        ));
+    }
+    match AnisetteOrigin::advertised(&info.client_info, &info.user_agent) {
+        AnisetteOrigin::Mac => {
+            info.client_info = profile.mac_client_info;
+            info.user_agent = profile.mac_user_agent;
+        }
+        AnisetteOrigin::Android => {
+            if info.client_info.trim().is_empty() {
+                info.client_info = profile.android_client_info;
+            }
+            if info.user_agent.trim().is_empty() {
+                info.user_agent = profile.android_user_agent;
+            }
+        }
+        AnisetteOrigin::Windows => {}
+    }
+    Ok(info)
+}
+
 fn remote_policy_error(error: impl std::fmt::Display) -> QlError {
     QlError::new(ErrorCode::EnvAnisetteUnavailable, error.to_string(), false)
 }
@@ -902,6 +929,51 @@ mod tests {
         let err = provider.fetch_client_info().await.unwrap_err();
         assert_eq!(err.code, ErrorCode::EnvAnisetteUnavailable);
         assert!(err.message.contains("Settings"));
+    }
+
+    #[test]
+    fn mac_servers_use_the_profile_identity_and_others_keep_their_own() {
+        let info = |client: &str, agent: &str| RemoteClientInfo {
+            client_info: client.to_owned(),
+            user_agent: agent.to_owned(),
+        };
+        let profile = ProtocolProfile::compiled_default().unwrap();
+        let effective = |info| effective_identity(info, profile.clone());
+        for stale in [
+            info("<Mac15,7> <macOS;27.0;26A5378j>", "akd/1.0"),
+            info("", "akd/1.0"),
+            info("<MacBookPro13,3> <Mac OS X;10.12.6;16G29>", ""),
+        ] {
+            let used = effective(stale).unwrap();
+            assert_eq!(used.client_info, profile.mac_client_info);
+            assert_eq!(used.user_agent, profile.mac_user_agent);
+        }
+        let windows = info("<PC> <Windows;6.2>", "");
+        assert_eq!(effective(windows.clone()).unwrap(), windows);
+        let android = effective(info("<Phone> <Android;8>", "")).unwrap();
+        assert_eq!(android.client_info, "<Phone> <Android;8>");
+        assert_eq!(android.user_agent, profile.android_user_agent);
+        assert!(effective(info(" ", "")).is_err());
+    }
+
+    #[test]
+    fn a_state_belongs_to_the_identity_it_was_provisioned_with() {
+        let info = |client: &str| RemoteClientInfo {
+            client_info: client.to_owned(),
+            user_agent: "ua".to_owned(),
+        };
+        // Saved by 1.2.4 and earlier, without the identity.
+        let mut state: AnisetteV3State = serde_json::from_value(serde_json::json!({
+            "keychain_identifier": [1, 2],
+            "device_id": "fixture",
+            "adi_pb": "fixture",
+        }))
+        .unwrap();
+        assert!(state.is_provisioned());
+        assert!(!state.is_provisioned_as(&info("new")));
+        state.client_info = Some("new".to_owned());
+        assert!(state.is_provisioned_as(&info("new")));
+        assert!(!state.is_provisioned_as(&info("newer")));
     }
 
     #[test]
@@ -979,6 +1051,10 @@ mod tests {
     fn anisette_state_generates_valid_md_lu_and_device_id() {
         let state = AnisetteV3State::generate();
         assert_eq!(state.keychain_identifier.len(), 16);
+        assert_eq!(
+            state.device_id.replace('-', "").to_lowercase(),
+            hex::encode(&state.keychain_identifier)
+        );
         assert_eq!(state.md_lu_hex().len(), 64);
         assert!(!state.is_provisioned());
 
@@ -996,6 +1072,12 @@ mod tests {
             user_agent: "ua".to_owned(),
             origin: AnisetteOrigin::Mac,
         };
+        let cpd = headers.to_cpd();
+        assert_eq!(cpd["capp"].as_string(), Some(CLIENT_APP_NAME));
+        assert_eq!(
+            cpd["X-Apple-I-SRL-NO"].as_string(),
+            Some(CLIENT_SERIAL_NUMBER)
+        );
         let hdr_debug = format!("{headers:?}");
         assert!(!hdr_debug.contains("secret-machine"));
         assert!(!hdr_debug.contains("secret-otp"));

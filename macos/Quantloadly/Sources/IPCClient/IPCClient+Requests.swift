@@ -1,6 +1,10 @@
 import Foundation
 
 extension IPCClient {
+    /// Apple's services and the Anisette servers in front of them can take longer than the
+    /// usual limit. A request that times out can also stop the stdio daemon with its 2FA session.
+    private static let appleTimeout = Duration.seconds(180)
+
     public func listDevices() async throws -> [DeviceSummaryDTO] {
         let discovery = try await discoverDevices()
         if let details = discovery.deviceError {
@@ -49,7 +53,9 @@ extension IPCClient {
     }
 
     public func listDeveloperTeams(appleId: String) async throws -> [DeveloperTeamDTO] {
-        let raw = try await sendRawRequest(method: "accounts.teams", params: ["apple_id": appleId])
+        let raw = try await sendRawRequest(
+            method: "accounts.teams", params: ["apple_id": appleId], timeout: Self.appleTimeout
+        )
         return try JSONDecoder().decode(TeamsListResponse.self, from: raw).result.teams
     }
 
@@ -58,7 +64,7 @@ extension IPCClient {
         if let teamId, !teamId.isEmpty {
             params["team_id"] = teamId
         }
-        let raw = try await sendRawRequest(method: "accounts.listCertificates", params: params)
+        let raw = try await sendRawRequest(method: "accounts.listCertificates", params: params, timeout: Self.appleTimeout)
         return try JSONDecoder().decode(CertificatesListResponse.self, from: raw).result.certificates
     }
 
@@ -76,7 +82,7 @@ extension IPCClient {
         if let teamId, !teamId.isEmpty {
             params["team_id"] = teamId
         }
-        _ = try await sendRawRequest(method: "accounts.revokeCertificate", params: params)
+        _ = try await sendRawRequest(method: "accounts.revokeCertificate", params: params, timeout: Self.appleTimeout)
     }
 
     public func getJobStatus(id: String) async throws -> JobProgressNotification {
@@ -165,11 +171,7 @@ extension IPCClient {
                 "password": password,
                 "prefer_sms": preferSms
             ],
-            // GrandSlam SRP + Anisette provisioning + optional SMS delivery can
-            // legitimately exceed the generic 45 s deadline on slow networks;
-            // killing the request also kills the stdio daemon and the pending
-            // 2FA session with it.
-            timeout: .seconds(180)
+            timeout: Self.appleTimeout
         )
         let result = try JSONDecoder().decode(AppleLoginResponse.self, from: raw).result
         updateAppleChallenge(isPending: result.status == "needs_2fa" && result.sessionId != nil)
@@ -187,7 +189,7 @@ extension IPCClient {
         let raw = try await sendRawRequest(
             method: "accounts.requestSms2fa",
             params: params,
-            timeout: .seconds(180)
+            timeout: Self.appleTimeout
         )
         return try JSONDecoder().decode(AppleLoginResponse.self, from: raw).result
     }
@@ -201,7 +203,7 @@ extension IPCClient {
         let raw = try await sendRawRequest(
             method: "accounts.submit2fa",
             params: ["session_id": sessionId, "code": code],
-            timeout: .seconds(180)
+            timeout: Self.appleTimeout
         )
         let result = try JSONDecoder().decode(AppleLoginResponse.self, from: raw).result
         updateAppleChallenge(isPending: false)

@@ -279,6 +279,7 @@ public final class AppViewModel {
         guard let client else { return }
         do {
             let loadedSettings: AppSettingsDTO
+            let revision = settingsRevision
             do {
                 loadedSettings = try await client.getSettings()
             } catch {
@@ -286,10 +287,14 @@ public final class AppViewModel {
                 appendLog("Settings unavailable: \(error.localizedDescription)")
                 return
             }
-            self.settings = loadedSettings
-            settingsLoaded = true
-            settingsRevision &+= 1
-            self.isPrivacyMode = loadedSettings.privacyMode
+            // A setting changed during the request is newer than the answer. Showing the
+            // answer would also write the old value back with the next change.
+            if revision == settingsRevision {
+                self.settings = loadedSettings
+                settingsLoaded = true
+                settingsRevision &+= 1
+                self.isPrivacyMode = loadedSettings.privacyMode
+            }
             // Settings establish privacy mode before any other data becomes visible.
             async let discovery: Void = updateDeviceList(client)
             async let accountList = client.listAccounts()

@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.2.5] - 2026-12-28
+
+### Changed
+
+- Sign-in tries each configured Anisette server once. It moves on when a server does not answer or Apple refuses the device identity registered through it. A password or account error still ends the sign-in at once.
+- The first sign-in after this update registers a new device identity with Apple.
+
+### Fixed
+
+- Sign-in no longer fails with HTTP 503. Apple refuses the outdated Mac identity that public Anisette servers advertise, so the app now sends a current one from its protocol profile.
+- Sign-in requests name the app. Without a name Apple has answered since 2026-12-25 that the account details are wrong (`-20970`).
+- When Apple refuses the device identity (`-29004`), the message says so and no longer calls the sign-in service unavailable.
+- An installation that stops after the device received the request is reported as unconfirmed unless the device itself refused the app. Before, a locked or disconnected device could show it as failed while Auto-Refresh waited for a check, and a refusal could show as unconfirmed.
+- IPA files and tweaks with read-only files can be modified and signed. Before, patching stopped with "Permission denied".
+- A job refused because too many are running can be repeated. Before, the repeated request was accepted and nothing ran.
+- A setting changed while the app reloads its data keeps the new value.
+- Loading teams and loading or revoking certificates wait up to 3 minutes for Apple. Before, they stopped after 45 seconds, which could also end a sign-in waiting for its code.
+- Certificate management opened from the Settings window no longer opens in the main window too.
+
 ## [1.2.4] - 2026-12-24
 
 ### Changed
@@ -133,6 +154,8 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.5]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.5
+[1.2.4]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.4
 [1.2.3]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3
 [1.2.2]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.2
 [1.2.1]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.1

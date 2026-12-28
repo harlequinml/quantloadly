@@ -319,8 +319,9 @@ fn unpack_archive(
         }
 
         if let Some(mode) = entry.unix_mode() {
+            // Patching and signing rewrite files in place, so the owner keeps access.
             out_file
-                .set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
+                .set_permissions(std::fs::Permissions::from_mode(mode & 0o777 | 0o600))
                 .map_err(io_err)?;
         }
     }

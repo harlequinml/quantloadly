@@ -989,6 +989,11 @@ async fn install_staged_ipa(
 /// Any other failure after the request may leave the device state unknown.
 pub const INSTALLD_VERDICT: &str = "INSTALLD";
 
+/// Whether installd itself reported this failure, so the device kept its previous app.
+pub fn is_install_verdict(error: &QlError) -> bool {
+    error.raw_code.as_deref() == Some(INSTALLD_VERDICT)
+}
+
 fn map_install_error(err: idevice::IdeviceError) -> QlError {
     use idevice::services::installation_proxy::InstallationProxyError;
 

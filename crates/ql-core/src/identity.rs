@@ -144,10 +144,7 @@ impl InstallJournal {
             // After the install request only an installd response proves that
             // the device kept its previous app. A lost route, a locked device or
             // a cancellation can arrive after installd already replaced it.
-            Err(e)
-                if self.started.load(Ordering::Acquire)
-                    && e.raw_code.as_deref() != Some(ql_device::INSTALLD_VERDICT) =>
-            {
+            Err(e) if self.started.load(Ordering::Acquire) && !ql_device::is_install_verdict(e) => {
                 "unknown"
             }
             Err(_) => {

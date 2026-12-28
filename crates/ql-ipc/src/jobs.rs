@@ -127,6 +127,8 @@ pub(super) struct JobProgress {
     id: String,
     tx: mpsc::Sender<String>,
     store: Option<Arc<ql_store::StateStore>>,
+    /// An iPhone or iPad can finish an installation after the connection to it is lost.
+    on_device: bool,
     status: std::sync::Mutex<JobStatus>,
     terminal: std::sync::Mutex<Option<StageProgress>>,
 }
@@ -136,11 +138,13 @@ impl JobProgress {
         id: &str,
         tx: &mpsc::Sender<String>,
         store: Option<Arc<ql_store::StateStore>>,
+        on_device: bool,
     ) -> (Arc<Self>, StageCallback) {
         let progress = Arc::new(Self {
             id: id.to_owned(),
             tx: tx.clone(),
             store,
+            on_device,
             status: std::sync::Mutex::new(JobStatus::queued()),
             terminal: std::sync::Mutex::new(None),
         });
@@ -207,13 +211,7 @@ impl JobProgress {
                     terminal: true,
                 }),
             Err(error) => {
-                let uncertain = started
-                    && matches!(
-                        error.code,
-                        ErrorCode::JobCancelled
-                            | ErrorCode::DeviceTransportError
-                            | ErrorCode::DeviceWifiAsleep
-                    );
+                let uncertain = started && self.on_device && !ql_device::is_install_verdict(&error);
                 let stage = if uncertain {
                     "outcome_unknown"
                 } else if error.code == ErrorCode::JobCancelled {
@@ -262,7 +260,7 @@ mod tests {
                 .unwrap()
         );
         let (sender, receiver) = mpsc::channel(1);
-        let (progress, callback) = JobProgress::new("fixture", &sender, Some(store.clone()));
+        let (progress, callback) = JobProgress::new("fixture", &sender, Some(store.clone()), true);
         drop(receiver);
         let queued = store.job_status::<JobStatus>("fixture").unwrap().unwrap();
         assert_eq!(queued.response("fixture", false)["stage"], "interrupted");
@@ -299,7 +297,8 @@ mod tests {
         ] {
             let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
             let (sender, receiver) = mpsc::channel(1);
-            let (progress, callback) = JobProgress::new("refresh", &sender, Some(store.clone()));
+            let (progress, callback) =
+                JobProgress::new("refresh", &sender, Some(store.clone()), true);
             drop(receiver);
             for stage in stages {
                 callback(StageProgress {
@@ -317,10 +316,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_verdict_from_the_device_settles_a_started_installation() {
+        let error = |code| QlError::new(code, "fixture", false);
+        let verdict = |code| error(code).with_raw_code(ql_device::INSTALLD_VERDICT);
+        for (stage, on_device, error, expected) in [
+            (
+                "installing",
+                true,
+                error(ErrorCode::DeviceLocked),
+                "outcome_unknown",
+            ),
+            (
+                "installing",
+                true,
+                error(ErrorCode::Internal),
+                "outcome_unknown",
+            ),
+            (
+                "installing",
+                true,
+                verdict(ErrorCode::DeviceTransportError),
+                "failed",
+            ),
+            (
+                "installing",
+                true,
+                verdict(ErrorCode::DeviceInsufficientStorage),
+                "failed",
+            ),
+            ("uploading", true, error(ErrorCode::DeviceLocked), "failed"),
+            // This Mac reports the result of its own installation itself.
+            (
+                "installing",
+                false,
+                error(ErrorCode::DeviceInstallFailed),
+                "failed",
+            ),
+        ] {
+            let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
+            let (sender, _receiver) = mpsc::channel(4);
+            let (progress, callback) =
+                JobProgress::new("install", &sender, Some(store.clone()), on_device);
+            callback(StageProgress {
+                stage: stage.to_owned(),
+                percent: 90,
+                message: "fixture".into(),
+                terminal: false,
+            });
+            let code = error.code;
+            progress.finish(Err(error)).await;
+            let status = store.job_status::<JobStatus>("install").unwrap().unwrap();
+            assert_eq!(
+                status.response("install", false)["stage"],
+                expected,
+                "{stage} {code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn certificate_failure_is_persisted_before_installation() {
         let store = Arc::new(ql_store::StateStore::open_in_memory().unwrap());
         let (sender, receiver) = mpsc::channel(1);
-        let (progress, _) = JobProgress::new("certificate", &sender, Some(store.clone()));
+        let (progress, _) = JobProgress::new("certificate", &sender, Some(store.clone()), true);
         drop(receiver);
         progress
             .finish(Err(QlError::new(

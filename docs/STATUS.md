@@ -4,6 +4,14 @@
 
 [**v1.2.4**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.4) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.5
+
+The database remains at schema 3. See the [release notes](release-notes/v1.2.5.md).
+
+Sign-in uses a current Mac identity, names the app and tries each configured Anisette server once. On 2026-12-28 this was checked against Apple's live service with a fictitious account, up to Apple's answer about the account. HTTP 503 no longer appeared. Apple still refused most device identities registered through public servers (`-29004`): 8 of 9 in the last checks. A sign-in may therefore need several tries. Sign-in with a real account, the SMS code and installation have not been checked with this change.
+
+The outcome shown for an interrupted installation now follows the same rule as the install journal: only a verdict of the device installer counts as a failure.
+
 ## Version 1.2.4
 
 After an update in place the app registers its background services again, so launchd uses their new settings. In that first session the app runs its own daemon. The database remains at schema 3. See the [release notes](release-notes/v1.2.4.md).
@@ -66,6 +74,15 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.5
+
+On 2026-12-28 the 1.2.5 working tree passed on macOS 27.3 arm64: 239 Rust tests (the same two ignored), 43 Swift tests and 17 Release bundle, DMG and PKG smoke checks, plus the Debug app build, formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks` and the hygiene checks.
+
+- **Sign-in.** A fictitious account was used against Apple's live service. The 1.2.4 code got HTTP 503. The new code reached Apple's answer about the account in one of two runs. In the other one Apple refused all three device identities (`-29004`).
+- **Regression tests.** The tests for read-only IPA files and for a setting changed during a reload were also run without their fixes and failed.
+
+The Rust 1.89 check was not run, because that toolchain is not installed on this Mac. A real Apple ID, the SMS code, physical devices, updating an installed copy to 1.2.5 and VoiceOver were not checked. See the [checks for 1.2.5](manual-tests.md#checks-for-125).
 
 ## Local verification of 1.2.4
 
