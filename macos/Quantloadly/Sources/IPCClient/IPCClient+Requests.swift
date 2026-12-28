@@ -242,6 +242,8 @@ public struct AppleLoginResultDTO: Sendable, Decodable, Equatable {
     public let trustedPhones: [TrustedPhoneDTO]?
     public let selectedPhoneId: Int?
     public let selectedPhoneMode: String?
+    /// Why Apple did not send the first SMS. The sign-in then waits for another way to confirm.
+    public let smsError: SMSErrorDTO?
 
     enum CodingKeys: String, CodingKey {
         case status, method, account
@@ -249,7 +251,13 @@ public struct AppleLoginResultDTO: Sendable, Decodable, Equatable {
         case trustedPhones = "trusted_phones"
         case selectedPhoneId = "selected_phone_id"
         case selectedPhoneMode = "selected_phone_mode"
+        case smsError = "sms_error"
     }
+}
+
+public struct SMSErrorDTO: Sendable, Decodable, Equatable {
+    public let code: String
+    public let message: String
 }
 
 private struct InstalledAppsResult: Decodable { let apps: [InstalledAppDTO] }

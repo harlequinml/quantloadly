@@ -581,11 +581,8 @@ pub(super) async fn dispatch_request(
                 }
                 Ok(ql_apple::gsa::LoginOutcome::NeedsTwoFactor(pending)) => {
                     let sid = Uuid::new_v4().to_string();
-                    let method = pending.method;
-                    let trusted_phones = pending.trusted_phones.clone();
-                    let selected_phone_id = pending.selected_phone_id;
-                    let selected_phone_mode = pending.selected_phone_mode.clone();
-                    if !state.pending_2fa.add(sid.clone(), *pending).await {
+                    let response = two_factor::response(&sid, &pending);
+                    if !state.pending_2fa.add(sid, *pending).await {
                         return Some(error_response(
                             id,
                             -32040,
@@ -593,17 +590,7 @@ pub(super) async fn dispatch_request(
                             ErrorCode::AppleTwoFactorFailed,
                         ));
                     }
-                    Some(ok_response(
-                        id,
-                        json!({
-                            "status": "needs_2fa",
-                            "session_id": sid,
-                            "method": method,
-                            "trusted_phones": trusted_phones,
-                            "selected_phone_id": selected_phone_id,
-                            "selected_phone_mode": selected_phone_mode,
-                        }),
-                    ))
+                    Some(ok_response(id, response))
                 }
                 Err(err) => Some(domain_error_response(id, -32040, err)),
             }
@@ -649,22 +636,10 @@ pub(super) async fn dispatch_request(
             };
             match result {
                 Ok(()) => {
-                    let method = pending.method;
-                    let trusted_phones = pending.trusted_phones.clone();
-                    let selected_phone_id = pending.selected_phone_id;
-                    let selected_phone_mode = pending.selected_phone_mode.clone();
+                    pending.sms_error = None;
+                    let response = two_factor::response(session_id, &pending);
                     state.pending_2fa.finish(session_id, Some(pending)).await;
-                    Some(ok_response(
-                        id,
-                        json!({
-                            "status": "needs_2fa",
-                            "session_id": session_id,
-                            "method": method,
-                            "trusted_phones": trusted_phones,
-                            "selected_phone_id": selected_phone_id,
-                            "selected_phone_mode": selected_phone_mode,
-                        }),
-                    ))
+                    Some(ok_response(id, response))
                 }
                 Err(err) => {
                     state.pending_2fa.finish(session_id, Some(pending)).await;

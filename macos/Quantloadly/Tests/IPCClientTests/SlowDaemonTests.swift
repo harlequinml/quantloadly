@@ -6,24 +6,11 @@ import Testing
 /// A stand-in for the daemon that answers settings and team requests late.
 @Suite("Slow daemon answers", .timeLimit(.minutes(1)))
 struct SlowDaemonTests {
-    private static let script = #"""
-    #!/bin/sh
-    while IFS= read -r line; do
-        id=$(printf '%s' "$line" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
-        case "$line" in
-            *settings.get*) /bin/sleep 0.6; result='{"refresh_window_hours":120,"privacy_mode":false}' ;;
-            *accounts.teams*) /bin/sleep 0.6; result='{"teams":[]}' ;;
-            *) result='{}' ;;
-        esac
-        printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
-    done
-    """#
-
     private func makeDaemon() throws -> URL {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ql-slow-\(UUID().uuidString)")
-        try Data(Self.script.utf8).write(to: file)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        return file
+        try makeFakeDaemon(answers: [
+            "settings.get": .init(#"{"refresh_window_hours":120,"privacy_mode":false}"#, delay: 0.6),
+            "accounts.teams": .init(#"{"teams":[]}"#, delay: 0.6)
+        ])
     }
 
     @Test @MainActor

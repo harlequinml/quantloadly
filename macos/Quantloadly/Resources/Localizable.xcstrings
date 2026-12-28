@@ -2366,6 +2366,17 @@
         }
       }
     },
+    "No code? On your iPhone open Settings → your name → Sign-In & Security → Get Verification Code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет кода? На iPhone откройте Настройки → ваше имя → Вход и безопасность → Получить код проверки."
+          }
+        }
+      }
+    },
     "No development certificates found for this team.": {
       "extractionState": "manual",
       "localizations": {

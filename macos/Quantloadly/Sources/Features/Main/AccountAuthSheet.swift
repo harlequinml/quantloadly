@@ -189,11 +189,15 @@ public struct AccountAuthSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text("No code? On your iPhone open Settings → your name → Sign-In & Security → Get Verification Code.")
+                        .font(QLType.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                if vm.pending2FAMethod == "sms" && vm.trustedPhones.count > 1 {
+                if vm.trustedPhones.count > 1 {
                     QLSettingsRow(String(localized: "Phone number")) {
                         Picker("Phone number", selection: $requestedPhoneId) {
                             if requestedPhoneId == nil { Text("Default number").tag(Int?.none) }
@@ -259,7 +263,7 @@ public struct AccountAuthSheet: View {
                 .disabled(vm.isAuthenticating)
             } else {
                 Button("Send via SMS") {
-                    Task { await vm.requestSMS2FA() }
+                    Task { await vm.requestSMS2FA(phoneId: requestedPhoneId) }
                 }
                 .buttonStyle(.qlSecondary)
                 .disabled(vm.isAuthenticating)

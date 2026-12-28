@@ -30,6 +30,10 @@ extension AppViewModel {
                 if pending2FAMethod == "sms", selectedPhoneId != nil {
                     smsStatusMessage = String(localized: "Verification code requested")
                 }
+                if let refusal = res.smsError {
+                    authError = QLErrorText.describe(code: refusal.code, detail: refusal.message)
+                    appendLog("SMS 2FA request failed: \(refusal.message)")
+                }
                 appendLog("2FA code required (\(pending2FAMethod)) for \(redact(email))")
                 return false
             }

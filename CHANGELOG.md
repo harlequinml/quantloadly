@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-28
+
+### Changed
+
+- The sign-in stays open when Apple does not send the SMS code. You can enter a code from an Apple device or choose another trusted number without typing the password again. Before, the sign-in ended with an error.
+- The code entry says where an iPhone shows a verification code when none appears by itself.
+
 ## [1.2.5] - 2026-12-28
 
 ### Changed
@@ -154,6 +161,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.6]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.6
 [1.2.5]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.5
 [1.2.4]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.4
 [1.2.3]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.3

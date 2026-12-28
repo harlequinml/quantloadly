@@ -107,6 +107,19 @@ impl Challenges {
     }
 }
 
+/// The state of an open challenge for the app. It never contains account secrets.
+pub(super) fn response(session_id: &str, pending: &PendingTwoFactor) -> serde_json::Value {
+    serde_json::json!({
+        "status": "needs_2fa",
+        "session_id": session_id,
+        "method": pending.method,
+        "trusted_phones": pending.trusted_phones,
+        "selected_phone_id": pending.selected_phone_id,
+        "selected_phone_mode": pending.selected_phone_mode,
+        "sms_error": pending.sms_error,
+    })
+}
+
 pub(super) fn expired() -> QlError {
     QlError::new(
         ErrorCode::AppleSessionExpired,
@@ -137,7 +150,29 @@ mod tests {
             selected_phone_mode: "sms".to_owned(),
             scnt: None,
             apple_session_id: None,
+            sms_error: None,
         }
+    }
+
+    #[test]
+    fn the_app_learns_why_an_sms_was_not_sent() {
+        let mut pending = fixture();
+        assert!(response("fixture", &pending)["sms_error"].is_null());
+        pending.method = ql_apple::gsa::TwoFactorMethod::TrustedDevice;
+        pending.sms_error = Some(QlError::new(
+            ErrorCode::AppleSmsUnavailable,
+            "Try again later. (code -28248)",
+            false,
+        ));
+        let response = response("fixture", &pending);
+        assert_eq!(response["status"], "needs_2fa");
+        assert_eq!(response["method"], "trusted_device");
+        assert_eq!(response["sms_error"]["code"], "APPLE_SMS_UNAVAILABLE");
+        assert_eq!(
+            response["sms_error"]["message"],
+            "Try again later. (code -28248)"
+        );
+        assert!(!response.to_string().contains("test fixture"));
     }
 
     proptest! {

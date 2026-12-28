@@ -86,6 +86,8 @@ pub struct PendingTwoFactor {
     pub selected_phone_mode: String,
     pub scnt: Option<String>,
     pub apple_session_id: Option<String>,
+    /// Why the first SMS was not sent. The challenge stays open for another way to confirm.
+    pub sms_error: Option<QlError>,
 }
 
 impl std::fmt::Debug for AuthenticatedSession {
@@ -488,11 +490,28 @@ impl GrandSlamClient {
                 selected_phone_mode: "sms".to_owned(),
                 scnt: None,
                 apple_session_id: None,
+                sms_error: None,
             };
             if delivery.is_some() && pending.method == TwoFactorMethod::Sms {
                 info!("Apple ID requires 2FA; opening phone challenge");
-                self.request_sms_2fa_code(&mut pending, None, anisette_http_headers)
+                let result = self
+                    .request_sms_2fa_code(&mut pending, None, anisette_http_headers)
+                    .await;
+                if let Err(error) = result {
+                    let push_url = if sms_required || hsc == Some(409) {
+                        None
+                    } else {
+                        self.url("trustedDeviceSecondaryAuth").ok()
+                    };
+                    self.keep_challenge_without_sms(
+                        &mut pending,
+                        error,
+                        sms_required,
+                        push_url.as_deref(),
+                        anisette_http_headers,
+                    )
                     .await?;
+                }
             } else if delivery == Some(TwoFactorMethod::TrustedDevice) {
                 if hsc != Some(409) {
                     let push_url = self.url("trustedDeviceSecondaryAuth")?;
@@ -622,6 +641,10 @@ impl GrandSlamClient {
         capture_session_headers(resp.headers(), pending);
         let body = read_response_text(resp, ErrorCode::AppleSmsUnavailable).await?;
         if !status.is_success() {
+            // A refusal can still name the numbers, so that the user can choose another one.
+            if let Ok(refusal) = serde_json::from_str::<serde_json::Value>(&body) {
+                pending.trusted_phones = parse_trusted_phones(&refusal);
+            }
             return Err(QlError::new(
                 ErrorCode::AppleSmsUnavailable,
                 extract_apple_service_error(&body)
@@ -649,6 +672,42 @@ impl GrandSlamClient {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Keeps the sign-in open when Apple does not send the first SMS. The password was already
+    /// accepted, and a code from an Apple device or another phone number can still confirm it.
+    async fn keep_challenge_without_sms(
+        &self,
+        pending: &mut PendingTwoFactor,
+        error: QlError,
+        sms_required: bool,
+        push_url: Option<&str>,
+        anisette_http_headers: &HeaderMap,
+    ) -> Result<(), QlError> {
+        if error.code != ErrorCode::AppleSmsUnavailable {
+            return Err(error);
+        }
+        warn!(%error, "Apple did not send the SMS code; keeping the 2FA challenge open");
+        pending.sms_error = Some(error);
+        if sms_required {
+            return Ok(());
+        }
+        pending.method = TwoFactorMethod::TrustedDevice;
+        if let Some(url) = push_url
+            && let Err(error) = self
+                .send_2fa_get_at(
+                    url,
+                    &pending.adsid,
+                    &pending.gs_idms_token,
+                    anisette_http_headers,
+                    None,
+                )
+                .await
+        {
+            // The user can still read a code in the settings of the device.
+            warn!(%error, "could not ask trusted devices to show a code");
+        }
+        Ok(())
     }
 
     /// Starts or resends SMS/voice 2FA code delivery.
@@ -1236,12 +1295,12 @@ fn parse_trusted_phones(val: &serde_json::Value) -> Vec<TrustedPhoneNumber> {
             return parsed;
         }
     }
-    if let Some(single) = val.get("trustedPhoneNumber")
-        && let Some(entry) = parse_phone_entry(single)
-    {
-        return vec![entry];
-    }
-    Vec::new()
+    // Refusals name the number as `phoneNumber`.
+    ["trustedPhoneNumber", "phoneNumber"]
+        .iter()
+        .find_map(|key| val.get(key).and_then(parse_phone_entry))
+        .into_iter()
+        .collect()
 }
 
 fn extract_apple_service_error(body: &str) -> Option<String> {
@@ -1378,6 +1437,7 @@ mod tests {
             selected_phone_mode: "sms".to_owned(),
             scnt: None,
             apple_session_id: None,
+            sms_error: None,
         };
         Ok((client, pending))
     }
@@ -1443,6 +1503,78 @@ mod tests {
             .await?;
         assert_eq!(pending.selected_phone_id, Some(4));
         server.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_refused_sms_keeps_the_challenge_open() -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let refusal = r#"{"phoneNumber":{"id":3,"pushMode":"sms","lastTwoDigits":"26"},"serviceErrors":[{"code":"-28248","message":"Try again later."}]}"#;
+            for (expected, status, body) in [
+                ("GET /auth ", "500 Internal Server Error", refusal),
+                ("GET /push ", "503 Service Unavailable", ""),
+            ] {
+                let (stream, _) = listener.accept().await?;
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await?;
+                assert!(line.starts_with(expected), "{line}");
+                reader.get_mut().write_all(format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes()).await?;
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        let (client, mut pending) = sms_fixture()?;
+        pending.method = TwoFactorMethod::Sms;
+        pending.trusted_phones.clear();
+        let headers = HeaderMap::new();
+        let Err(error) = client
+            .request_sms_2fa_code_at(
+                &format!("{base}/auth"),
+                &format!("{base}/verify/phone"),
+                &mut pending,
+                None,
+                &headers,
+            )
+            .await
+        else {
+            return Err(std::io::Error::other("a refusal is not a delivery").into());
+        };
+        assert!(error.message.contains("-28248"));
+        assert_eq!(pending.trusted_phones.len(), 1);
+        assert_eq!(pending.trusted_phones[0].id, 3);
+
+        // An account without Apple devices can only ask for another SMS.
+        let mut sms_only = pending.clone();
+        client
+            .keep_challenge_without_sms(&mut sms_only, error.clone(), true, None, &headers)
+            .await?;
+        assert_eq!(sms_only.method, TwoFactorMethod::Sms);
+        assert_eq!(sms_only.selected_phone_id, None);
+        assert_eq!(sms_only.sms_error.as_ref(), Some(&error));
+
+        // Other accounts can use a code from a device, even if the push to it fails.
+        let push = format!("{base}/push");
+        client
+            .keep_challenge_without_sms(&mut pending, error.clone(), false, Some(&push), &headers)
+            .await?;
+        assert_eq!(pending.method, TwoFactorMethod::TrustedDevice);
+        assert_eq!(pending.sms_error, Some(error));
+        server.await??;
+
+        let account_error = QlError::new(ErrorCode::AppleAccountLocked, "fixture", false);
+        assert!(
+            client
+                .keep_challenge_without_sms(&mut pending, account_error, false, None, &headers)
+                .await
+                .is_err()
+        );
         Ok(())
     }
 

@@ -4,6 +4,10 @@
 
 [**v1.2.5**](https://github.com/harlequinml/quantloadly/releases/tag/v1.2.5) is the latest published Apple Silicon release. It includes tagged source archives and arm64 DMG and PKG assets. The app is ad-hoc signed and the DMG and PKG containers are unsigned and unnotarized.
 
+## Version 1.2.6
+
+A refused SMS no longer ends the sign-in. The daemon keeps the challenge open and asks the trusted devices for a code if the account has any. This was added after Apple answered a real sign-in with 1.2.5 with "Verification codes can't be sent to this phone number at this time" (`-28248`), which also confirmed that Apple accepted the password without HTTP 503. The new behavior has not been checked with a real account. The database remains at schema 3. See the [release notes](release-notes/v1.2.6.md).
+
 ## Version 1.2.5
 
 The database remains at schema 3. See the [release notes](release-notes/v1.2.5.md).
@@ -74,6 +78,12 @@ Version 1.2.0 includes a Russian string catalog for the interface, every daemon 
 | `just ci` | Full local pipeline, including both app configurations, installer smoke tests, and repository hygiene |
 
 For evidence from live accounts, physical devices, and clean installations, use the [manual verification matrix](manual-tests.md). For source and artifact publishing, follow the [release process](releasing.md).
+
+## Local verification of 1.2.6
+
+On 2026-12-28 the 1.2.6 working tree passed on macOS 27.3 arm64: 241 Rust tests (the same two ignored), 44 Swift tests and 17 Release bundle, DMG and PKG smoke checks, plus the Debug app build, formatting, Clippy, SwiftLint strict, Cargo Deny, fuzz target compilation, the Keychain feature, `shellcheck`, `gitleaks` and the hygiene checks.
+
+The refusal of an SMS was tested against local stand-ins for Apple and the daemon. The maintainer's sign-in with 1.2.5 and a real account got past the password and ended with Apple's refusal to send an SMS (`-28248`). Completing a sign-in with a code, physical devices, updating an installed copy to 1.2.6 and VoiceOver were not checked. The new code entry was not looked at on screen. The Rust 1.89 check was not run, because that toolchain is not installed on this Mac. See "Refused SMS" and "Sign-in after an update" in the [repeatable scenarios](manual-tests.md#repeatable-scenarios).
 
 ## Local verification of 1.2.5
 
