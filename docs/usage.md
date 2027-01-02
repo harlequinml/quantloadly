@@ -1,5 +1,7 @@
 # User guide
 
+Installing your first app? Start with the [Quick start](../README.md#quick-start).
+
 [Project overview](../README.md) · [Downloads](https://github.com/harlequinml/quantloadly/releases) · [Source builds](../CONTRIBUTING.md#build-and-test)
 
 ## Install and sign
@@ -69,7 +71,7 @@ quantloadlyd cli profile-reset --confirm
 | Device disconnected before upload | Auto-Refresh checks connectivity for up to 8 seconds before preparing each app. When opening the upload connection, it allows up to 30 seconds to reconnect. Unlock the device and connect it over USB. If the timeout expires before transfer, wait for the device to appear and choose **Refresh all**. |
 | Auto-Refresh is inactive | Choose **Try again** if the app shows an error. Check global and per-app settings, agent registration, macOS approval, and whether the target device is reachable. |
 | macOS blocks the download | The installers contain an ad-hoc-signed app and lack Apple notarization. First verify the SHA-256 digest published on the release page. If it matches, try to open the app once, then choose **Open Anyway** in **System Settings → Privacy & Security**. macOS offers the button for about an hour. You can also use a [source build](../CONTRIBUTING.md#build-and-test). |
-| The installed app does not open on the device | On the device, open **Settings → General → VPN & Device Management**, select the developer and confirm trust. The device may need an internet connection for this or ask for a restart. |
+| The installed app does not open on the device | On the device, open **Settings → General → VPN & Device Management**, select the developer and confirm trust. The device may need an internet connection for this or ask for a restart. Also turn on **Settings → Privacy & Security → Developer Mode**. |
 | Apple refuses the Bundle ID | The identifier may belong to another team. For an update, select the team that signed the installed copy. For a new installation, enter a different ID in **Advanced options → Bundle ID**. |
 | Vault fails after moving to another Mac | Its key is tied to the original Mac. Auto-Refresh pauses affected apps and asks you to sign in. Quit Quantloadly, run `quantloadlyd cli vault-recover --confirm`, then sign in again. The old files stay in place under a new name. |
 | Quantloadly fails after an update with a database error | Before a schema upgrade Quantloadly saves `state.db.schema<N>-<time>.bak` next to `state.db` and keeps the three newest copies. See [Restore the database](#restore-the-database). |

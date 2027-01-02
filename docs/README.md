@@ -4,7 +4,7 @@
 
 | If you want to… | Read |
 | --- | --- |
-| Install, sign, export, refresh, or troubleshoot an app | [User guide](usage.md) · [Русский](usage.ru.md) |
+| Install, sign, export, refresh, or troubleshoot an app | [User guide](usage.md) |
 | See what is implemented and what has been tested | [Implementation status](STATUS.md) |
 | Verify a physical device, Apple account, or clean Mac | [Manual verification matrix](manual-tests.md) |
 | Build from source or contribute | [Contributor guide](../CONTRIBUTING.md) |
@@ -33,9 +33,3 @@ These records describe the original design choices. Each record notes how its de
 - [ADR 0002 · Apple authentication and Anisette](adr/0002-apple-auth-and-anisette-strategy.md)
 - [ADR 0003 · Code signing and Mach-O patching](adr/0003-signing-and-macho-patching.md)
 - [ADR 0004 · IPC and background lifecycle](adr/0004-ipc-and-launchd-lifecycle.md)
-
-## README translations
-
-[English](../README.md) · [中文](i18n/README.zh-CN.md) · [繁體](i18n/README.zh-TW.md) · [日本語](i18n/README.ja.md) · [한국어](i18n/README.ko.md) · [Deutsch](i18n/README.de.md) · [Français](i18n/README.fr.md) · [Polski](i18n/README.pl.md) · [Português](i18n/README.pt-BR.md) · [Українська](i18n/README.uk.md) · [Русский](i18n/README.ru.md)
-
-The root README is the English source for the translated project overviews. Keep release details, the quick start, and verification statements in sync when editing it. A [Russian user guide](usage.ru.md) covers installation and recovery. The macOS interface is available in Russian.

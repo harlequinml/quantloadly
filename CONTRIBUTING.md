@@ -45,7 +45,7 @@ Run `just ci` for formatting, lints, tests, build and installer smoke checks, an
 **Documentation**
 
 - Update [implementation status](docs/STATUS.md) when behavior or verification changes. Record the tested configuration when marking a manual scenario as verified.
-- Keep the [localized README files](docs/i18n/) aligned with the English [README](README.md) when changing the overview, quick start, release, or verification information. Keep interface labels in English so readers can find them in the app.
+- Write documentation and release notes in English. Name interface elements exactly as the app does.
 
 ## What not to commit
 

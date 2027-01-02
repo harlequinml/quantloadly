@@ -54,7 +54,7 @@ Read the relevant document before changing these areas:
 - **Database schema:** bump `SCHEMA_VERSION` in `crates/ql-store/src/lib.rs` and add a migration. Upgrades back up first, and older daemons refuse newer schemas.
 - **Dependency version:** crate versions named in `THIRD_PARTY_LICENSES.md` must match `Cargo.lock`.
 - **Xcode project:** edit `macos/Quantloadly/project.yml`; the `.xcodeproj` is generated.
-- **Release:** follow `docs/releasing.md`. The version is repeated in `Cargo.toml`, `project.yml`, both lockfiles, the README, its translations and other docs.
+- **Release:** follow `docs/releasing.md`. The version is repeated in `Cargo.toml`, `project.yml`, both lockfiles, the README and other docs.
 
 ## Project rules
 
@@ -62,5 +62,5 @@ Read the relevant document before changing these areas:
 - Swift uses Swift 6 strict concurrency.
 - Behavior changes need tests. Tests must not require a physical device, a real Apple ID or network access; those scenarios go in `docs/manual-tests.md`.
 - Update `docs/STATUS.md` when behavior or verification changes, and never mark a manual scenario as verified without a recorded configuration.
-- When the README overview, quick start, release or verification text changes, update `docs/i18n/` too. Keep interface labels in English there.
+- The repository documentation and release notes are in English only.
 - Commits use Conventional Commits prefixes: `feat:`, `fix:`, `docs:`, `chore:`, with an optional scope such as `feat(ipc):`.

@@ -1,62 +1,135 @@
 <div align="center">
-  <img src="macos/Quantloadly/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="104" height="104" alt="Quantloadly">
 
-  <h1>Quantloadly</h1>
-  <p><strong>Sign, install, and refresh iOS apps from your Mac.</strong></p>
+# Quantloadly
 
-  <p>
-    <a href="https://github.com/harlequinml/quantloadly/releases">Download</a> ·
-    <a href="#quick-start">Quick start</a> ·
-    <a href="docs/README.md">Documentation</a>
-  </p>
+**Install iOS apps from your Mac, and keep them working after day seven.**
+
+<a href="https://github.com/harlequinml/quantloadly/releases/latest/download/Quantloadly-arm64.dmg"><img src="docs/assets/download.png" width="220" alt="Download for Mac"></a>
+
+Free and open source. For Macs with Apple silicon and macOS 14 or later.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+  <img src="docs/assets/hero-light.png" alt="The Sideload screen of Quantloadly with an app ready to install, and an arrow to the same app on the Home Screen of an iPhone">
+</picture></p>
+
 </div>
 
-**English** · [中文](docs/i18n/README.zh-CN.md) · [繁體](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [Polski](docs/i18n/README.pl.md) · [Português](docs/i18n/README.pt-BR.md) · [Українська](docs/i18n/README.uk.md) · [Русский](docs/i18n/README.ru.md)
-
-Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 14 or later**. Its native SwiftUI app uses a local Rust daemon, `quantloadlyd`, to process IPA files and communicate with iPhones and iPads.
-
-## Download
-
-**Version `1.2.7`.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
-
-**New in 1.2.7** — sign-in works with the changes that Apple made on 1 January 2027, and limits on repeated attempts lower the risk of a locked Apple ID. [Release notes](docs/release-notes/v1.2.7.md)
+Apple lets you put your own choice of apps on an iPhone or iPad with a free Apple ID, but each signature lasts seven days. Quantloadly signs an `.ipa` file, installs it over USB or Wi-Fi, and renews the signature in the background before it runs out.
 
 ## Quick start
 
-1. Open `Quantloadly.app`. Connect an unlocked iPhone or iPad by USB and tap **Trust** on the device when prompted.
-2. Open **Sideload**, select your `.ipa`, and choose the target device.
-3. Sign in with an Apple ID and complete trusted-device or SMS two-factor authentication if prompted. Remote Anisette is enabled by default on new installations and can be turned off in Settings. You can also use a `.p12` certificate with a matching `.mobileprovision` profile.
-4. Start the installation. For Wi-Fi use, enable the device's Wi-Fi connection in Finder after USB pairing.
+You need an iPhone or iPad with its cable, an Apple ID, and an `.ipa` file that you are allowed to install. A separate Apple ID for sideloading is safer than your main one, and a free one is enough.
 
-## Update an installed app
+### 1. Download and open Quantloadly
 
-Keep the installed copy on your device. Select the new IPA with the same original Bundle ID, device and Apple Developer team. Check the final ID in **Review** and choose **Update**. For a managed app, **Apps & Devices → Replace IPA…** starts this flow. Existing registrations are reused. A new extension or an ID missing from Apple's list may still require a slot.
+[Download the DMG](https://github.com/harlequinml/quantloadly/releases/latest/download/Quantloadly-arm64.dmg), open it, and drag Quantloadly to **Applications**.
 
-See the [upgrade guide](docs/usage.md#update-an-existing-installation) for custom IDs and apps installed by version 1.0.0. Quantloadly backs up its database before a schema upgrade: see [Restore the database](docs/usage.md#restore-the-database).
+The app is not notarized by Apple, so macOS blocks it the first time:
 
-## What you can do
+1. Try to open Quantloadly once and close the warning.
+2. Open **System Settings → Privacy & Security**, scroll down, and choose **Open Anyway**. macOS offers this button for about an hour.
 
-| Workflow | Capabilities |
+<details>
+<summary>Check the download first (recommended)</summary>
+
+Run this command and compare the result with `SHA256SUMS` on the [release page](https://github.com/harlequinml/quantloadly/releases/latest):
+
+```bash
+shasum -a 256 ~/Downloads/Quantloadly-arm64.dmg
+```
+
+</details>
+
+### 2. Connect your iPhone or iPad
+
+Connect it with the cable, unlock it, and tap **Trust** when it asks. Its name appears at the bottom left of the Quantloadly window.
+
+### 3. Choose the IPA file
+
+Open **Sideload** and drop your `.ipa` file on the window. Under **Target device**, choose your iPhone or iPad.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/choose-ipa-dark.png">
+  <img src="docs/assets/choose-ipa-light.png" alt="The area of the Sideload screen that says Drop an .ipa here, with the Choose IPA button">
+</picture></p>
+
+### 4. Sign in with your Apple ID
+
+Choose **Add Apple ID** and enter the address and password. Pick where Apple sends the verification code: **Apple device** or **SMS**.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sign-in-dark.png">
+  <img src="docs/assets/sign-in-light.png" alt="The sign-in window with fields for Apple ID and password, and a choice between Apple device and SMS">
+</picture></p>
+
+Your password goes to Apple only. Signing in also needs device data from a [Remote Anisette](SECURITY.md) server, which sees your IP address but not your password.
+
+> [!IMPORTANT]
+> If Apple refuses a sign-in, do not keep trying. Apple locks accounts after too many attempts, so Quantloadly allows 3 an hour and 6 a day. [What to do when sign-in fails](docs/usage.md#troubleshooting)
+
+### 5. Install the app
+
+Leave **Auto-Refresh** on and choose **Install**. Keep the device unlocked and connected until Quantloadly reports that the app is installed.
+
+### 6. Allow the app on your device
+
+You do this only before the first app:
+
+1. Open **Settings → General → VPN & Device Management**, select your Apple ID, and confirm that you trust it.
+2. Open **Settings → Privacy & Security → Developer Mode**, turn it on, and restart the device when asked.
+
+The app now opens from the Home Screen.
+
+### 7. Keep it working
+
+In Quantloadly, open **Settings → Auto-Refresh** and check that **Enable Auto-Refresh** is on. To renew without the cable, select your device in Finder and turn on **Show this iPhone when on Wi-Fi**.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/auto-refresh-dark.png">
+  <img src="docs/assets/auto-refresh-light.png" alt="Three managed apps, each with the days left on its signature, the time of the next check, and an Auto-Refresh switch">
+</picture></p>
+
+Quantloadly starts to renew an app five days before its signature ends, even when its window is closed. The Mac must be awake and the device within reach.
+
+### What a free Apple ID allows
+
+| Apple's limit | What it means |
 | --- | --- |
-| **Prepare an IPA** | Inspect architectures, FairPlay encryption, extensions, and App IDs. Edit bundle metadata, remove unsupported extensions, and inject user-supplied tweaks. |
-| **Sign and export** | Sign nested extensions, frameworks, and libraries before the main app. Install with Apple ID or P12 signing, or export an IPA with optional signing. |
-| **Install and refresh** | Install to an iPhone or iPad over USB or Wi-Fi. The optional login-item helper schedules Auto-Refresh for eligible apps while the GUI is closed. |
-| **Work locally** | Use the experimental **Local Mac** mode to wrap a compatible iOS app for Apple Silicon, export a device pairing record, or inspect an IPA from the CLI. |
+| A signature lasts 7 days | Auto-Refresh renews it. Without a renewal the app stops opening, but its data stays. |
+| 10 new App IDs every 7 days | Each app uses one, and so does each extension inside it. Updates and renewals normally reuse them. |
 
-## Verification
+Something went wrong? See [Troubleshooting](docs/usage.md#troubleshooting).
 
-Automated checks cover IPC, synthetic signing fixtures, and macOS build and installer smoke tests. On an earlier build, the maintainer manually confirmed installation on a clean Mac with SIP and Gatekeeper enabled, Apple ID sign-in and both 2FA methods, USB installation, and Wi-Fi Auto-Refresh after reboot with the GUI closed and app data preserved. Signing with a real P12 and Apple-issued profiles for an app with extensions also passed. See the [verification status](docs/STATUS.md) for the recorded scope and remaining scenarios.
+## More than installing
+
+- **Update an app and keep its data.** In **Apps & Devices**, choose **Replace IPA…** and pick the new file. [How updates work](docs/usage.md#update-an-existing-installation)
+- **Look inside an IPA before you install it.** See its architectures, encryption, extensions, and the number of App IDs it needs.
+- **Change an app.** Edit its name, version, and Bundle ID, remove extensions, or add your own tweaks.
+- **Use your own certificate.** Sign with a `.p12` file and a provisioning profile instead of an Apple ID.
+- **Export the result.** Save a signed or unsigned IPA without installing it.
+- **Work in Terminal.** The app includes [`quantloadlyd`](docs/usage.md#cli), a command-line tool.
+
+An experimental **Local Mac** mode also runs compatible iOS apps on the Mac itself.
+
+## Current release
+
+Version `1.2.7` works with the sign-in changes that Apple made on 1 January 2027, and its limits on repeated attempts lower the risk of a locked Apple ID. Read the [release notes](docs/release-notes/v1.2.7.md), or get the DMG, PKG, and source code from [Releases](https://github.com/harlequinml/quantloadly/releases).
+
+The [implementation status](docs/STATUS.md) records what has been tested, on which system, and what still needs a manual check.
 
 ## Documentation
 
-- [Руководство на русском](docs/usage.ru.md) · The whole interface is available in Russian.
-- [User guide](docs/usage.md) for signing modes, CLI commands, and troubleshooting
-- [Contributing](CONTRIBUTING.md) for source builds, development tools, and local checks
-- [Changelog](CHANGELOG.md) for release history and work on `main`
-- [Documentation index](docs/README.md) for architecture, IPC, and publishing
+| If you want to | Read |
+| --- | --- |
+| Use every signing mode, or fix a problem | [User guide](docs/usage.md) |
+| Build from source or contribute | [Contributor guide](CONTRIBUTING.md) |
+| See what changed | [Changelog](CHANGELOG.md) |
+| Understand how it works inside | [Documentation index](docs/README.md) |
+| Report a vulnerability | [Security policy](SECURITY.md) |
 
-## Security and license
+## License
 
-Use legally obtained IPAs you are authorized to sign. Quantloadly detects FairPlay encryption and leaves it intact. Keep credentials, private keys, provisioning profiles, pairing records, and signing artifacts private. To report a vulnerability, follow the [security policy](SECURITY.md).
+Quantloadly is licensed under [GPL-3.0-only](LICENSE). The [third-party notices](THIRD_PARTY_LICENSES.md) list the licenses of its dependencies.
 
-Quantloadly is open source under [GPL-3.0-only](LICENSE). See the [third-party notices](THIRD_PARTY_LICENSES.md) for dependency licenses.
+Install only apps that you have the right to use. Quantloadly does not remove App Store encryption. It is not affiliated with Apple.

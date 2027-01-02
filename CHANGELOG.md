@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- The README has a quick start from the download to the first installed app, with pictures of the app.
+
+### Removed
+
+- Translations of the README and of the user guide. The documentation is in English only. The app itself keeps its Russian interface.
+
 ## [1.2.7] - 2027-01-02
 
 ### Added
@@ -171,7 +179,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Reuse app and extension identifiers on Apple ID updates, including custom IDs retained without Auto-Refresh. Reject conflicting teams and identifiers before provisioning.
 - Journal replacements, pause stale inputs and block automatic retries after an uncertain device result. Report partial and busy refreshes and use the earliest verified expiry.
 - Add package-specific edits, nested profile selection, device events, per-app refresh, cache size, replacement, installation history, optional alerts, independent helper controls and redacted diagnostic export.
-- Add a Russian string catalog and [Russian installation and recovery guide](docs/usage.ru.md).
+- Add a Russian string catalog and a Russian installation and recovery guide.
 
 ## [1.0.0] - 2026-12-11
 
