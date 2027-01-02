@@ -1,7 +1,10 @@
 //! JSON-RPC 2.0 NDJSON IPC server supporting Unix domain sockets (`0600` + `LOCAL_PEERCRED`),
 //! `launchd` socket activation (`launch_activate_socket`), and `--stdio` fallback.
 
+mod accounts;
+mod devices;
 mod jobs;
+mod preferences;
 mod refresh;
 mod socket;
 pub use socket::bind_unix_socket;

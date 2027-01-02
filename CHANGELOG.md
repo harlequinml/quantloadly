@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Changed
 
 - The README has a quick start from the download to the first installed app, with pictures of the app.
+- The code for installation, signing and the daemon's commands is split into smaller parts. The app behaves as before. New tests run whole Apple ID installations and refreshes against a local stand-in for Apple and a simulated iPhone.
 
 ### Removed
 

@@ -236,7 +236,7 @@ async fn finalize_authenticated_session_with_ctx(
         )
     })?;
     let vault_account = format!("session:{norm_apple_id}");
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let secrets = LocalVaultSecretStore::default_location()?;
         secrets.set_secret(
             KEYCHAIN_SERVICE,
@@ -244,8 +244,7 @@ async fn finalize_authenticated_session_with_ctx(
             &SecretString::new(session_json),
         )
     })
-    .await
-    .map_err(join_err)??;
+    .await?;
 
     let team_id = team.as_ref().map(|t| t.team_id.clone());
     let is_paid = team.as_ref().is_some_and(|t| t.is_paid);

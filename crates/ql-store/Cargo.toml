@@ -14,6 +14,8 @@ workspace = true
 
 [features]
 keychain = ["dep:security-framework"]
+# Lets another crate's tests use their own data folder. Debug builds only.
+test-support = []
 
 [dependencies]
 aes-gcm.workspace = true

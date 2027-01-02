@@ -474,13 +474,29 @@ fn iphone_profile_chain(
     })
 }
 
+#[cfg(all(debug_assertions, feature = "test-support"))]
+static TEST_ROOT: std::sync::OnceLock<CapturedX509Certificate> = std::sync::OnceLock::new();
+
+/// Accepts one more root for the rest of this test process, so that a fake Apple can issue
+/// profiles. Every other check of the signer chain still applies.
+#[cfg(all(debug_assertions, feature = "test-support"))]
+pub fn trust_test_root(der: &[u8]) -> Result<(), QlError> {
+    let root = CapturedX509Certificate::from_der(der)
+        .map_err(|e| profile_error(format!("invalid test root: {e}")))?;
+    TEST_ROOT
+        .set(root)
+        .map_err(|_| profile_error("a test root is already set"))
+}
+
 /// Authenticates the CMS envelope against Apple's trusted signing certificates,
 /// then parses its signed content.
 pub fn parse_verified_mobileprovision(bytes: &[u8]) -> Result<ProvisioningProfile, QlError> {
-    let anchors: Vec<CapturedX509Certificate> = apple_codesign::KnownCertificate::all_roots()
+    let anchors = apple_codesign::KnownCertificate::all_roots()
         .iter()
-        .map(|certificate| (*certificate).clone())
-        .collect();
+        .map(|certificate| (*certificate).clone());
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    let anchors = anchors.chain(TEST_ROOT.get().cloned());
+    let anchors: Vec<CapturedX509Certificate> = anchors.collect();
     parse_verified_mobileprovision_with_trust_and_policy(bytes, &anchors, true)
 }
 

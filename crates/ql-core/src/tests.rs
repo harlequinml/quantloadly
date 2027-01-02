@@ -803,15 +803,17 @@ async fn dynamic_upload_aborts_stream_immediately_when_auth_fails() {
     let err = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         run_dynamic_apple_id_install(
-            &req,
+            &SigningJob {
+                req: &req,
+                app_dir: &app,
+                report: &analyze_app_bundle(&app, true).unwrap(),
+                entitlements: None,
+                store: &store,
+                on_progress: &cb,
+                cancel: &CancellationToken::new(),
+            },
             "fixture-device",
-            &app,
-            &analyze_app_bundle(&app, true).unwrap(),
-            None,
-            &store,
             &svc,
-            &cb,
-            &CancellationToken::new(),
             &mut InstallJournal::default(),
         ),
     )

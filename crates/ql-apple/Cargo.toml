@@ -12,6 +12,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Lets another crate's tests replace Apple's address. Debug builds only.
+test-support = []
+
 [dependencies]
 aes.workspace = true
 aes-gcm.workspace = true

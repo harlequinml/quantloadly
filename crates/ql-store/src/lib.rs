@@ -814,7 +814,26 @@ fn open_private_state_file(path: &Path) -> Result<std::fs::File, QlError> {
     Ok(file)
 }
 
+#[cfg(all(debug_assertions, feature = "test-support"))]
+static TEST_SUPPORT_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// Keeps the user's own vault and saved apps out of reach for the rest of this test process.
+#[cfg(all(debug_assertions, feature = "test-support"))]
+pub fn use_test_support_dir(dir: &Path) {
+    *TEST_SUPPORT_DIR
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(dir.to_owned());
+}
+
 pub fn app_support_dir() -> Result<PathBuf, QlError> {
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    if let Some(dir) = TEST_SUPPORT_DIR
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return Ok(dir);
+    }
     let home = std::env::var_os("HOME")
         .filter(|home| Path::new(home).is_absolute())
         .ok_or_else(|| state_io_error("an absolute HOME is required"))?;

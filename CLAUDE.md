@@ -33,8 +33,8 @@ The GUI (`macos/Quantloadly/Sources`) holds no Apple credentials and opens no da
 Rust layers, top to bottom:
 
 - `apps/quantloadlyd`: the daemon and CLI entry point.
-- `ql-ipc`: JSON-RPC server. Methods are matched in `src/dispatch.rs`; `jobs.rs`, `refresh.rs` and `two_factor.rs` hold the longer flows.
-- `ql-core`: orchestration. `install.rs` is the sideload pipeline, `refresh.rs` is Auto-Refresh, `signing.rs` and `identity.rs` choose and preserve the signing identity.
+- `ql-ipc`: JSON-RPC server. `src/dispatch.rs` routes each method to its handler: `accounts.rs`, `devices.rs`, `jobs.rs`, `preferences.rs` or `refresh.rs`. A handler returns an `Answer`; the router adds the request id. `two_factor.rs` keeps the open verification codes.
+- `ql-core`: orchestration. `install.rs` is the sideload pipeline, `streaming.rs` uploads unchanged files while the app is being signed, `refresh.rs` is Auto-Refresh, `signing.rs` and `identity.rs` choose and preserve the signing identity.
 - `ql-apple` (GrandSlam login, Developer Services), `ql-anisette`, `ql-device` (usbmuxd, Local Mac), `ql-ipa` (inspection, patching, tweak injection), `ql-sign` (inside-out signing, provisioning), `ql-store` (SQLite, vault).
 - `ql-types`: shared domain types, `ErrorCode`, `QlError`, redaction.
 
@@ -48,7 +48,7 @@ Read the relevant document before changing these areas:
 
 ## Changes that span several files
 
-- **IPC method or field:** `crates/ql-ipc/src/dispatch.rs`, the Swift client and models in `Sources/IPCClient`, and `docs/ipc.md`. The GUI can meet an older socket daemon, so new behavior it depends on needs a `supports_*` capability in `daemon.hello`.
+- **IPC method or field:** the route in `crates/ql-ipc/src/dispatch.rs` and its handler, the Swift client and models in `Sources/IPCClient`, and `docs/ipc.md`. The GUI can meet an older socket daemon, so new behavior it depends on needs a `supports_*` capability in `daemon.hello`.
 - **Error code:** every `ErrorCode` variant in `ql-types` needs an entry in `Sources/IPCClient/QLErrorText.swift`.
 - **User-facing Swift string:** add it to `macos/Quantloadly/Resources/Localizable.xcstrings` with a Russian translation.
 - **Database schema:** bump `SCHEMA_VERSION` in `crates/ql-store/src/lib.rs` and add a migration. Upgrades back up first, and older daemons refuse newer schemas.
@@ -60,7 +60,7 @@ Read the relevant document before changing these areas:
 
 - `unwrap` and `expect` are denied in production Rust. `unsafe` needs a justification comment and the narrowest possible `#[allow(unsafe_code)]`.
 - Swift uses Swift 6 strict concurrency.
-- Behavior changes need tests. Tests must not require a physical device, a real Apple ID or network access; those scenarios go in `docs/manual-tests.md`.
+- Behavior changes need tests. Tests must not require a physical device, a real Apple ID or network access; those scenarios go in `docs/manual-tests.md`. `crates/ql-core/src/fake_apple.rs` stands in for Developer Services and an iPhone; `apple_id_tests.rs` uses it for whole installations and refreshes. Its hooks in other crates are behind the `test-support` feature, which only dev-dependencies may enable.
 - Update `docs/STATUS.md` when behavior or verification changes, and never mark a manual scenario as verified without a recorded configuration.
 - The repository documentation and release notes are in English only.
 - Commits use Conventional Commits prefixes: `feat:`, `fix:`, `docs:`, `chore:`, with an optional scope such as `feat(ipc):`.

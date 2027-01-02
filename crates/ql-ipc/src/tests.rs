@@ -593,3 +593,260 @@ fn inventory_uses_one_identity_and_preserves_public_fields_when_retry_is_invalid
     assert_eq!(pending["apps"][0]["status"], "pending");
     assert!(pending["apps"][0]["next_refresh"].is_null());
 }
+
+async fn ask(store: ql_store::StateStore, method: &str, params: Value) -> RpcResponse {
+    let state = Arc::new(ServerState::new(
+        "fixture",
+        "test".to_owned(),
+        Arc::new(store),
+    ));
+    let request = serde_json::from_value(
+        json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+    )
+    .unwrap();
+    dispatch_request(request, state, mpsc::channel(1).0)
+        .await
+        .unwrap_or_else(|| panic!("{method} sent no answer"))
+}
+
+fn empty_store() -> ql_store::StateStore {
+    ql_store::StateStore::open_in_memory().unwrap()
+}
+
+/// The GUI shows these messages and decides by these codes.
+#[tokio::test]
+async fn every_method_refuses_bad_parameters_with_its_own_message() {
+    let login = json!({ "apple_id": "nobody@example.com" });
+    let bad_code = json!({ "session_id": "x", "code": "12a456" });
+    let bad_data = json!({ "udid": "x", "bundle_id": "b", "remote_path": "r", "data_base64": "*" });
+    let none = json!({});
+    for (method, params, message) in [
+        ("devices.apps.list", &none, "missing required param: udid"),
+        (
+            "devices.pairing.export",
+            &none,
+            "missing required param: udid",
+        ),
+        (
+            "devices.pairing.export",
+            &json!({ "udid": "x", "confirmed": false }),
+            "Pairing export requires explicit confirmation",
+        ),
+        (
+            "devices.pairing.inject",
+            &json!({ "udid": "x" }),
+            "missing required params: udid, bundle_id, remote_path, data_base64",
+        ),
+        (
+            "devices.pairing.inject",
+            &bad_data,
+            "invalid base64: Invalid symbol 42, offset 0.",
+        ),
+        ("device.syslog.start", &none, "missing required param: udid"),
+        (
+            "device.syslog.stop",
+            &none,
+            "missing required param: stream_id",
+        ),
+        (
+            "accounts.add",
+            &none,
+            "invalid account record: missing field `apple_id`",
+        ),
+        ("accounts.remove", &none, "missing required param: apple_id"),
+        (
+            "accounts.signOut",
+            &none,
+            "missing required param: apple_id",
+        ),
+        ("accounts.teams", &none, "missing Apple ID"),
+        ("accounts.listCertificates", &none, "missing Apple ID"),
+        (
+            "accounts.revokeCertificate",
+            &json!({ "confirmed": true }),
+            "missing required params: apple_id, serial_number",
+        ),
+        (
+            "accounts.login",
+            &login,
+            "missing required params: apple_id, password",
+        ),
+        (
+            "accounts.cancel2fa",
+            &none,
+            "missing required param: session_id",
+        ),
+        (
+            "accounts.requestSms2fa",
+            &none,
+            "missing required param: session_id",
+        ),
+        (
+            "accounts.submit2fa",
+            &json!({ "session_id": "x" }),
+            "missing required params: session_id, code",
+        ),
+        (
+            "accounts.submit2fa",
+            &bad_code,
+            "Enter a 6-digit verification code",
+        ),
+        (
+            "apps.setAutoRefresh",
+            &json!({ "id": "x" }),
+            "missing required params: id, enabled",
+        ),
+        ("apps.remove", &none, "missing required param: id"),
+        ("refresh.now", &json!({ "app_id": 5 }), "invalid app_id"),
+        ("ipa.inspect", &none, "missing required param: path"),
+        (
+            "job.start",
+            &none,
+            "invalid job.start params: missing field `ipa_path`",
+        ),
+        (
+            "job.start",
+            &json!({ "client_job_id": "x" }),
+            "client_job_id must be a UUID",
+        ),
+        ("job.status", &none, "missing job_id"),
+        ("job.cancel", &none, "missing required param: job_id"),
+        (
+            "settings.set",
+            &json!({ "upload_chunk_mb": "many" }),
+            "invalid settings: invalid type: string \"many\", expected usize",
+        ),
+    ] {
+        let response = ask(empty_store(), method, params.clone()).await;
+        let error = response
+            .error
+            .unwrap_or_else(|| panic!("{method} accepted {params}"));
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (-32602, message),
+            "{method}"
+        );
+        let expected = if *params == bad_code {
+            ErrorCode::AppleTwoFactorFailed
+        } else {
+            ErrorCode::IpcProtocolError
+        };
+        assert_eq!(error.data.unwrap().code, expected, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn every_method_reports_which_part_failed() {
+    let support = tempfile::tempdir().unwrap();
+    ql_store::use_test_support_dir(support.path());
+    let account = json!({ "apple_id": "nobody@example.com" });
+    let revoke =
+        json!({ "confirmed": true, "apple_id": "nobody@example.com", "serial_number": "1" });
+    let code = json!({ "session_id": "x", "code": "123456" });
+    for (method, params, rpc_code, error_code) in [
+        (
+            "ipa.inspect",
+            json!({ "path": "/nonexistent" }),
+            -32020,
+            ErrorCode::IpaCorruptArchive,
+        ),
+        (
+            "apps.setAutoRefresh",
+            json!({ "id": "x", "enabled": true }),
+            -32030,
+            ErrorCode::ManagedAppChanged,
+        ),
+        (
+            "accounts.teams",
+            account.clone(),
+            -32040,
+            ErrorCode::AppleSessionExpired,
+        ),
+        (
+            "accounts.listCertificates",
+            account.clone(),
+            -32040,
+            ErrorCode::AppleSessionExpired,
+        ),
+        (
+            "accounts.revokeCertificate",
+            revoke.clone(),
+            -32040,
+            ErrorCode::AppleSessionExpired,
+        ),
+        (
+            "accounts.requestSms2fa",
+            code.clone(),
+            -32040,
+            ErrorCode::AppleSessionExpired,
+        ),
+        (
+            "accounts.submit2fa",
+            code.clone(),
+            -32040,
+            ErrorCode::AppleSessionExpired,
+        ),
+        (
+            "job.status",
+            json!({ "job_id": "x" }),
+            -32060,
+            ErrorCode::JobNotFound,
+        ),
+        (
+            "job.cancel",
+            json!({ "job_id": "x" }),
+            -32004,
+            ErrorCode::JobNotFound,
+        ),
+        (
+            "no.such.method",
+            json!({}),
+            -32601,
+            ErrorCode::IpcProtocolError,
+        ),
+    ] {
+        let error = ask(empty_store(), method, params).await.error.unwrap();
+        assert_eq!(
+            (error.code, error.data.unwrap().code),
+            (rpc_code, error_code),
+            "{method}"
+        );
+    }
+
+    // Damaged settings stop every method that depends on them.
+    for (method, params) in [
+        ("settings.get", json!({})),
+        ("anisette.status", json!({})),
+        ("anisette.checkServer", json!({})),
+        ("accounts.teams", account.clone()),
+        ("accounts.listCertificates", account.clone()),
+        ("accounts.revokeCertificate", revoke),
+        (
+            "accounts.login",
+            json!({ "apple_id": "nobody@example.com", "password": "invented" }),
+        ),
+        ("accounts.requestSms2fa", code.clone()),
+        ("accounts.submit2fa", code),
+        ("apps.list", json!({})),
+    ] {
+        let store = empty_store();
+        store.set_setting("app_settings", &json!("broken")).unwrap();
+        let error = ask(store, method, params).await.error.unwrap();
+        assert_eq!(
+            (error.code, error.data.unwrap().code),
+            (-32030, ErrorCode::ConfigInvalid),
+            "{method}"
+        );
+    }
+
+    for (method, params) in [
+        ("accounts.remove", account.clone()),
+        ("accounts.signOut", account),
+        ("accounts.cancel2fa", json!({ "session_id": "x" })),
+        ("apps.remove", json!({ "id": "x" })),
+        ("device.syslog.stop", json!({ "stream_id": "x" })),
+    ] {
+        let response = ask(empty_store(), method, params).await;
+        assert_eq!(response.result, Some(json!({ "ok": true })), "{method}");
+    }
+}

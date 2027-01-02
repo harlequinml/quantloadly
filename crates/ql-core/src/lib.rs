@@ -12,7 +12,8 @@ use ql_anisette::{
     RemoteV3AnisetteProvider,
 };
 use ql_apple::developer::{
-    DeveloperClient, DeveloperTeam, DevelopmentCertificateInfo, generate_development_key,
+    DeveloperClient, DeveloperTeam, DevelopmentCertificateInfo, IssuedCertificate,
+    ProvisioningProfileResult, generate_development_key,
 };
 use ql_apple::gsa::{
     AuthenticatedSession, GrandSlamClient, LoginOutcome, PendingTwoFactor, TwoFactorMethod,
@@ -424,9 +425,7 @@ impl Drop for TempGuard {
 
 /// Inspect an IPA in a private temporary directory without blocking the async reactor.
 pub async fn inspect_ipa(path: PathBuf, ignore: bool) -> Result<PreflightReport, QlError> {
-    tokio::task::spawn_blocking(move || ql_ipa::archive::inspect_ipa(&path, ignore))
-        .await
-        .map_err(join_err)?
+    blocking(move || ql_ipa::archive::inspect_ipa(&path, ignore)).await
 }
 
 fn join_err(e: tokio::task::JoinError) -> QlError {
@@ -435,6 +434,63 @@ fn join_err(e: tokio::task::JoinError) -> QlError {
         format!("worker task failed: {e}"),
         false,
     )
+}
+
+/// Runs file or cryptography work away from the async reactor.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, QlError> + Send + 'static,
+) -> Result<T, QlError> {
+    joined(tokio::task::spawn_blocking(work).await)
+}
+
+fn joined<T>(result: Result<Result<T, QlError>, tokio::task::JoinError>) -> Result<T, QlError> {
+    result.map_err(join_err)?
+}
+
+fn ensure_not_cancelled(cancel: &CancellationToken) -> Result<(), QlError> {
+    if cancel.is_cancelled() {
+        return Err(QlError::new(
+            ErrorCode::JobCancelled,
+            "job cancelled",
+            false,
+        ));
+    }
+    Ok(())
+}
+
+/// Reports a step of a job that is still running.
+fn report_stage(
+    on_progress: &StageCallback,
+    stage: impl Into<String>,
+    percent: u8,
+    message: impl Into<String>,
+) {
+    on_progress(StageProgress {
+        stage: stage.into(),
+        percent,
+        message: message.into(),
+        terminal: false,
+    });
+}
+
+/// Places the device's own percentage of a stage within the whole job.
+fn overall_percent(stage: &str, percent: u8) -> u8 {
+    let share = |of: u16| (u16::from(percent) * of / 100) as u8;
+    let overall = match stage {
+        "uploading" => 72 + share(16),
+        "installing" => 89 + share(10),
+        _ => percent,
+    };
+    overall.min(99)
+}
+
+/// Passes on what the device reports while it receives and installs a signed app.
+fn device_progress(on_progress: &StageCallback) -> ql_device::ProgressCallback {
+    let on_progress = Arc::clone(on_progress);
+    Arc::new(move |progress: InstallProgress| {
+        let percent = overall_percent(&progress.stage, progress.percent);
+        report_stage(&on_progress, progress.stage, percent, progress.message);
+    })
 }
 
 fn sanitize_storage_key(raw: &str) -> String {
@@ -451,13 +507,12 @@ fn sanitize_storage_key(raw: &str) -> String {
 
 fn persist_app_icon(bundle_id: &str, icon_base64: Option<&str>) {
     let Some(b64) = icon_base64 else { return };
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
     let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64) else {
         return;
     };
-    let dir = PathBuf::from(home).join("Library/Application Support/Quantloadly/icons");
+    let Ok(dir) = ql_store::app_support_dir().map(|dir| dir.join("icons")) else {
+        return;
+    };
     if std::fs::create_dir_all(&dir).is_ok() {
         let dest = dir.join(format!("{}.png", sanitize_storage_key(bundle_id)));
         let _ = std::fs::write(dest, bytes);
@@ -564,6 +619,11 @@ fn load_apple_session(
     })
 }
 
+#[cfg(test)]
+use fake_apple::developer_context;
+
+/// Tests use the version in `fake_apple`, which cannot reach Apple or an Anisette server.
+#[cfg(not(test))]
 async fn developer_context(
     store: &StateStore,
     settings: &AppSettings,
@@ -582,11 +642,10 @@ async fn account_developer_context(
 ) -> Result<(HeaderMap, DeveloperClient, String), QlError> {
     let normalized = normalize_apple_id(apple_id);
     let apple_id_owned = normalized.clone();
-    let session = tokio::task::spawn_blocking(move || {
+    let session = blocking(move || {
         load_apple_session(&LocalVaultSecretStore::default_location()?, &apple_id_owned)
     })
-    .await
-    .map_err(join_err)??;
+    .await?;
     let (headers, client) = developer_context(store, settings, session).await?;
     Ok((headers, client, normalized))
 }
@@ -663,11 +722,18 @@ pub async fn revoke_account_certificate(
 
 mod signing;
 use signing::*;
+mod streaming;
+use streaming::run_dynamic_apple_id_install;
 mod install;
-pub use install::run_sideload_job;
 #[cfg(test)]
-use install::{finish_install, run_dynamic_apple_id_install};
+use install::finish_install;
+pub use install::run_sideload_job;
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod apple_id_tests;
+#[cfg(test)]
+mod fake_apple;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

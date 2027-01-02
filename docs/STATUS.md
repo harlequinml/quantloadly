@@ -39,7 +39,7 @@ Sparkle, custom-entitlements and syslog UI, the `quantloadly://` URL scheme, Int
 
 | Command | Coverage |
 | --- | --- |
-| `just test-rust` · `just test-swift` | Rust workspace and Swift desktop, helper and IPC integration tests, including synthetic signing and job recovery |
+| `just test-rust` · `just test-swift` | Rust workspace and Swift desktop, helper and IPC integration tests, including synthetic signing and job recovery. Whole Apple ID installations, updates and refreshes run against a local stand-in for Developer Services and a simulated iPhone |
 | `just fmt-check` · `just clippy` · `just lint-swift` · `just deny` | Formatting, lint, and dependency and license checks. Approved exceptions are recorded in [`deny.toml`](../deny.toml). |
 | `cargo check --manifest-path fuzz/Cargo.toml --bins` | Compilation of the six [fuzz targets](../fuzz/Cargo.toml). Not part of `just ci`. |
 | `just build-app` | arm64 Debug app and nested macOS code signatures |

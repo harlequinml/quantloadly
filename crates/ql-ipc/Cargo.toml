@@ -35,3 +35,5 @@ zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+ql-store = { path = "../ql-store", features = ["test-support"] }
+tempfile = "3"

@@ -35,6 +35,12 @@ uuid.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+apple-codesign.workspace = true
 async-trait.workspace = true
+plist.workspace = true
 proptest.workspace = true
+ql-apple = { path = "../ql-apple", features = ["test-support"] }
+ql-sign = { path = "../ql-sign", features = ["test-support"] }
+ql-store = { path = "../ql-store", features = ["test-support"] }
+rcgen.workspace = true
 rusqlite.workspace = true

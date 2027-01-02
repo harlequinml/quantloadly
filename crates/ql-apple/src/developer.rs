@@ -117,6 +117,9 @@ pub struct DeveloperClient {
     http: reqwest::Client,
     profile: ProtocolProfile,
     session: AuthenticatedSession,
+    /// Replaces Apple's address in tests. Release builds have no such field.
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    loopback: Option<String>,
 }
 
 impl DeveloperClient {
@@ -136,37 +139,54 @@ impl DeveloperClient {
             http,
             profile,
             session,
+            #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+            loopback: None,
         })
     }
 
-    pub(crate) async fn send_qh65b2(
-        &self,
-        endpoint: &str,
-        extra_body: Dictionary,
-        anisette_headers: &HeaderMap,
-    ) -> Result<Dictionary, QlError> {
+    /// A client that can only talk to a fake Developer Services server on this Mac.
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    pub fn for_loopback(session: AuthenticatedSession, port: u16) -> Result<Self, QlError> {
+        let http = apple_http_builder()
+            .https_only(false)
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(certificate_error)?;
+        Ok(Self {
+            http,
+            profile: ProtocolProfile::compiled_default()?,
+            session,
+            loopback: Some(format!("http://127.0.0.1:{port}")),
+        })
+    }
+
+    fn endpoint_url(&self, endpoint: &str) -> Result<String, QlError> {
+        #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+        if let Some(services) = &self.loopback {
+            return Ok(service_url(services, endpoint));
+        }
         let url = service_url(SERVICES, endpoint);
-        let _ = validate_apple_url(&url)?;
-        self.send_qh65b2_at(&url, endpoint, extra_body, anisette_headers)
-            .await
+        validate_apple_url(&url)?;
+        Ok(url)
     }
 
     /// Sends a request. One that changes nothing is sent once more if its answer got lost.
-    async fn send_qh65b2_at(
+    pub(crate) async fn send_qh65b2(
         &self,
-        url: &str,
         endpoint: &str,
         body: Dictionary,
         anisette_headers: &HeaderMap,
     ) -> Result<Dictionary, QlError> {
+        let url = self.endpoint_url(endpoint)?;
         let first = self
-            .send_once_at(url, endpoint, body.clone(), anisette_headers)
+            .send_once_at(&url, endpoint, body.clone(), anisette_headers)
             .await;
         match first {
             Err(error) if answer_lost(&error) && changes_nothing(endpoint) => {
                 warn!(%error, "no answer from Developer Services; asking once more");
                 tokio::time::sleep(RETRY_PAUSE).await;
-                self.send_once_at(url, endpoint, body, anisette_headers)
+                self.send_once_at(&url, endpoint, body, anisette_headers)
                     .await
             }
             other => other,
@@ -508,7 +528,6 @@ impl DeveloperClient {
     /// is checked before the one further try: a free account has only ten App IDs a week.
     async fn add_app_id(
         &self,
-        services: &str,
         request: Dictionary,
         bundle_id: &str,
         remaining: Option<i64>,
@@ -516,10 +535,7 @@ impl DeveloperClient {
     ) -> Result<(String, Option<i64>), QlError> {
         const ADD: &str = "ios/addAppId";
         const LIST: &str = "ios/listAppIds";
-        let url = service_url(services, ADD);
-        let mut added = self
-            .send_qh65b2_at(&url, ADD, request.clone(), anisette)
-            .await;
+        let mut added = self.send_qh65b2(ADD, request.clone(), anisette).await;
         if let Err(error) = &added
             && answer_lost(error)
         {
@@ -529,16 +545,13 @@ impl DeveloperClient {
             if let Some(id) = request.get("teamId") {
                 team.insert("teamId".to_owned(), id.clone());
             }
-            let Ok(list) = self
-                .send_qh65b2_at(&service_url(services, LIST), LIST, team, anisette)
-                .await
-            else {
+            let Ok(list) = self.send_qh65b2(LIST, team, anisette).await else {
                 return Err(error.clone());
             };
             if let Some(id) = registered_id(&list, bundle_id)? {
                 return Ok((id, quota_after_add(remaining, &list)));
             }
-            added = self.send_qh65b2_at(&url, ADD, request, anisette).await;
+            added = self.send_qh65b2(ADD, request, anisette).await;
         }
         let added = added?;
         let id = added
@@ -599,7 +612,7 @@ impl DeveloperClient {
                     }),
                 );
                 let (id, remaining) = self
-                    .add_app_id(SERVICES, add_req, bundle_id, remaining_app_ids, anisette)
+                    .add_app_id(add_req, bundle_id, remaining_app_ids, anisette)
                     .await?;
                 remaining_app_ids = remaining;
                 id
@@ -1095,6 +1108,32 @@ mod tests {
         assert!(teams[2].is_paid);
     }
 
+    fn loopback_client(port: u16) -> DeveloperClient {
+        let session = AuthenticatedSession {
+            apple_id: "test@example.com".to_owned(),
+            adsid: "adsid".to_owned(),
+            gs_idms_token: "gs".to_owned(),
+            xcode_token: "xcode".to_owned(),
+            client_info: "ci".to_owned(),
+            user_agent: "ua".to_owned(),
+        };
+        DeveloperClient::for_loopback(session, port).unwrap()
+    }
+
+    /// The real client may only ever ask Apple.
+    #[test]
+    fn requests_go_to_apple_unless_a_test_says_otherwise() {
+        let local = loopback_client(9);
+        let real = DeveloperClient::new(local.session.clone()).unwrap();
+        for (client, start) in [
+            (real, "https://developerservices2.apple.com/"),
+            (local, "http://127.0.0.1:9/"),
+        ] {
+            let url = client.endpoint_url("ios/listDevices").unwrap();
+            assert!(url.starts_with(start), "{url}");
+        }
+    }
+
     #[tokio::test]
     async fn rate_limits_and_server_faults_are_retryable() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1107,7 +1146,7 @@ mod tests {
             (400, false),
         ];
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             for (status, _) in cases {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -1129,27 +1168,10 @@ mod tests {
                     .unwrap();
             }
         });
-        let client = DeveloperClient {
-            http: apple_http_builder()
-                .https_only(false)
-                .no_proxy()
-                .retry(reqwest::retry::never())
-                .build()
-                .unwrap(),
-            profile: ProtocolProfile::compiled_default().unwrap(),
-            session: AuthenticatedSession {
-                apple_id: "test@example.com".to_owned(),
-                adsid: "adsid".to_owned(),
-                gs_idms_token: "gs".to_owned(),
-                xcode_token: "xcode".to_owned(),
-                client_info: "ci".to_owned(),
-                user_agent: "ua".to_owned(),
-            },
-        };
-        let url = format!("http://{addr}/listTeams");
+        let client = loopback_client(port);
         for (status, retryable) in cases {
             let error = client
-                .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+                .send_qh65b2("listTeams", Dictionary::new(), &HeaderMap::new())
                 .await
                 .unwrap_err();
             assert_eq!(error.code, ErrorCode::AppleGrandSlamUnavailable);
@@ -1163,7 +1185,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             for attempt in 0..2 {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -1212,26 +1234,9 @@ mod tests {
                 .unwrap();
         });
 
-        let client = DeveloperClient {
-            http: apple_http_builder()
-                .https_only(false)
-                .no_proxy()
-                .retry(reqwest::retry::never())
-                .build()
-                .unwrap(),
-            profile: ProtocolProfile::compiled_default().unwrap(),
-            session: AuthenticatedSession {
-                apple_id: "test@example.com".to_owned(),
-                adsid: "adsid".to_owned(),
-                gs_idms_token: "gs".to_owned(),
-                xcode_token: "xcode".to_owned(),
-                client_info: "ci".to_owned(),
-                user_agent: "ua".to_owned(),
-            },
-        };
-        let url = format!("http://{addr}/listTeams");
+        let client = loopback_client(port);
         let ok = client
-            .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+            .send_qh65b2("listTeams", Dictionary::new(), &HeaderMap::new())
             .await
             .unwrap();
         assert_eq!(
@@ -1240,7 +1245,7 @@ mod tests {
         );
 
         let err = client
-            .send_qh65b2_at(&url, "listTeams", Dictionary::new(), &HeaderMap::new())
+            .send_qh65b2("listTeams", Dictionary::new(), &HeaderMap::new())
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::AppleEdgeRejected);
@@ -1252,7 +1257,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             let mut captured_bodies = Vec::new();
             for idx in 0..2 {
@@ -1295,27 +1300,10 @@ mod tests {
             captured_bodies
         });
 
-        let client = DeveloperClient {
-            http: apple_http_builder()
-                .https_only(false)
-                .no_proxy()
-                .retry(reqwest::retry::never())
-                .build()
-                .unwrap(),
-            profile: ProtocolProfile::compiled_default().unwrap(),
-            session: AuthenticatedSession {
-                apple_id: "test@example.com".to_owned(),
-                adsid: "adsid".to_owned(),
-                gs_idms_token: "gs".to_owned(),
-                xcode_token: "xcode".to_owned(),
-                client_info: "ci".to_owned(),
-                user_agent: "ua".to_owned(),
-            },
-        };
+        let client = loopback_client(port);
 
         let list_resp = client
-            .send_qh65b2_at(
-                &format!("http://{addr}/listAllDevelopmentCerts"),
+            .send_qh65b2(
                 "ios/listAllDevelopmentCerts",
                 {
                     let mut d = Dictionary::new();
@@ -1333,8 +1321,7 @@ mod tests {
         assert_eq!(certs[0].certificate_id.as_deref(), Some("CERTID1"));
 
         client
-            .send_qh65b2_at(
-                &format!("http://{addr}/revokeDevelopmentCert"),
+            .send_qh65b2(
                 "ios/revokeDevelopmentCert",
                 {
                     let mut d = Dictionary::new();
@@ -1361,15 +1348,11 @@ mod tests {
     /// Answers each connection with the next body, or closes it without an answer.
     async fn developer_fixture(
         answers: Vec<Option<&'static str>>,
-    ) -> (
-        DeveloperClient,
-        String,
-        tokio::task::JoinHandle<Vec<String>>,
-    ) {
+    ) -> (DeveloperClient, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let services = format!("http://{}", listener.local_addr().unwrap());
+        let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             let mut asked = Vec::new();
             for answer in answers {
@@ -1404,24 +1387,8 @@ mod tests {
             }
             asked
         });
-        let client = DeveloperClient {
-            http: apple_http_builder()
-                .https_only(false)
-                .no_proxy()
-                .retry(reqwest::retry::never())
-                .build()
-                .unwrap(),
-            profile: ProtocolProfile::compiled_default().unwrap(),
-            session: AuthenticatedSession {
-                apple_id: "test@example.com".to_owned(),
-                adsid: "adsid".to_owned(),
-                gs_idms_token: "gs".to_owned(),
-                xcode_token: "xcode".to_owned(),
-                client_info: "ci".to_owned(),
-                user_agent: "ua".to_owned(),
-            },
-        };
-        (client, services, server)
+        let client = loopback_client(port);
+        (client, server)
     }
 
     #[tokio::test]
@@ -1454,10 +1421,9 @@ mod tests {
             ),
         ];
         for (answers, expected, asked) in cases {
-            let (client, services, server) = developer_fixture(answers).await;
+            let (client, server) = developer_fixture(answers).await;
             let result = client
                 .add_app_id(
-                    &services,
                     Dictionary::new(),
                     "com.example.app",
                     Some(10),
@@ -1485,10 +1451,9 @@ mod tests {
             ("ios/submitDevelopmentCSR", 1),
             ("ios/revokeDevelopmentCert", 1),
         ] {
-            let (client, services, server) = developer_fixture(vec![None; asked]).await;
-            let url = service_url(&services, endpoint);
+            let (client, server) = developer_fixture(vec![None; asked]).await;
             let error = client
-                .send_qh65b2_at(&url, endpoint, Dictionary::new(), &HeaderMap::new())
+                .send_qh65b2(endpoint, Dictionary::new(), &HeaderMap::new())
                 .await
                 .unwrap_err();
             assert!(answer_lost(&error), "{error:?}");

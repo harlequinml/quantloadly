@@ -1,7 +1,132 @@
 //! Progress delivery and reconnectable job results.
 
+use super::dispatch::{Answer, INVALID_PARAMS, JOB, OrRefuse, Refusal, required_text, text};
 use super::*;
 use ql_core::{StageCallback, StageProgress};
+
+pub(super) async fn start(
+    params: Value,
+    state: &Arc<ServerState>,
+    tx: mpsc::Sender<String>,
+) -> Answer {
+    let job_id = request_id(&params).or_refuse(INVALID_PARAMS)?;
+    let started = json!({ "job_id": job_id });
+    let store = Arc::clone(&state.store);
+    let known_id = job_id.clone();
+    if matches!(
+        run_blocking(move || store.job_status::<JobStatus>(&known_id)).await,
+        Ok(Some(_))
+    ) {
+        return Ok(started);
+    }
+    let request: ql_core::JobRequest = serde_json::from_value(params)
+        .map_err(|e| Refusal::invalid(format!("invalid job.start params: {e}")))?;
+    request.validate().or_refuse(INVALID_PARAMS)?;
+    let Some((guard, cancel)) = state.register_tracked_job(&job_id).await.or_refuse(JOB)? else {
+        return Ok(started);
+    };
+
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let _guard = guard;
+        let device = ql_device::IdeviceService::new();
+        let (progress, callback) = JobProgress::new(
+            &job_id,
+            &tx,
+            Some(state.store.clone()),
+            !request.install_on_local_mac,
+        );
+        let result =
+            ql_core::run_sideload_job(request, &state.store, &device, callback, cancel).await;
+        progress.finish(result.map(|_| ())).await;
+    });
+    Ok(started)
+}
+
+pub(super) async fn status(params: &Value, state: &Arc<ServerState>) -> Answer {
+    let job_id = text(params, "job_id")
+        .ok_or_else(|| Refusal::invalid("missing job_id"))?
+        .to_owned();
+    let state = Arc::clone(state);
+    run_blocking(move || {
+        let status = state.store.job_status::<JobStatus>(&job_id)?;
+        Ok(status.map(|status| {
+            let active = state.lock_jobs().contains_key(&job_id);
+            status.response(&job_id, active)
+        }))
+    })
+    .await
+    .or_refuse(JOB)?
+    .ok_or_else(|| Refusal::new(JOB, "The job has no saved status", ErrorCode::JobNotFound))
+}
+
+pub(super) fn cancel(params: &Value, state: &ServerState) -> Answer {
+    let job_id = required_text(params, "job_id")?;
+    match state.lock_jobs().get(job_id) {
+        Some(job) => job.cancel(),
+        None => {
+            return Err(Refusal::new(
+                -32004,
+                "job not found",
+                ErrorCode::JobNotFound,
+            ));
+        }
+    }
+    Ok(json!({ "cancelled": true, "job_id": job_id }))
+}
+
+/// A job that only counts, for tests of progress and cancellation.
+#[cfg(any(test, all(debug_assertions, feature = "test-rpc")))]
+pub(super) fn start_demo(
+    params: &Value,
+    state: &Arc<ServerState>,
+    tx: mpsc::Sender<String>,
+) -> Answer {
+    let number = |key, default| params.get(key).and_then(Value::as_u64).unwrap_or(default);
+    let steps = number("steps", 5).min(100);
+    let step_delay = Duration::from_millis(number("step_delay_ms", 20).min(2_000));
+    let job_id = Uuid::new_v4().to_string();
+    let cancel = state.register_job(&job_id).or_refuse(JOB)?;
+    let started = json!({ "job_id": job_id });
+    let guard = JobSlotGuard::new(Arc::clone(state), job_id.clone());
+    tokio::spawn(async move {
+        let _guard = guard;
+        let notification = |stage: &str, percent: u64, message: String, terminal: bool| {
+            json!({
+                "jsonrpc": "2.0",
+                "method": "job.progress",
+                "params": {
+                    "job_id": job_id,
+                    "stage": stage,
+                    "percent": percent,
+                    "message": message,
+                    "terminal": terminal,
+                },
+            })
+            .to_string()
+        };
+        for step in 1..=steps {
+            tokio::select! {
+                () = tx.closed() => break,
+                () = cancel.cancelled() => {
+                    let message = "job cancelled by client".to_owned();
+                    let _ = tx.send(notification("cancelled", 0, message, true)).await;
+                    break;
+                }
+                () = tokio::time::sleep(step_delay) => {
+                    let terminal = step == steps;
+                    let stage = if terminal { "completed" } else { "running" };
+                    let message = format!("step {step}/{steps}");
+                    let percent = step * 100 / steps;
+                    if tx.send(notification(stage, percent, message, terminal)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Ok(started)
+}
 
 pub(super) fn request_id(params: &Value) -> Result<String, QlError> {
     match params.get("client_job_id") {
