@@ -36,6 +36,8 @@ On 2027-01-02 the 1.2.7 build on the same Mac (macOS 27.3 arm64) completed a liv
 2. Lock the device or turn off its network during a scheduled refresh. The notification must give the reason. The retries of the next hours must not repeat it, and a later success must be announced.
 3. Turn off **Background refresh results** and repeat. No notification may appear. Repeat with notifications denied in System Settings: refreshes must go on.
 4. Turn on Privacy Mode. The notification must show only the number of apps.
+5. On an account that has never answered the request, open **Settings → Permissions** and choose **Request**. The system prompt must appear. Refuse it: the tab must say **Not allowed**, and its button must open the page of Quantloadly in System Settings. Allow it there and return: the tab must say **Allowed**. Repeat with the helper stopped.
+6. On such an account, open a version that has an update to offer. Only the offer may appear. After the update the request for notifications must appear.
 
 ## Update acceptance
 
@@ -62,8 +64,9 @@ launchctl print gui/$(id -u)/com.quantloadly.app.agent | grep -E 'exit timeout|s
 4. Remove the services in Settings, install the update and open it. The services must stay removed. Repeat with the items turned off in System Settings → General → Login Items.
 5. With an older copy in `/Applications`, open the new version from the disk image. The services must keep pointing to `/Applications`.
 6. Upgrade an installation of 1.0.1 that has a managed app. Check that `state.db.schema2-*.bak` appears, the app list and Auto-Refresh settings survive, and the next refresh keeps the same Bundle ID, extension IDs and team. Restore the backup as in [Restore the database](usage.md#restore-the-database) and open it with 1.0.1.
-7. With a newer release on GitHub, open the app. The offer must appear once. Choose **Later**, open the app again and choose **Update**. The new version must open by itself and keep accounts, apps and the background services. Repeat with an app installed from the PKG: the disk image must open in Finder instead.
-8. Open the app without a network connection. No error may appear. **Check for Updates…** must show the reason.
+7. After the second launch of 1.2.10, install an IPA from Downloads on an iPhone through the socket agent. macOS must not ask for access to the folder. Repeat, quit the app during the installation and open it again: the result must appear. Export an IPA to Downloads in the same way. Choose **Unregister** and check that the app still lists devices.
+8. With a newer release on GitHub, open the app. The offer must appear once. Choose **Later**, open the app again and choose **Update**. The new version must open by itself and keep accounts, apps and the background services. Repeat with an app installed from the PKG: the disk image must open in Finder instead.
+9. Open the app without a network connection. No error may appear. **Check for Updates…** must show the reason.
 
 ## Signing, installation and interface details
 

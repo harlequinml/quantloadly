@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [1.2.10] - 2027-01-02
+
+### Added
+
+- **Settings → Permissions** shows in one place what macOS has to allow: notifications and background activity, and the local network if a custom Anisette server is used. **Request** shows the system prompt. After a refusal a button opens the right page of System Settings.
+
+### Fixed
+
+- The app connects to its background service again. It refused the connection, because macOS opens the socket of the service as root, and started its own process instead. An installation now goes on when you quit the app, and its result appears when you open it again. This starts with the second launch after the update.
+- The app hands the background service copies of the files you choose, so macOS does not ask for access to Downloads, Desktop or Documents. An exported IPA is moved to the place you chose.
+- Removing the background services while the app is open leaves the app working. They cannot be removed during an installation or a sign-in.
+- The first request for notifications no longer appears together with the offer of an update. Replacing the app could close the unanswered request, and macOS then blocked the notifications without a hint in the app.
+
 ## [1.2.9] - 2027-01-02
 
 Version 1.2.8 was a local test build and was not published.
@@ -215,6 +228,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.10]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.10
 [1.2.9]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.9
 [1.2.7]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.7
 [1.2.6]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.6

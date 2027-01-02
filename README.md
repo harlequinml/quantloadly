@@ -115,7 +115,7 @@ An experimental **Local Mac** mode also runs compatible iOS apps on the Mac itse
 
 ## Current release
 
-Version `1.2.9` tells you how each background refresh ended and installs newer versions of Quantloadly by itself when you agree. Read the [release notes](docs/release-notes/v1.2.9.md), or get the DMG, PKG, and source code from [Releases](https://github.com/harlequinml/quantloadly/releases).
+Version `1.2.10` shows in one place what macOS has to allow, and an installation goes on when you quit the app. Read the [release notes](docs/release-notes/v1.2.10.md), or get the DMG, PKG, and source code from [Releases](https://github.com/harlequinml/quantloadly/releases).
 
 The [implementation status](docs/STATUS.md) records what has been tested, on which system, and what still needs a manual check.
 

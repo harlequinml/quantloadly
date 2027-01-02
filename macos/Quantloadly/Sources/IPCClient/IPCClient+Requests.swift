@@ -26,6 +26,11 @@ extension IPCClient {
         return try JSONDecoder().decode(PreflightResponse.self, from: raw).result
     }
 
+    public func cancelJob(id jobId: String) async throws -> Bool {
+        let raw = try await sendRawRequest(method: "job.cancel", params: ["job_id": jobId])
+        return try JSONDecoder().decode(CancelJobResponse.self, from: raw).result.cancelled
+    }
+
     public func getSettings() async throws -> AppSettingsDTO {
         let raw = try await sendRawRequest(method: "settings.get", params: [:])
         return try JSONDecoder().decode(SettingsResponse.self, from: raw).result

@@ -36,7 +36,7 @@ extension AppViewModel {
     }
 
     /// The notice for a finished job. `nil` for a job the user has just cancelled.
-    func finishedNotice(for note: JobProgressNotification) -> FinishedJob? {
+    func finishedNotice(for note: JobProgressNotification, export: URL? = nil) -> FinishedJob? {
         if let summary = QLStageText.refreshSummary(in: note.message) {
             return FinishedJob(
                 title: String(localized: "Auto-Refresh"), message: summary,
@@ -46,6 +46,9 @@ extension AppViewModel {
         let completed = note.stage == "completed"
         if completed, let submittedOutcome { return submittedOutcome }
         guard recoveryJobId != nil else { return nil }
+        if let export {
+            return FinishedJob(title: String(localized: "Previous job"), message: export.path, file: export)
+        }
         return FinishedJob(
             title: String(localized: "Previous job"),
             message: QLStageText.describeOutcome(stage: note.stage, detail: note.message),

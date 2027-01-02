@@ -152,8 +152,9 @@ public final class AppViewModel {
     var notificationTask: Task<Void, Never>?
     var recoveryTask: Task<Void, Never>?
     var submittedJobId: String?
+    /// The job whose export is being moved to the place the user chose.
+    var deliveringJobId: String?
     let pendingJobFile: URL
-    private var usesStdio = false
     private var hasBootstrapped: Bool = false
     var knownDeviceNames: [String: String] = UserDefaults.standard
         .dictionary(forKey: "ql.knownDeviceNames") as? [String: String] ?? [:]
@@ -163,7 +164,7 @@ public final class AppViewModel {
     }
 
     var shouldConfirmQuit: Bool {
-        usesStdio && (activeJobId != nil || submittedJobId != nil)
+        client?.ownsDaemon == true && (activeJobId != nil || submittedJobId != nil)
     }
 
     var isJobBusy: Bool { jobStartID != nil || activeJobId != nil || recoveryJobId != nil }
@@ -188,12 +189,11 @@ public final class AppViewModel {
             .path
         if let launchdSocket = Self.resolveLaunchdSocketPath(),
            FileManager.default.fileExists(atPath: launchdSocket) {
-            self.client = IPCClient(mode: .unixSocket(path: launchdSocket))
+            self.client = IPCClient(mode: .unixSocket(path: launchdSocket), fallbackExecutable: daemonBin)
         } else if FileManager.default.fileExists(atPath: sockPath) {
-            self.client = IPCClient(mode: .unixSocket(path: sockPath))
+            self.client = IPCClient(mode: .unixSocket(path: sockPath), fallbackExecutable: daemonBin)
         } else {
             self.client = IPCClient(mode: .stdio(executablePath: daemonBin))
-            usesStdio = true
         }
     }
 
@@ -209,7 +209,6 @@ public final class AppViewModel {
             do {
                 let hello = try await client.hello()
                 supportsDeviceWatch = hello.supportsInstallIdentity == true
-                usesStdio = hello.transport == "stdio"
                 // After an update the previous daemon may still be running. Keep it only
                 // while it may own a job that this launch has to recover.
                 let outdated = savedJobID() == nil
@@ -239,20 +238,21 @@ public final class AppViewModel {
             }
             hasBootstrapped = true
         }
-        if firstLaunch, let id = savedJobID() {
-            markJobForRecovery(id)
-        }
+        if firstLaunch { findUnfinishedJob() }
         await refreshAll()
         if firstLaunch, recoveryJobId != nil {
             reconnectToJob()
         }
     }
 
+    private func findUnfinishedJob() {
+        if let id = savedJobID() { markJobForRecovery(id) } else { agentFiles.removeAll() }
+    }
+
     private func connectBundledDaemon() async throws {
         let fallback = IPCClient(mode: .stdio(executablePath: daemonBin))
         supportsDeviceWatch = try await fallback.hello().supportsInstallIdentity == true
         self.client = fallback
-        usesStdio = true
     }
 
     public func shutdown() {

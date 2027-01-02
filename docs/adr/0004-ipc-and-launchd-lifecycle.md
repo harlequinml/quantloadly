@@ -19,6 +19,8 @@ macOS keeps the launchd settings that a service had when it was registered. `SMA
 - Unregistering stops the service. The socket agent is renewed before the GUI connects to it, unless a saved job may still run in its daemon. For the rest of that session the GUI uses its stdio child, because launchd creates a new socket. The helper is renewed after its refresh has ended.
 - Services that the user removed in Settings or turned off in System Settings stay off. A copy of the app on a read-only volume, such as the disk image, does not renew services.
 
+Since 1.2.10 the GUI accepts root as the peer of the socket. `getpeereid` names the process that created a listening socket, which is launchd. Earlier versions expected the user and always used the stdio child. The GUI also gives the service copies of the chosen files, see [Permissions](../architecture.md#permissions).
+
 ## Context
 `Quantloadly.app` (Swift 6 + SwiftUI) and `quantloadlyd` (Rust) must communicate without UniFFI Swift 6 concurrency conflicts, avoid dual SQLite ownership, and consume **0 MB RAM / 0% CPU** when idle.
 

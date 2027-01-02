@@ -10,7 +10,7 @@
 | `quantloadlyd` | Rust daemon and CLI. Owns the SQLite database and the vault, talks to Apple and to devices, signs and installs IPAs. | Started by launchd on the first socket connection; exits when idle. Without a registered agent, the GUI starts it over stdio. |
 | `QuantloadlyDaemon.app` | Login-item helper inside the app bundle. Checks Auto-Refresh state and asks the daemon to refresh due apps. | From login while Auto-Refresh is registered; independent of the GUI |
 
-The GUI reaches the daemon through a per-user Unix socket (`0600`, peer UID checked). The helper runs `quantloadlyd` commands. After an update the app registers both services again, because macOS keeps the launchd settings that they were registered with. See [ADR 0004](adr/0004-ipc-and-launchd-lifecycle.md).
+The GUI reaches the daemon through a per-user Unix socket (`0600`; the peer must be the same user, or root for the socket that launchd opens). The helper runs `quantloadlyd` commands. After an update the app registers both services again, because macOS keeps the launchd settings that they were registered with. See [ADR 0004](adr/0004-ipc-and-launchd-lifecycle.md).
 
 ## Local data
 
@@ -21,7 +21,14 @@ Everything lives in `~/Library/Application Support/Quantloadly` (mode `0700`).
 | `state.db` (SQLite, WAL, schema 3) | Accounts without secrets, managed apps, signed identifiers, extension mappings, install journal, refresh retries, job state, settings and the imported protocol profile |
 | `state.db.schema<N>-<time>.bak` | Checked copy written before a schema upgrade; the three newest are kept |
 | `vault.enc`, `.vault_key*` | Apple session material and development keys, AES-256-GCM. The key is derived from the Mac's `IOPlatformUUID` and a stored salt. |
+| `gui-files` | Copies of the files for a running job or inspection, and an export that is not finished. Removed when the job ends. |
 | Managed inputs | Copies of the IPA, tweaks and edit recipe for each app with Auto-Refresh, so a refresh repeats the original build |
+
+## Permissions
+
+macOS grants notifications to the helper, and only the helper can ask for them or read the answer. The app and the helper exchange four distributed notifications, defined in `Sources/IPCClient/NotificationAccess.swift`: `query`, `request`, `invite` and `report`. Any process of the user can send them, so they carry only the state. `invite` allows the first prompt. The app sends it only when it has no update to offer, because replacing the app ends the helper, and macOS then appears to take an unanswered prompt for a refusal.
+
+macOS lets the app open a file that the user chose, and a child process may open it too. The background service is a program of its own and would need separate access to Downloads, Desktop and Documents, asked for again after each update because of the ad-hoc signature. The app therefore copies the chosen files to `gui-files` first (`AppViewModel+AgentFiles.swift`). On one APFS volume the copies take no extra space. The service writes an export there as well, and the app moves it to the chosen place, if necessary at its next launch.
 
 ## Updating the app
 

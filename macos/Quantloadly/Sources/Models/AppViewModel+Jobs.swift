@@ -36,7 +36,7 @@ extension AppViewModel {
         ]
     }
 
-    private func buildJobParams(ipaPath: String, exportPath: String?, jobID: String) -> [String: Any] {
+    func buildJobParams(ipaPath: String, exportPath: String?, jobID: String) -> [String: Any] {
         let selectedDevice = devices.first { $0.udid == selectedDeviceUDID }
         let isLocalMac = selectedDevice?.connection == "local_mac"
 
@@ -101,10 +101,11 @@ extension AppViewModel {
         let params = buildJobParams(ipaPath: ipaPath, exportPath: exportPath, jobID: requestedJobID)
         let paramsData: Data
         do {
-            paramsData = try JSONSerialization.data(withJSONObject: params)
+            paramsData = try JSONSerialization.data(withJSONObject: await handOverFiles(params, jobID: requestedJobID))
         } catch {
+            agentFiles.remove(requestedJobID)
             self.errorBanner = error.localizedDescription
-            appendLog("Job parameters could not be encoded: \(error.localizedDescription)")
+            appendLog("The job could not be prepared: \(error.localizedDescription)")
             return
         }
         submittedOutcome = expectedOutcome(exportPath: exportPath)
@@ -289,6 +290,7 @@ extension AppViewModel {
             default: break
             }
         }
+        if let submittedJobId { agentFiles.remove(submittedJobId) }
         clearSavedJob()
         errorBanner = error.localizedDescription
         appendLog("Job request failed: \(error.localizedDescription)")
@@ -321,6 +323,7 @@ extension AppViewModel {
                     }
                 }
             } catch IPCClientError.remoteFailure(_, let details) where details.code == "JOB_NOT_FOUND" {
+                agentFiles.remove(id)
                 clearSavedJob()
                 recoveryJobId = nil
                 canCheckInstallation = true
@@ -347,8 +350,19 @@ extension AppViewModel {
         progressStage = note.stage
         progressPercent = note.percent
         progressMessage = note.message
+        guard deliveringJobId != note.jobId else { return }
         appendLog("[\(note.stage)] \(note.percent)% — \(note.message)")
         guard note.terminal else { return }
+        let files = agentFiles
+        guard note.stage == "completed", let destination = files.exportDestination(for: note.jobId) else {
+            Task.detached(priority: .utility) { files.remove(note.jobId) }
+            finish(note)
+            return
+        }
+        deliver(note, to: destination)
+    }
+
+    func finish(_ note: JobProgressNotification, export: URL? = nil) {
         if note.stage != "failed" { clearSavedJob() }
         if note.stage == "failed" {
             // Retain the job ID until the notice is dismissed or another job is submitted.
@@ -359,7 +373,7 @@ extension AppViewModel {
             errorBanner = QLStageText.describeOutcome(stage: note.stage, detail: note.message)
         } else {
             errorBanner = nil
-            finishedJob = finishedNotice(for: note)
+            finishedJob = finishedNotice(for: note, export: export)
         }
         canCheckInstallation = ["outcome_unknown", "interrupted"].contains(note.stage)
         submittedJobId = nil

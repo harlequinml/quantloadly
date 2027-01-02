@@ -137,14 +137,21 @@ struct QuantloadlyApp: App {
     @Environment(\.openWindow) private var openWindow
     @State private var vm = AppViewModel()
     @State private var updates = UpdateModel()
+    @State private var permissions = PermissionsModel()
 
     var body: some Scene {
         Window("Quantloadly", id: "main") {
             MainView(vm: vm)
                 .environment(updates)
+                .environment(permissions)
                 .task {
+                    permissions.start()
                     updates.isJobRunning = { [vm] in vm.isUpdateUnsafe }
-                    if await updates.checkAtLaunch() { openWindow(id: UpdateView.windowID) }
+                    if await updates.checkAtLaunch() {
+                        openWindow(id: UpdateView.windowID)
+                    } else {
+                        permissions.allowFirstPrompt()
+                    }
                 }
                 .onAppear {
                     appDelegate.onWillTerminate = { [vm] in
@@ -171,6 +178,7 @@ struct QuantloadlyApp: App {
         Settings {
             SettingsView(vm: vm)
                 .environment(updates)
+                .environment(permissions)
         }
     }
 

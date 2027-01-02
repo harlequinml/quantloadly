@@ -113,10 +113,10 @@ extension AppViewModel {
         errorBanner = nil
         finishedJob = nil
         do {
-            var report = try await client.inspectIPA(
-                path: url.path,
-                ignorePreflight: settings.ignorePreflightErrors
-            )
+            let ignoresErrors = settings.ignorePreflightErrors
+            var report = try await inspectReadable(url.path) {
+                try await client.inspectIPA(path: $0, ignorePreflight: ignoresErrors)
+            }
             guard inspectionID == requestID else { return }
             if let app {
                 guard report.bundleId == (app.originalBundleId ?? app.signedBundleId) else {

@@ -32,11 +32,23 @@ Enable **Settings → Auto-Refresh → Enable Auto-Refresh** and keep refresh en
 
 Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks every five minutes while enabled and requires a reachable device.
 
-A notification tells how each background refresh ended, with the reason if an app was not refreshed. macOS asks once whether Quantloadly may send notifications. To change the answer, open **System Settings → Notifications → Quantloadly**. Attempts that fail for the same reason are announced once a day. Turn the results off with **Background refresh results**. **Expiry and action alerts** are separate and off by default.
+A notification tells how each background refresh ended, with the reason if an app was not refreshed. macOS asks once whether Quantloadly may send notifications. Attempts that fail for the same reason are announced once a day. Turn the results off with **Background refresh results**. **Expiry and action alerts** are separate and off by default.
 
 If an error stops one app, fix the cause shown under it and choose **Try again**. Turning Auto-Refresh for the app off and on has the same effect. Both use the saved IPA.
 
 Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Use **Refresh all** for a manual attempt.
+
+## Permissions
+
+**Settings → Permissions** lists what macOS has to allow.
+
+| Permission | What it is for |
+| --- | --- |
+| Notifications | The results of background refreshes and the optional alerts. Refreshes work without it. |
+| Background activity | Refreshes while the window is closed and after a restart. macOS lists it under **Login Items**. |
+| Local network | Shown only with **Allow custom local Anisette**. macOS does not tell apps whether it is allowed. iPhone and iPad over Wi-Fi do not need it. |
+
+**Request** shows the prompt of macOS. It appears only once. After a refusal the button opens the page of System Settings where you can allow it.
 
 ## Update Quantloadly
 

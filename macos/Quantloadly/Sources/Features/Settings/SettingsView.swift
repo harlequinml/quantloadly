@@ -5,9 +5,10 @@ import UniformTypeIdentifiers
 public struct SettingsView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(UpdateModel.self) var updates: UpdateModel?
+    @Environment(PermissionsModel.self) var permissions: PermissionsModel?
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
-    private enum Category: Hashable { case signing, refresh, services }
+    private enum Category: Hashable { case signing, refresh, services, permissions }
     @State private var category: Category = .signing
     @State var helperRunning = false
     @State var agentStatus = LaunchAgentManager.currentStatus()
@@ -59,6 +60,7 @@ public struct SettingsView: View {
                 Text("Signing").tag(Category.signing)
                 Text("Auto-Refresh").tag(Category.refresh)
                 Text("Services").tag(Category.services)
+                Text("Permissions").tag(Category.permissions)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
@@ -81,6 +83,8 @@ public struct SettingsView: View {
                         if let url = URL(string: "https://github.com/harlequinml/quantloadly/releases") {
                             Link("View releases on GitHub", destination: url)
                         }
+                    case .permissions:
+                        permissionsSection
                     }
                 }
             }
@@ -116,6 +120,7 @@ public struct SettingsView: View {
     }
 
     func refreshAgentStatus() {
+        permissions?.refresh()
         helperRunning = !DaemonLauncher.running.isEmpty
         agentStatus = LaunchAgentManager.currentStatus()
         helperStatus = LaunchAgentManager.helperStatus()
@@ -212,7 +217,8 @@ public struct SettingsView: View {
                     Button("Unregister") {
                         updateLaunchAgents(register: false)
                     }
-                    .disabled(isUpdatingAgent)
+                    // The service stops at once, also during an installation or a sign-in.
+                    .disabled(isUpdatingAgent || vm.isUpdateUnsafe)
                 }
             }
         }

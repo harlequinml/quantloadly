@@ -254,7 +254,9 @@ extension SettingsView {
                 QLSettingsDivider()
                 QLSettingsRow(
                     String(localized: "Background refresh results"),
-                    subtitle: String(localized: "Show a notification when a background refresh succeeds or fails")
+                    subtitle: vm.settings.refreshResultsEnabled && permissions?.notifications == .denied
+                        ? String(localized: "macOS does not allow notifications. See Permissions.")
+                        : String(localized: "Show a notification when a background refresh succeeds or fails")
                 ) {
                     Toggle("Background refresh results", isOn: settingsBinding(\.refreshResultsEnabled))
                         .toggleStyle(.switch)

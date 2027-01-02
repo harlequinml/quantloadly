@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "ql-anisette"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2631,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "ql-apple"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2662,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "ql-core"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "ql-device"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "ql-ipa"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "base64 0.22.1",
  "bzip2",
@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "ql-ipc"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2750,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "ql-sign"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "apple-codesign",
  "base64 0.22.1",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "ql-store"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "aes-gcm",
  "chrono",
@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "ql-types"
-version = "1.2.9"
+version = "1.2.10"
 dependencies = [
  "serde",
  "thiserror 2.0.21",

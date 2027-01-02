@@ -2,6 +2,12 @@ import Darwin
 import Foundation
 
 extension IPCClient {
+    /// The peer of a listening socket is the process that created it. For the background service
+    /// that is launchd, which runs as root. Another user cannot pass for either of the two.
+    static func isTrustedPeer(_ uid: uid_t) -> Bool {
+        uid == Darwin.geteuid() || uid == 0
+    }
+
     static func openUnixSocket(path: String) throws -> Int32 {
         let utf8 = Array(path.utf8)
         guard utf8.count < 104 else {
@@ -33,7 +39,7 @@ extension IPCClient {
         }
         var uid: uid_t = 0
         var gid: gid_t = 0
-        guard Darwin.getpeereid(fd, &uid, &gid) == 0, uid == Darwin.geteuid() else {
+        guard Darwin.getpeereid(fd, &uid, &gid) == 0, isTrustedPeer(uid) else {
             Darwin.close(fd)
             throw IPCClientError.connectFailed(EACCES)
         }
@@ -46,5 +52,16 @@ extension IPCClient {
             throw IPCClientError.connectFailed(err)
         }
         return fd
+    }
+
+    static func drainStderr(_ reader: FileHandle) {
+        DispatchQueue.global(qos: .utility).async {
+            var raw = [UInt8](repeating: 0, count: 32 * 1024)
+            while true {
+                let count = Darwin.read(reader.fileDescriptor, &raw, raw.count)
+                if count < 0 && errno == EINTR { continue }
+                if count <= 0 { break }
+            }
+        }
     }
 }

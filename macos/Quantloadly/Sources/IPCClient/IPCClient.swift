@@ -17,7 +17,12 @@ public actor IPCClient {
     private static let maximumRequestBytes = 1024 * 1024
     private static let maximumResponseBytes = 8 * 1024 * 1024
 
-    private let mode: IPCTransportMode
+    private var mode: IPCTransportMode
+    /// The daemon to start when the socket is gone, because the user removed the service.
+    private let fallbackExecutable: String?
+    /// Whether the daemon may be the one that launchd starts. macOS checks its access to files
+    /// separately from the app.
+    nonisolated public let usesBackgroundService: Bool
     private let requestTimeout: Duration
     private let daemonEnvironment: [String: String]?
     private var nextId: Int = 1
@@ -34,10 +39,13 @@ public actor IPCClient {
 
     public init(
         mode: IPCTransportMode,
+        fallbackExecutable: String? = nil,
         requestTimeout: Duration = .seconds(45),
         daemonEnvironment: [String: String]? = nil
     ) {
         self.mode = mode
+        self.fallbackExecutable = fallbackExecutable
+        if case .unixSocket = mode { usesBackgroundService = true } else { usesBackgroundService = false }
         self.requestTimeout = requestTimeout
         self.daemonEnvironment = daemonEnvironment
     }
@@ -60,6 +68,16 @@ public actor IPCClient {
         if writeHandle != nil {
             disconnect()
         }
+        do {
+            try open()
+        } catch {
+            guard case .unixSocket = mode, let fallbackExecutable else { throw error }
+            mode = .stdio(executablePath: fallbackExecutable)
+            try open()
+        }
+    }
+
+    private func open() throws {
         let reader: FileHandle
         switch mode {
         case .unixSocket(let path):
@@ -166,11 +184,6 @@ public actor IPCClient {
             throw IPCClientError.protocolVersionMismatch(hello.protocolVersion)
         }
         return hello
-    }
-
-    public func cancelJob(id jobId: String) async throws -> Bool {
-        let raw = try await sendRequest(method: "job.cancel", params: ["job_id": jobId])
-        return try JSONDecoder().decode(CancelJobResponse.self, from: raw).result.cancelled
     }
 
     internal func sendRawRequest(
@@ -291,17 +304,6 @@ public actor IPCClient {
         }
     }
 
-    private static func drainStderr(_ reader: FileHandle) {
-        DispatchQueue.global(qos: .utility).async {
-            var raw = [UInt8](repeating: 0, count: 32 * 1024)
-            while true {
-                let count = Darwin.read(reader.fileDescriptor, &raw, raw.count)
-                if count < 0 && errno == EINTR { continue }
-                if count <= 0 { break }
-            }
-        }
-    }
-
     private func handleLine(_ lineData: Data) {
         guard let envelope = try? JSONDecoder().decode(RPCGenericEnvelope.self, from: lineData) else {
             return
@@ -331,6 +333,11 @@ public actor IPCClient {
                 cont.yield(progress.params)
             }
         }
+    }
+
+    /// Whether the daemon is a child of this app and ends with it.
+    nonisolated public var ownsDaemon: Bool {
+        childProcess.withLock { $0?.isRunning == true }
     }
 
     nonisolated public func terminateChildSynchronously() {

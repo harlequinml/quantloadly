@@ -1,5 +1,8 @@
 import Foundation
 import os
+#if SWIFT_PACKAGE
+import QuantloadlyIPC
+#endif
 import UserNotifications
 
 /// Posts the notifications of the helper: how each refresh ended, and apps that need the user.
@@ -9,7 +12,10 @@ final class RefreshNotifier: NSObject, UNUserNotificationCenterDelegate {
     private let logger = Logger(subsystem: "com.quantloadly.app.daemon", category: "Notifications")
     private var status: DaemonStatusSnapshot?
     private var isUpdating = false
+    /// The app decides when the first prompt appears, see `NotificationAccess.Message.invite`.
+    private var isInvited = false
     private var hasAskedForPermission = false
+    private var observers: [any NSObjectProtocol] = []
     /// Apps whose failure the last result has already explained.
     private var explainedApps: Set<String> = []
 
@@ -18,6 +24,32 @@ final class RefreshNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     func activate() {
         UNUserNotificationCenter.current().delegate = self
+        observers = [
+            NotificationAccess.observe(.query) { [weak self] _ in
+                Task { await self?.reportAccess() }
+            },
+            NotificationAccess.observe(.request) { [weak self] _ in
+                Task { _ = await self?.isPermitted() }
+            },
+            NotificationAccess.observe(.invite) { [weak self] _ in
+                guard let self else { return }
+                isInvited = true
+                Task { await self.askIfNeeded() }
+            }
+        ]
+        Task { await reportAccess() }
+    }
+
+    private func reportAccess() async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        NotificationAccess.send(.report, NotificationAccess(status))
+    }
+
+    private func askIfNeeded() async {
+        guard isInvited, !hasAskedForPermission, let status, status.autoRefreshEnabled,
+              status.announcesResults || status.notificationsEnabled == true else { return }
+        hasAskedForPermission = true
+        _ = await isPermitted()
     }
 
     /// Takes the current settings and posts the optional expiry and action alerts.
@@ -26,11 +58,7 @@ final class RefreshNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard status.autoRefreshEnabled, !isUpdating else { return }
         isUpdating = true
         defer { isUpdating = false }
-        // Ask while the user is likely at the Mac, not when the first refresh ends at night.
-        if !hasAskedForPermission, status.announcesResults || status.notificationsEnabled == true {
-            hasAskedForPermission = true
-            _ = await isPermitted()
-        }
+        await askIfNeeded()
         guard status.notificationsEnabled == true else { return }
         let defaults = UserDefaults.standard
         for app in status.managedApps where app.autoRefresh {
@@ -82,10 +110,14 @@ final class RefreshNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Shows the system prompt if the user has never answered it.
     private func isPermitted() async -> Bool {
         do {
-            return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+            let isAllowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+            await reportAccess()
+            return isAllowed
         } catch {
+            await reportAccess()
             logger.error("Notifications unavailable: \(error.localizedDescription, privacy: .public)")
             return false
         }
@@ -121,6 +153,16 @@ final class RefreshNotifier: NSObject, UNUserNotificationCenterDelegate {
     ) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         await MainActor.run { onOpen?() }
+    }
+}
+
+extension NotificationAccess {
+    init(_ status: UNAuthorizationStatus) {
+        switch status {
+        case .notDetermined: self = .notDetermined
+        case .denied: self = .denied
+        default: self = .allowed
+        }
     }
 }
 
