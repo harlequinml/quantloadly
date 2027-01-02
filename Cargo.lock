@@ -2647,7 +2647,7 @@ name = "ql-anisette"
 version = "1.2.10"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "futures",
  "hex",
@@ -2672,7 +2672,7 @@ version = "1.2.10"
 dependencies = [
  "aes",
  "aes-gcm",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cbc 0.2.1",
  "chrono",
  "ed25519-dalek",
@@ -2703,7 +2703,7 @@ version = "1.2.10"
 dependencies = [
  "apple-codesign",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "libc",
  "plist",
@@ -2753,7 +2753,7 @@ name = "ql-ipa"
 version = "1.2.10"
 dependencies = [
  "ar",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bzip2",
  "flate2",
  "goblin",
@@ -2775,7 +2775,7 @@ dependencies = [
 name = "ql-ipc"
 version = "1.2.10"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "libc",
  "proptest",
@@ -2800,7 +2800,7 @@ name = "ql-sign"
 version = "1.2.10"
 dependencies = [
  "apple-codesign",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "cryptographic-message-syntax",
  "p12",
