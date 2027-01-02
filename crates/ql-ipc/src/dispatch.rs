@@ -34,6 +34,7 @@ pub(super) async fn dispatch_request(
                 "transport": state.transport_label,
                 "supports_job_status": true,
                 "supports_anisette_server_lists": true, "supports_install_identity":true,
+                "supports_sign_in_limits": true,
             }),
         )),
         "daemon.ping" => {
@@ -617,6 +618,13 @@ pub(super) async fn dispatch_request(
                 ));
             };
             let phone_id = req.params.get("phone_id").and_then(Value::as_u64);
+            if let Some(wait) = state.pending_2fa.sms_wait(session_id).await {
+                return Some(domain_error_response(
+                    id,
+                    -32040,
+                    two_factor::sms_too_soon(wait),
+                ));
+            }
             let settings = match load_settings(&state.store) {
                 Ok(settings) => settings,
                 Err(err) => return Some(domain_error_response(id, -32030, err)),
@@ -636,13 +644,16 @@ pub(super) async fn dispatch_request(
             };
             match result {
                 Ok(()) => {
-                    pending.sms_error = None;
                     let response = two_factor::response(session_id, &pending);
-                    state.pending_2fa.finish(session_id, Some(pending)).await;
+                    state.pending_2fa.finish_sms(session_id, pending).await;
                     Some(ok_response(id, response))
                 }
                 Err(err) => {
-                    state.pending_2fa.finish(session_id, Some(pending)).await;
+                    if two_factor::ends_challenge(&err) {
+                        state.pending_2fa.cancel(session_id).await;
+                    } else {
+                        state.pending_2fa.finish(session_id, Some(pending)).await;
+                    }
                     Some(domain_error_response(id, -32040, err))
                 }
             }
@@ -693,7 +704,7 @@ pub(super) async fn dispatch_request(
                     ))
                 }
                 Err(err) => {
-                    if err.code == ErrorCode::AppleSessionExpired {
+                    if two_factor::ends_challenge(&err) {
                         state.pending_2fa.cancel(session_id).await;
                     } else {
                         state.pending_2fa.finish(session_id, Some(pending)).await;

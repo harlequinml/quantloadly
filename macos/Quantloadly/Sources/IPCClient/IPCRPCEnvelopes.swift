@@ -8,6 +8,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
     public let supportsInstallIdentity: Bool?
     public let supportsJobStatus: Bool?
     public let supportsAnisetteServerLists: Bool?
+    public let supportsSignInLimits: Bool?
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol"
@@ -17,6 +18,7 @@ public struct DaemonHello: Sendable, Decodable, Equatable {
         case supportsInstallIdentity = "supports_install_identity"
         case supportsJobStatus = "supports_job_status"
         case supportsAnisetteServerLists = "supports_anisette_server_lists"
+        case supportsSignInLimits = "supports_sign_in_limits"
     }
 }
 
@@ -94,7 +96,7 @@ public enum IPCClientError: LocalizedError, Sendable {
         case .remoteError(_, let message):
             return message
         case .remoteFailure(_, let details):
-            return QLErrorText.describe(code: details.code, detail: details.message)
+            return QLErrorText.describe(code: details.code, detail: details.message, rawCode: details.rawCode)
         case .disconnected:
             return String(localized: "Disconnected from Quantloadly daemon.")
         }

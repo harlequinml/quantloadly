@@ -39,6 +39,7 @@ pub(super) fn refresh_failure_status(error: &QlError) -> &'static str {
         | ErrorCode::AppleActiveAppLimitReached
         | ErrorCode::AppleAppIdLimitReached
         | ErrorCode::RemoteAnisetteConsentRequired
+        | ErrorCode::AppleSignInPaused
         | ErrorCode::EnvAnisetteUnavailable
         | ErrorCode::EnvClockSkew
         | ErrorCode::EnvOffline

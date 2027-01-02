@@ -3,10 +3,12 @@ import Foundation
 struct FakeAnswer {
     let result: String
     let delay: Double
+    let member: String
 
-    init(_ result: String, delay: Double = 0) {
+    init(_ result: String, delay: Double = 0, isError: Bool = false) {
         self.result = result
         self.delay = delay
+        member = isError ? "error" : "result"
     }
 }
 
@@ -14,7 +16,7 @@ struct FakeAnswer {
 /// with the given JSON and all others with an empty result.
 func makeFakeDaemon(answers: [String: FakeAnswer]) throws -> URL {
     let cases = answers.map { method, answer in
-        #"        *'"\#(method)"'*) /bin/sleep \#(answer.delay); result='\#(answer.result)' ;;"#
+        #"        *'"\#(method)"'*) /bin/sleep \#(answer.delay); member=\#(answer.member); result='\#(answer.result)' ;;"#
     }.joined(separator: "\n")
     let script = #"""
     #!/bin/sh
@@ -22,9 +24,9 @@ func makeFakeDaemon(answers: [String: FakeAnswer]) throws -> URL {
         id=$(printf '%s' "$line" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
         case "$line" in
     \#(cases)
-            *) result='{}' ;;
+            *) member=result; result='{}' ;;
         esac
-        printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+        printf '{"jsonrpc":"2.0","id":%s,"%s":%s}\n' "$id" "$member" "$result"
     done
     """#
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("ql-fake-\(UUID().uuidString)")

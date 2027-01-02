@@ -5,11 +5,14 @@ use std::time::Duration;
 use ql_apple::gsa::PendingTwoFactor;
 use ql_types::{ErrorCode, QlError};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const LIFETIME: Duration = Duration::from_secs(300);
 const MAX_CHALLENGES: usize = 8;
 const MAX_OPERATIONS: usize = 5;
+/// Apple refuses further codes for a while when they are requested too often.
+const SMS_INTERVAL: Duration = Duration::from_secs(60);
 
 type ChallengeMap = Mutex<HashMap<String, Challenge>>;
 
@@ -20,6 +23,7 @@ struct Challenge {
     pending: PendingTwoFactor,
     cancelled: CancellationToken,
     remaining: usize,
+    sms_sent: Option<Instant>,
     busy: bool,
 }
 
@@ -49,6 +53,7 @@ impl Challenges {
         entries.insert(
             id.clone(),
             Challenge {
+                sms_sent: sent_sms(&pending).then(Instant::now),
                 pending,
                 cancelled: cancelled.clone(),
                 remaining: MAX_OPERATIONS,
@@ -95,6 +100,25 @@ impl Challenges {
         }
     }
 
+    /// Time until another SMS may be requested, if the last one is too recent.
+    pub(super) async fn sms_wait(&self, id: &str) -> Option<Duration> {
+        let entries = self.0.lock().await;
+        let sent = entries.get(id)?.sms_sent?;
+        SMS_INTERVAL
+            .checked_sub(sent.elapsed())
+            .filter(|wait| !wait.is_zero())
+    }
+
+    /// Ends an SMS request that Apple answered.
+    pub(super) async fn finish_sms(&self, id: &str, updated: PendingTwoFactor) {
+        if sent_sms(&updated)
+            && let Some(entry) = self.0.lock().await.get_mut(id)
+        {
+            entry.sms_sent = Some(Instant::now());
+        }
+        self.finish(id, Some(updated)).await;
+    }
+
     pub(super) async fn cancel(&self, id: &str) {
         self.0.lock().await.remove(id);
     }
@@ -105,6 +129,12 @@ impl Challenges {
             .await
             .retain(|_, entry| !entry.pending.apple_id.eq_ignore_ascii_case(account));
     }
+}
+
+fn sent_sms(pending: &PendingTwoFactor) -> bool {
+    pending.method == ql_apple::gsa::TwoFactorMethod::Sms
+        && pending.selected_phone_id.is_some()
+        && pending.sms_error.is_none()
 }
 
 /// The state of an open challenge for the app. It never contains account secrets.
@@ -126,6 +156,28 @@ pub(super) fn expired() -> QlError {
         "2FA session expired or cancelled; please sign in again",
         false,
     )
+}
+
+pub(super) fn sms_too_soon(wait: Duration) -> QlError {
+    QlError::new(
+        ErrorCode::AppleSmsUnavailable,
+        format!(
+            "A code was requested less than a minute ago. Wait {} s before you request another.",
+            wait.as_secs().max(1)
+        ),
+        false,
+    )
+}
+
+/// Whether the challenge ends with this error, because nothing more may be sent for it.
+pub(super) fn ends_challenge(error: &QlError) -> bool {
+    matches!(
+        error.code,
+        ErrorCode::AppleSessionExpired
+            | ErrorCode::AppleSignInPaused
+            | ErrorCode::AppleAccountLocked
+            | ErrorCode::AppleInvalidCredentials
+    ) || ql_apple::errors::is_verification_refusal(error)
 }
 
 #[cfg(test)]
@@ -151,6 +203,8 @@ mod tests {
             scnt: None,
             apple_session_id: None,
             sms_error: None,
+            sms_required: false,
+            code_pushed: false,
         }
     }
 
@@ -231,6 +285,51 @@ mod tests {
         assert!(token.is_cancelled());
         registry.finish("id", Some(pending)).await;
         assert!(registry.start("id").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn another_sms_waits_a_minute_after_one_that_apple_sent() {
+        let registry = Challenges::default();
+        assert!(registry.add("id".to_owned(), fixture()).await);
+        assert_eq!(registry.sms_wait("id").await, None);
+
+        let mut refused = fixture();
+        refused.selected_phone_id = Some(1);
+        refused.sms_error = Some(sms_too_soon(SMS_INTERVAL));
+        registry.finish_sms("id", refused.clone()).await;
+        assert_eq!(registry.sms_wait("id").await, None);
+
+        refused.sms_error = None;
+        registry.finish_sms("id", refused).await;
+        let wait = registry.sms_wait("id").await.unwrap();
+        assert!(wait <= SMS_INTERVAL && wait > SMS_INTERVAL / 2, "{wait:?}");
+
+        let long_ago = Instant::now().checked_sub(SMS_INTERVAL).unwrap();
+        registry.0.lock().await.get_mut("id").unwrap().sms_sent = Some(long_ago);
+        assert_eq!(registry.sms_wait("id").await, None);
+    }
+
+    #[test]
+    fn a_challenge_ends_when_apple_or_the_guard_stops_the_sign_in() {
+        let error = |code| QlError::new(code, "fixture", false);
+        for code in [
+            ErrorCode::AppleSessionExpired,
+            ErrorCode::AppleSignInPaused,
+            ErrorCode::AppleAccountLocked,
+            ErrorCode::AppleInvalidCredentials,
+        ] {
+            assert!(ends_challenge(&error(code)), "{code:?}");
+        }
+        assert!(ends_challenge(
+            &error(ErrorCode::AppleEdgeRejected).with_raw_code("HTTP-401")
+        ));
+        for code in [
+            ErrorCode::AppleTwoFactorFailed,
+            ErrorCode::AppleSmsUnavailable,
+            ErrorCode::EnvAnisetteUnavailable,
+        ] {
+            assert!(!ends_challenge(&error(code)), "{code:?}");
+        }
     }
 
     #[tokio::test]

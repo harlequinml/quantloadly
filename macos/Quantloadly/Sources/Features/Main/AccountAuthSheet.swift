@@ -12,6 +12,7 @@ public struct AccountAuthSheet: View {
 
     @State private var appleId = ""
     @State private var password = ""
+    @State private var showsPassword = false
     @State private var preferSms2FA = false
     @State private var twoFactorCode = ""
     @State private var requestedPhoneId: Int?
@@ -76,10 +77,7 @@ public struct AccountAuthSheet: View {
                 }
                 QLSettingsDivider()
                 QLSettingsRow(String(localized: "Password")) {
-                    SecureField("Required", text: $password)
-                        .accessibilityLabel("Password")
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: QLControlWidth.standard)
+                    passwordField
                 }
                 QLSettingsDivider()
                 QLSettingsRow(String(localized: "2FA delivery")) {
@@ -93,6 +91,13 @@ public struct AccountAuthSheet: View {
                 }
             }
             .qlCard(padding: 0, radius: QLRadius.card)
+
+            if let hint = AppViewModel.passwordHint(password) {
+                Text(hint)
+                    .font(QLType.caption)
+                    .foregroundStyle(QLPalette.toneColor(.warning, for: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             QLInlineNotice(
                 icon: .shield,
@@ -114,9 +119,37 @@ public struct AccountAuthSheet: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if vm.isAppleIDLocked, let url = URL(string: "https://iforgot.apple.com") {
+                Link("Unlock at iforgot.apple.com", destination: url)
+                    .font(QLType.caption)
+            }
 
             signInFooter
         }
+    }
+
+    private var passwordField: some View {
+        HStack(spacing: QLSpacing.xs) {
+            Group {
+                if showsPassword {
+                    TextField("Required", text: $password)
+                        .autocorrectionDisabled()
+                } else {
+                    SecureField("Required", text: $password)
+                }
+            }
+            .accessibilityLabel("Password")
+            .textFieldStyle(.roundedBorder)
+            Button {
+                showsPassword.toggle()
+            } label: {
+                Image(systemName: showsPassword ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .help(showsPassword ? "Hide password" : "Show password")
+            .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
+        }
+        .frame(width: QLControlWidth.standard)
     }
 
     private var anisetteDisclosure: String {
@@ -144,6 +177,7 @@ public struct AccountAuthSheet: View {
             Button("Sign in") {
                 let email = appleId.trimmingCharacters(in: .whitespacesAndNewlines)
                 let pw = password
+                showsPassword = false
                 Task {
                     let succeeded = await vm.signInAppleID(
                         email: email,

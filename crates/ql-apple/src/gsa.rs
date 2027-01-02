@@ -15,7 +15,10 @@ use srp::groups::G2048;
 use tracing::{debug, info, warn};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::errors::{identity_may_be_replaced, map_apple_error, map_apple_http_error};
+use crate::errors::{
+    after_password, codes_locked, identity_may_be_replaced, locked_account, map_apple_error,
+    map_apple_http_error, refused_before_password, verification_refused,
+};
 use crate::profile::{
     ProtocolProfile, apple_http_builder, read_response_text, service_retry_delay,
     validate_apple_url,
@@ -31,7 +34,11 @@ const GSA_VERIFY_PHONE_CODE_URL: &str = "https://gsa.apple.com/auth/verify/phone
 pub const CLIENT_APP_NAME: &str = "Quantloadly";
 const CLIENT_BUNDLE_ID: &str = "com.quantloadly.app";
 
-/// Placeholder serial number. Other clients report that Apple refuses the former `0`.
+/// Placeholder serial number for registering a machine identity, and only for that. Other
+/// clients report that without it Apple refuses most new identities (`-29004`), and that since
+/// 2027-01-01 a login request that carries it is answered with `-20970`, as if the account
+/// details were wrong. Someone who believes that answer repeats a correct password until Apple
+/// locks the account.
 pub const CLIENT_SERIAL_NUMBER: &str = "C02000000000";
 
 /// Adds the headers that name the client to a GrandSlam request.
@@ -43,10 +50,6 @@ fn insert_client_app(headers: &mut HeaderMap) {
     headers.insert(
         "X-Apple-I-Client-Bundle-Id",
         HeaderValue::from_static(CLIENT_BUNDLE_ID),
-    );
-    headers.insert(
-        "X-Apple-I-SRL-NO",
-        HeaderValue::from_static(CLIENT_SERIAL_NUMBER),
     );
 }
 
@@ -86,8 +89,13 @@ pub struct PendingTwoFactor {
     pub selected_phone_mode: String,
     pub scnt: Option<String>,
     pub apple_session_id: Option<String>,
-    /// Why the first SMS was not sent. The challenge stays open for another way to confirm.
+    /// Why the last requested SMS was not sent. The challenge stays open for another way to
+    /// confirm.
     pub sms_error: Option<QlError>,
+    /// Apple accepts only a code sent to a phone number.
+    pub sms_required: bool,
+    /// Apple pushed a code to the trusted devices during the login itself.
+    pub code_pushed: bool,
 }
 
 impl std::fmt::Debug for AuthenticatedSession {
@@ -160,7 +168,10 @@ impl GrandSlamClient {
             .map_err(|e| {
                 QlError::new(
                     ErrorCode::AppleGrandSlamUnavailable,
-                    format!("URL bag lookup failed: {e}"),
+                    format!(
+                        "URL bag lookup failed: {}",
+                        crate::profile::connection_error(&e)
+                    ),
                     true,
                 )
             })?;
@@ -252,6 +263,21 @@ impl GrandSlamClient {
         extra_headers: Option<HeaderMap>,
     ) -> Result<Dictionary, QlError> {
         let _ = validate_apple_url(url)?;
+        self.send_plist(url, body, extra_headers, self.busy_retries())
+            .await
+    }
+
+    fn busy_retries(&self) -> usize {
+        usize::from(self.profile.max_503_retries.min(3))
+    }
+
+    async fn send_plist(
+        &self,
+        url: &str,
+        body: &Dictionary,
+        extra_headers: Option<HeaderMap>,
+        retries: usize,
+    ) -> Result<Dictionary, QlError> {
         let mut xml_buf = Vec::new();
         plist::to_writer_xml(&mut xml_buf, body).map_err(|e| {
             QlError::new(
@@ -263,7 +289,7 @@ impl GrandSlamClient {
 
         let headers = self.plist_headers(extra_headers)?;
 
-        let max_attempts = usize::from(self.profile.max_503_retries.min(3)) + 1;
+        let max_attempts = retries + 1;
         for attempt in 0..max_attempts {
             let resp = self
                 .http
@@ -275,7 +301,10 @@ impl GrandSlamClient {
                 .map_err(|e| {
                     QlError::new(
                         ErrorCode::AppleGrandSlamUnavailable,
-                        format!("Apple request failed: {e}"),
+                        format!(
+                            "Apple request failed: {}",
+                            crate::profile::connection_error(&e)
+                        ),
                         true,
                     )
                 })?;
@@ -324,13 +353,45 @@ impl GrandSlamClient {
         apple_id: &str,
         password: &SecretString,
         cpd: &Dictionary,
-        anisette_http_headers: &HeaderMap,
         delivery: Option<TwoFactorMethod>,
     ) -> Result<LoginOutcome, QlError> {
         let gs_url = self.url("gsService")?;
+        let _ = validate_apple_url(&gs_url)?;
+        self.login_srp_at(&gs_url, apple_id, password, cpd, delivery)
+            .await
+    }
+
+    async fn login_srp_at(
+        &self,
+        gs_url: &str,
+        apple_id: &str,
+        password: &SecretString,
+        cpd: &Dictionary,
+        delivery: Option<TwoFactorMethod>,
+    ) -> Result<LoginOutcome, QlError> {
+        let mut proof_sent = false;
+        self.exchange_srp(gs_url, apple_id, password, cpd, delivery, &mut proof_sent)
+            .await
+            .map_err(|error| {
+                if proof_sent {
+                    after_password(error)
+                } else {
+                    error
+                }
+            })
+    }
+
+    async fn exchange_srp(
+        &self,
+        gs_url: &str,
+        apple_id: &str,
+        password: &SecretString,
+        cpd: &Dictionary,
+        delivery: Option<TwoFactorMethod>,
+        proof_sent: &mut bool,
+    ) -> Result<LoginOutcome, QlError> {
         let srp_client = srp::Client::<G2048, Sha256>::new_with_options(false);
-        let a = Zeroizing::new((0..32).map(|_| rand::random::<u8>()).collect::<Vec<u8>>());
-        let a_pub = srp_client.compute_public_ephemeral(&a);
+        let (a, a_pub) = full_length_ephemeral(&srp_client);
 
         // Step 1: init
         let mut req1_inner = Dictionary::new();
@@ -352,8 +413,11 @@ impl GrandSlamClient {
         req1.insert("Header".to_owned(), Value::Dictionary(hdr.clone()));
         req1.insert("Request".to_owned(), Value::Dictionary(req1_inner));
 
-        let resp1 = self.post_plist(&gs_url, &req1, None).await?;
-        check_gsa_status(&resp1).map_err(identity_may_be_replaced)?;
+        let resp1 = self
+            .send_plist(gs_url, &req1, None, self.busy_retries())
+            .await?;
+        check_gsa_status(&resp1)
+            .map_err(|error| refused_before_password(identity_may_be_replaced(error)))?;
 
         let salt = get_data(&resp1, "s")?;
         let b_pub = get_data(&resp1, "B")?;
@@ -425,7 +489,10 @@ impl GrandSlamClient {
         req2.insert("Header".to_owned(), Value::Dictionary(hdr));
         req2.insert("Request".to_owned(), Value::Dictionary(req2_inner));
 
-        let resp2 = self.post_plist(&gs_url, &req2, None).await?;
+        // Apple may have checked the password even if it answers with an error, so the proof is
+        // never sent twice.
+        *proof_sent = true;
+        let resp2 = self.send_plist(gs_url, &req2, None, 0).await?;
         check_gsa_status(&resp2)?;
 
         let m2 = get_data(&resp2, "M2")?;
@@ -460,7 +527,7 @@ impl GrandSlamClient {
 
         let sms_required = au == Some("secondaryAuth");
         if sms_required || au == Some("trustedDeviceSecondaryAuth") || hsc == Some(409) {
-            let mut pending = PendingTwoFactor {
+            let pending = PendingTwoFactor {
                 apple_id: apple_id.to_owned(),
                 password: password.clone(),
                 adsid,
@@ -491,41 +558,9 @@ impl GrandSlamClient {
                 scnt: None,
                 apple_session_id: None,
                 sms_error: None,
+                sms_required,
+                code_pushed: hsc == Some(409),
             };
-            if delivery.is_some() && pending.method == TwoFactorMethod::Sms {
-                info!("Apple ID requires 2FA; opening phone challenge");
-                let result = self
-                    .request_sms_2fa_code(&mut pending, None, anisette_http_headers)
-                    .await;
-                if let Err(error) = result {
-                    let push_url = if sms_required || hsc == Some(409) {
-                        None
-                    } else {
-                        self.url("trustedDeviceSecondaryAuth").ok()
-                    };
-                    self.keep_challenge_without_sms(
-                        &mut pending,
-                        error,
-                        sms_required,
-                        push_url.as_deref(),
-                        anisette_http_headers,
-                    )
-                    .await?;
-                }
-            } else if delivery == Some(TwoFactorMethod::TrustedDevice) {
-                if hsc != Some(409) {
-                    let push_url = self.url("trustedDeviceSecondaryAuth")?;
-                    self.send_2fa_get(
-                        &push_url,
-                        &pending.adsid,
-                        &pending.gs_idms_token,
-                        anisette_http_headers,
-                        None,
-                    )
-                    .await?;
-                }
-                info!("Apple ID requires trusted-device 2FA verification");
-            }
             return Ok(LoginOutcome::NeedsTwoFactor(Box::new(pending)));
         }
 
@@ -538,6 +573,64 @@ impl GrandSlamClient {
             client_info: self.client_info.clone(),
             user_agent: self.user_agent.clone(),
         }))
+    }
+
+    /// Asks Apple for the first code of a new challenge, the way `pending.method` says.
+    ///
+    /// Pass headers made after the login: their one-time password must not repeat the one that
+    /// the login already used.
+    pub async fn deliver_first_code(
+        &self,
+        pending: &mut PendingTwoFactor,
+        anisette_http_headers: &HeaderMap,
+    ) -> Result<(), QlError> {
+        if pending.method == TwoFactorMethod::Sms {
+            info!("Apple ID requires 2FA; opening phone challenge");
+            let Err(error) = self
+                .request_sms_2fa_code(pending, None, anisette_http_headers)
+                .await
+            else {
+                return Ok(());
+            };
+            let push_url = if pending.sms_required || pending.code_pushed {
+                None
+            } else {
+                self.url("trustedDeviceSecondaryAuth").ok()
+            };
+            return self
+                .keep_challenge_without_sms(
+                    pending,
+                    error,
+                    push_url.as_deref(),
+                    anisette_http_headers,
+                )
+                .await;
+        }
+        if !pending.code_pushed {
+            let push_url = self.url("trustedDeviceSecondaryAuth")?;
+            let pushed = self
+                .send_2fa_get(
+                    &push_url,
+                    &pending.adsid,
+                    &pending.gs_idms_token,
+                    anisette_http_headers,
+                    None,
+                )
+                .await;
+            match pushed {
+                // The user can still read a code in the settings of the device. Ending here
+                // would cost another check of the password.
+                Err(error)
+                    if error.code == ErrorCode::AppleTwoFactorFailed
+                        && error.raw_code.is_none() =>
+                {
+                    warn!(%error, "could not ask trusted devices to show a code");
+                }
+                other => other?,
+            }
+        }
+        info!("Apple ID requires trusted-device 2FA verification");
+        Ok(())
     }
 
     /// Validates a 6-digit trusted-device 2FA code via `validateCode`.
@@ -565,7 +658,6 @@ impl GrandSlamClient {
         scnt: Option<&str>,
         apple_session_id: Option<&str>,
         anisette_http_headers: &HeaderMap,
-        include_content_type: bool,
     ) -> Result<HeaderMap, QlError> {
         let identity = Zeroizing::new(
             base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{gs_idms_token}")),
@@ -585,16 +677,14 @@ impl GrandSlamClient {
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
         headers.insert(
-            "Accept",
-            header_value(&self.profile.sms_content_type, "Content-Type")?,
+            "X-Xcode-Version",
+            header_value(&self.profile.xcode_version, "X-Xcode-Version")?,
         );
+        // Other clients that sign in by SMS send both types with every request, also with GET.
+        let mime = header_value(&self.profile.sms_content_type, "Content-Type")?;
+        headers.insert("Accept", mime.clone());
+        headers.insert(CONTENT_TYPE, mime);
         headers.insert("Accept-Language", HeaderValue::from_static("en-us"));
-        if include_content_type {
-            headers.insert(
-                CONTENT_TYPE,
-                header_value(&self.profile.sms_content_type, "Content-Type")?,
-            );
-        }
         insert_client_app(&mut headers);
         headers.insert("Connection", HeaderValue::from_static("close"));
         if let Some(s) = scnt {
@@ -622,7 +712,6 @@ impl GrandSlamClient {
             pending.scnt.as_deref(),
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
-            false,
         )?;
         let resp = self
             .http
@@ -638,6 +727,7 @@ impl GrandSlamClient {
                 )
             })?;
         let status = resp.status();
+        let apple_code = apple_error_header(resp.headers());
         capture_session_headers(resp.headers(), pending);
         let body = read_response_text(resp, ErrorCode::AppleSmsUnavailable).await?;
         if !status.is_success() {
@@ -645,11 +735,11 @@ impl GrandSlamClient {
             if let Ok(refusal) = serde_json::from_str::<serde_json::Value>(&body) {
                 pending.trusted_phones = parse_trusted_phones(&refusal);
             }
-            return Err(QlError::new(
-                ErrorCode::AppleSmsUnavailable,
-                extract_apple_service_error(&body)
-                    .unwrap_or_else(|| format!("Could not load trusted phones (HTTP {status})")),
-                false,
+            return Err(phone_step_error(
+                status,
+                apple_code.as_deref(),
+                &body,
+                "Could not load trusted phones",
             ));
         }
         let parsed = serde_json::from_str::<serde_json::Value>(&body).map_err(|_| {
@@ -680,7 +770,6 @@ impl GrandSlamClient {
         &self,
         pending: &mut PendingTwoFactor,
         error: QlError,
-        sms_required: bool,
         push_url: Option<&str>,
         anisette_http_headers: &HeaderMap,
     ) -> Result<(), QlError> {
@@ -689,7 +778,7 @@ impl GrandSlamClient {
         }
         warn!(%error, "Apple did not send the SMS code; keeping the 2FA challenge open");
         pending.sms_error = Some(error);
-        if sms_required {
+        if pending.sms_required {
             return Ok(());
         }
         pending.method = TwoFactorMethod::TrustedDevice;
@@ -737,6 +826,7 @@ impl GrandSlamClient {
         requested_phone_id: Option<u64>,
         anisette_http_headers: &HeaderMap,
     ) -> Result<(), QlError> {
+        pending.sms_error = None;
         if pending.trusted_phones.is_empty()
             && self
                 .open_phone_challenge(auth_endpoint, pending, anisette_http_headers)
@@ -745,7 +835,7 @@ impl GrandSlamClient {
             return Ok(());
         }
 
-        let (used_id, mut used_mode) = resolve_phone_choice(
+        let (mut used_id, mut used_mode) = resolve_phone_choice(
             &pending.trusted_phones,
             requested_phone_id.or(pending.selected_phone_id),
         )?;
@@ -756,7 +846,6 @@ impl GrandSlamClient {
             pending.scnt.as_deref(),
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
-            true,
         )?;
         let payload = serde_json::json!({
             "phoneNumber": { "id": used_id },
@@ -773,12 +862,16 @@ impl GrandSlamClient {
             .map_err(|e| {
                 QlError::new(
                     ErrorCode::AppleSmsUnavailable,
-                    format!("SMS 2FA request failed: {e}"),
+                    format!(
+                        "SMS 2FA request failed: {}",
+                        crate::profile::connection_error(&e)
+                    ),
                     false,
                 )
             })?;
         capture_session_headers(resp.headers(), pending);
         let status = resp.status();
+        let apple_code = apple_error_header(resp.headers());
         let body = read_response_text(resp, ErrorCode::AppleSmsUnavailable)
             .await
             .map_err(|error| QlError {
@@ -801,10 +894,22 @@ impl GrandSlamClient {
 
         // A delivery request may already have triggered an SMS even if its response failed.
         if !status.is_success() {
-            let detail = extract_apple_service_error(&body).unwrap_or_else(|| {
-                format!("Apple rejected SMS 2FA request (HTTP {})", status.as_u16())
-            });
-            return Err(QlError::new(ErrorCode::AppleSmsUnavailable, detail, false));
+            let error = phone_step_error(
+                status,
+                apple_code.as_deref(),
+                &body,
+                "Apple rejected SMS 2FA request",
+            );
+            if error.code != ErrorCode::AppleSmsUnavailable {
+                return Err(error);
+            }
+            if last_code_still_works(&body) {
+                pending.sms_error = Some(error);
+            } else if let Some(open_id) = open_phone_challenge_id(status, &body, used_id) {
+                used_id = open_id;
+            } else {
+                return Err(error);
+            }
         }
 
         pending.method = TwoFactorMethod::Sms;
@@ -856,7 +961,6 @@ impl GrandSlamClient {
             pending.scnt.as_deref(),
             pending.apple_session_id.as_deref(),
             anisette_http_headers,
-            true,
         )?;
         let payload = serde_json::json!({
             "phoneNumber": { "id": phone_id },
@@ -873,18 +977,18 @@ impl GrandSlamClient {
             .map_err(|e| {
                 QlError::new(
                     ErrorCode::AppleTwoFactorFailed,
-                    format!("SMS 2FA validation request failed: {e}"),
-                    false,
+                    format!(
+                        "SMS 2FA validation request failed: {}",
+                        crate::profile::connection_error(&e)
+                    ),
+                    true,
                 )
             })?;
         capture_session_headers(resp.headers(), pending);
         let status = resp.status();
         let body = read_response_text(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
         if !status.is_success() {
-            let detail = extract_apple_service_error(&body).unwrap_or_else(|| {
-                format!("SMS 2FA verification rejected (HTTP {})", status.as_u16())
-            });
-            return Err(QlError::new(ErrorCode::AppleTwoFactorFailed, detail, false));
+            return Err(code_check_error(status, &body));
         }
         if let Some((ec, em)) = extract_plist_error(&body) {
             return Err(map_apple_error(ec, &em));
@@ -957,13 +1061,25 @@ impl GrandSlamClient {
             .map_err(|e| {
                 QlError::new(
                     ErrorCode::AppleTwoFactorFailed,
-                    format!("2FA request failed: {e}"),
-                    false,
+                    format!(
+                        "2FA request failed: {}",
+                        crate::profile::connection_error(&e)
+                    ),
+                    true,
                 )
             })?;
         let status = resp.status();
         let body = read_response_text(resp, ErrorCode::AppleTwoFactorFailed).await?;
         if !status.is_success() {
+            if security_code.is_some() {
+                return Err(code_check_error(status, &body));
+            }
+            if let Some(error) = refusal_that_ends_sign_in(status, &body) {
+                return Err(error);
+            }
+            if status.as_u16() == 401 {
+                return Err(verification_refused("HTTP 401"));
+            }
             return Err(QlError::new(
                 ErrorCode::AppleTwoFactorFailed,
                 extract_apple_service_error(&body)
@@ -1058,6 +1174,18 @@ impl GrandSlamClient {
                 )
             })?;
         Ok(token.to_owned())
+    }
+}
+
+/// One key in 256 starts with a zero byte, which is dropped when it is sent. Whether Apple counts
+/// that byte in the proof is not documented, and a mismatch would look like a wrong password.
+fn full_length_ephemeral(client: &srp::Client<G2048, Sha256>) -> (Zeroizing<Vec<u8>>, Vec<u8>) {
+    loop {
+        let a = Zeroizing::new((0..32).map(|_| rand::random::<u8>()).collect::<Vec<u8>>());
+        let a_pub = client.compute_public_ephemeral(&a);
+        if a_pub.len() == 256 && a_pub.first() != Some(&0) {
+            return (a, a_pub);
+        }
     }
 }
 
@@ -1235,6 +1363,132 @@ fn capture_session_headers(headers: &HeaderMap, pending: &mut PendingTwoFactor) 
     }
 }
 
+/// Apple's error number, which it can send in a header when the body explains nothing.
+fn apple_error_header(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("X-Apple-I-Ercd")?
+        .to_str()
+        .ok()
+        .filter(|code| {
+            (1..=12).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        })
+        .map(str::to_owned)
+}
+
+/// A refusal after which another code or another SMS would only make things worse.
+fn refusal_that_ends_sign_in(status: reqwest::StatusCode, body: &str) -> Option<QlError> {
+    if let Some((code, message)) = first_service_error(body)
+        && let Some(error) = locked_account(&code, &message)
+    {
+        return Some(error);
+    }
+    if code_flag(
+        body,
+        &[
+            "tooManyCodesValidated",
+            "securityCodeLocked",
+            "securityCodeCooldown",
+        ],
+    ) {
+        return Some(codes_locked());
+    }
+    (status == reqwest::StatusCode::TOO_MANY_REQUESTS).then(|| map_apple_http_error(429, false))
+}
+
+/// Describes a refused verification code. Only an answer about the code itself counts as a wrong
+/// one; a passing fault of the service is marked as retryable.
+fn code_check_error(status: reqwest::StatusCode, body: &str) -> QlError {
+    if let Some(error) = refusal_that_ends_sign_in(status, body) {
+        return error;
+    }
+    let detail = extract_apple_service_error(body);
+    if detail.is_none() && matches!(status.as_u16(), 401 | 403) {
+        return QlError::new(
+            ErrorCode::AppleSessionExpired,
+            format!(
+                "Apple no longer accepts codes for this sign-in (HTTP {}). Sign in again for a new code.",
+                status.as_u16()
+            ),
+            false,
+        );
+    }
+    QlError::new(
+        ErrorCode::AppleTwoFactorFailed,
+        detail.unwrap_or_else(|| {
+            format!(
+                "Apple rejected the verification code (HTTP {})",
+                status.as_u16()
+            )
+        }),
+        status.is_server_error(),
+    )
+}
+
+fn code_flag(body: &str, flags: &[&str]) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|answer| {
+        flags.iter().any(|flag| {
+            answer
+                .get("securityCode")
+                .and_then(|code| code.get(*flag))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        })
+    })
+}
+
+/// Describes a refused request of the phone step. A bare HTTP 401 means that Apple did not
+/// accept the login or the machine identity behind it, so repeating the request cannot help.
+fn phone_step_error(
+    status: reqwest::StatusCode,
+    apple_code: Option<&str>,
+    body: &str,
+    what: &str,
+) -> QlError {
+    if !last_code_still_works(body)
+        && let Some(error) = refusal_that_ends_sign_in(status, body)
+    {
+        return error;
+    }
+    if let Some(detail) = extract_apple_service_error(body) {
+        return QlError::new(ErrorCode::AppleSmsUnavailable, detail, false);
+    }
+    let code = apple_code.map_or_else(String::new, |code| format!(", code {code}"));
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return verification_refused(&format!("HTTP 401{code}"));
+    }
+    QlError::new(
+        ErrorCode::AppleSmsUnavailable,
+        format!("{what} (HTTP {}{code})", status.as_u16()),
+        false,
+    )
+}
+
+/// Whether Apple sent no new code because it sent several recently, and still accepts the last.
+fn last_code_still_works(body: &str) -> bool {
+    first_service_error(body).is_some_and(|(code, _)| matches!(code.as_str(), "-22979" | "-22981"))
+}
+
+/// The phone of a challenge that Apple reports as open. It answers HTTP 412 with the challenge
+/// even when it did send the SMS. A listed number and an unlocked code are required, so that
+/// other refusals stay errors.
+fn open_phone_challenge_id(status: reqwest::StatusCode, body: &str, used_id: u64) -> Option<u64> {
+    if status != reqwest::StatusCode::PRECONDITION_FAILED || first_service_error(body).is_some() {
+        return None;
+    }
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    answer.get("securityCode")?.as_object()?;
+    // Flags that end the sign-in have been handled before.
+    let blocked = code_flag(body, &["tooManyCodesSent"]);
+    let id = answer
+        .get("trustedPhoneNumber")
+        .and_then(parse_phone_entry)
+        .map_or(used_id, |phone| phone.id);
+    let listed = parse_trusted_phones(&answer)
+        .iter()
+        .any(|phone| phone.id == id);
+    (!blocked && listed).then_some(id)
+}
+
 fn resolve_phone_choice(
     phones: &[TrustedPhoneNumber],
     requested_phone_id: Option<u64>,
@@ -1303,25 +1557,29 @@ fn parse_trusted_phones(val: &serde_json::Value) -> Vec<TrustedPhoneNumber> {
         .collect()
 }
 
-fn extract_apple_service_error(body: &str) -> Option<String> {
+/// Code and words of Apple's first `serviceErrors` entry. Either can be empty, but not both.
+fn first_service_error(body: &str) -> Option<(String, String)> {
     let val: serde_json::Value = serde_json::from_str(body).ok()?;
-    let first = val
-        .get("serviceErrors")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|arr| arr.first())?;
-    let message = first
-        .get("message")
-        .and_then(serde_json::Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    let code = first.get("code").and_then(|c| {
-        c.as_str()
-            .map(str::to_owned)
-            .or_else(|| c.as_i64().map(|n| n.to_string()))
-    });
-    match code {
-        Some(c) if !c.is_empty() => Some(format!("{message} (code {c})")),
-        _ => Some(message.to_owned()),
-    }
+    let first = val.get("serviceErrors")?.as_array()?.first()?;
+    let text = |key: &str| match first.get(key) {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    };
+    let message = Some(text("message"))
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| text("title"));
+    let code = text("code");
+    (!code.is_empty() || !message.is_empty()).then_some((code, message))
+}
+
+fn extract_apple_service_error(body: &str) -> Option<String> {
+    let (code, message) = first_service_error(body)?;
+    Some(match (code.is_empty(), message.is_empty()) {
+        (true, _) => message,
+        (false, true) => format!("Apple refused the request (code {code})"),
+        (false, false) => format!("{message} (code {code})"),
+    })
 }
 
 #[cfg(test)]
@@ -1344,19 +1602,16 @@ mod tests {
         assert_eq!(headers["Accept"], headers[CONTENT_TYPE]);
         assert_eq!(headers["X-Mme-Client-Info"], "fixture-mac");
         let sms = client
-            .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), true)
+            .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new())
             .unwrap();
         assert_eq!(sms[CONTENT_TYPE], client.profile.sms_content_type);
-        let get = client
-            .build_gsa_json_headers("1", "fixture", None, None, &HeaderMap::new(), false)
-            .unwrap();
-        assert!(!get.contains_key(CONTENT_TYPE));
-        for named in [&headers, &sms, &get] {
+        assert_eq!(sms["X-Xcode-Version"], headers["X-Xcode-Version"]);
+        for named in [&headers, &sms] {
             assert_eq!(named["X-Apple-Client-App-Name"], CLIENT_APP_NAME);
             assert_eq!(named["X-Apple-I-Client-Bundle-Id"], CLIENT_BUNDLE_ID);
-            assert_eq!(named["X-Apple-I-SRL-NO"], CLIENT_SERIAL_NUMBER);
+            assert!(!named.contains_key("X-Apple-I-SRL-NO"));
         }
-        assert_eq!(get["Accept"], sms[CONTENT_TYPE]);
+        assert_eq!(sms["Accept"], sms[CONTENT_TYPE]);
     }
 
     #[test]
@@ -1438,6 +1693,8 @@ mod tests {
             scnt: None,
             apple_session_id: None,
             sms_error: None,
+            sms_required: false,
+            code_pushed: false,
         };
         Ok((client, pending))
     }
@@ -1552,8 +1809,9 @@ mod tests {
 
         // An account without Apple devices can only ask for another SMS.
         let mut sms_only = pending.clone();
+        sms_only.sms_required = true;
         client
-            .keep_challenge_without_sms(&mut sms_only, error.clone(), true, None, &headers)
+            .keep_challenge_without_sms(&mut sms_only, error.clone(), None, &headers)
             .await?;
         assert_eq!(sms_only.method, TwoFactorMethod::Sms);
         assert_eq!(sms_only.selected_phone_id, None);
@@ -1562,7 +1820,7 @@ mod tests {
         // Other accounts can use a code from a device, even if the push to it fails.
         let push = format!("{base}/push");
         client
-            .keep_challenge_without_sms(&mut pending, error.clone(), false, Some(&push), &headers)
+            .keep_challenge_without_sms(&mut pending, error.clone(), Some(&push), &headers)
             .await?;
         assert_eq!(pending.method, TwoFactorMethod::TrustedDevice);
         assert_eq!(pending.sms_error, Some(error));
@@ -1571,7 +1829,7 @@ mod tests {
         let account_error = QlError::new(ErrorCode::AppleAccountLocked, "fixture", false);
         assert!(
             client
-                .keep_challenge_without_sms(&mut pending, account_error, false, None, &headers)
+                .keep_challenge_without_sms(&mut pending, account_error, None, &headers)
                 .await
                 .is_err()
         );
@@ -1633,6 +1891,194 @@ mod tests {
             .await
             .is_err()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_password_proof_is_sent_once_even_if_apple_is_busy()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut init = Dictionary::new();
+        let mut status = Dictionary::new();
+        status.insert("ec".to_owned(), Value::Integer(0.into()));
+        init.insert("Status".to_owned(), Value::Dictionary(status));
+        init.insert("s".to_owned(), Value::Data(vec![7; 16]));
+        init.insert("B".to_owned(), Value::Data(vec![7; 256]));
+        init.insert("i".to_owned(), Value::Integer(1000.into()));
+        init.insert("c".to_owned(), Value::String("cookie".to_owned()));
+        init.insert("sp".to_owned(), Value::String("s2k".to_owned()));
+        let mut response = Dictionary::new();
+        response.insert("Response".to_owned(), Value::Dictionary(init));
+        let mut body = Vec::new();
+        plist::to_writer_xml(&mut body, &response)?;
+        let body: &'static str = String::from_utf8(body)?.leak();
+
+        // A third request would find nobody and fail with another error.
+        let (base, server) = answer_in_turn(vec![
+            ("POST ", "200 OK", body),
+            ("POST ", "503 Service Unavailable", ""),
+        ])
+        .await?;
+        let (client, pending) = sms_fixture()?;
+        let login = client
+            .login_srp_at(
+                &base,
+                &pending.apple_id,
+                &pending.password,
+                &Dictionary::new(),
+                None,
+            )
+            .await;
+        let error = login.err().ok_or("a busy service is not a sign-in")?;
+        assert_eq!(error.raw_code.as_deref(), Some("HTTP_503"), "{error}");
+        server.await??;
+        Ok(())
+    }
+
+    #[test]
+    fn refusals_of_a_code_are_told_apart() {
+        let status = |code| reqwest::StatusCode::from_u16(code).unwrap();
+        let service = |code: &str, message: &str| {
+            format!(r#"{{"serviceErrors":[{{"code":"{code}","message":"{message}"}}]}}"#)
+        };
+        let wrong = code_check_error(status(401), &service("-21669", "Incorrect code."));
+        assert_eq!(wrong.code, ErrorCode::AppleTwoFactorFailed);
+        assert!(!wrong.retryable && wrong.raw_code.is_none());
+
+        let locked = service("-20209", "This Apple Account has been locked.");
+        for error in [
+            code_check_error(status(401), &locked),
+            phone_step_error(status(401), None, &locked, "fixture"),
+        ] {
+            assert_eq!(error.code, ErrorCode::AppleAccountLocked);
+        }
+        for flag in [
+            "tooManyCodesValidated",
+            "securityCodeLocked",
+            "securityCodeCooldown",
+        ] {
+            let body = format!(r#"{{"securityCode":{{"{flag}":true}}}}"#);
+            let error = code_check_error(status(412), &body);
+            assert!(crate::errors::is_rate_limit(&error), "{flag}");
+            let error = phone_step_error(status(412), None, &body, "fixture");
+            assert!(crate::errors::is_rate_limit(&error), "{flag}");
+        }
+        assert!(crate::errors::is_rate_limit(&code_check_error(
+            status(429),
+            ""
+        )));
+        for code in [401, 403] {
+            let error = code_check_error(status(code), "");
+            assert_eq!(error.code, ErrorCode::AppleSessionExpired);
+        }
+        // A fault of the service is not a wrong code.
+        assert!(code_check_error(status(503), "").retryable);
+    }
+
+    /// Answers one request per entry, in order.
+    async fn answer_in_turn(
+        answers: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> std::io::Result<(String, tokio::task::JoinHandle<std::io::Result<()>>)> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            for (expected, status, body) in answers {
+                let (stream, _) = listener.accept().await?;
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await?;
+                assert!(line.starts_with(expected), "{line}");
+                reader
+                    .get_mut()
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await?;
+            }
+            Ok(())
+        });
+        Ok((base, server))
+    }
+
+    #[tokio::test]
+    async fn a_bare_401_ends_the_challenge_and_an_explained_one_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let explained = r#"{"serviceErrors":[{"code":"-28248","title":"Try again later."}]}"#;
+        for (status, body, refused, text) in [
+            ("401 Unauthorized", "", true, "HTTP 401"),
+            (
+                "401 Unauthorized\r\nX-Apple-I-Ercd: -22411",
+                "",
+                true,
+                "HTTP 401, code -22411",
+            ),
+            (
+                "401 Unauthorized",
+                explained,
+                false,
+                "Try again later. (code -28248)",
+            ),
+            ("403 Forbidden", "", false, "HTTP 403"),
+        ] {
+            let (base, server) = answer_in_turn(vec![("GET /auth ", status, body)]).await?;
+            let (client, mut pending) = sms_fixture()?;
+            pending.trusted_phones.clear();
+            let headers = HeaderMap::new();
+            let Err(error) = client
+                .request_sms_2fa_code_at(
+                    &format!("{base}/auth"),
+                    &format!("{base}/verify/phone"),
+                    &mut pending,
+                    None,
+                    &headers,
+                )
+                .await
+            else {
+                return Err(std::io::Error::other("a refusal is not a delivery").into());
+            };
+            server.await??;
+            assert_eq!(crate::errors::is_verification_refusal(&error), refused);
+            assert!(error.message.contains(text), "{error}");
+            let kept = client
+                .keep_challenge_without_sms(&mut pending, error, None, &headers)
+                .await;
+            assert_eq!(kept.is_err(), refused);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_code_already_on_its_way_can_be_entered() -> Result<(), Box<dyn std::error::Error>> {
+        let open = r#"{"trustedPhoneNumbers":[{"id":1},{"id":3}],"trustedPhoneNumber":{"id":3},"securityCode":{"length":6,"securityCodeLocked":false}}"#;
+        let locked = r#"{"trustedPhoneNumbers":[{"id":1}],"securityCode":{"length":6,"securityCodeLocked":true}}"#;
+        let limit = r#"{"serviceErrors":[{"code":-22981,"message":"Enter the last code."}]}"#;
+        for (status, body, selected, explained) in [
+            ("412 Precondition Failed", open, Some(3), false),
+            ("412 Precondition Failed", locked, None, false),
+            ("423 Locked", limit, Some(1), true),
+        ] {
+            let (base, server) = answer_in_turn(vec![("PUT /phone ", status, body)]).await?;
+            let endpoint = format!("{base}/phone");
+            let (client, mut pending) = sms_fixture()?;
+            let sent = client
+                .request_sms_2fa_code_at(
+                    &endpoint,
+                    &endpoint,
+                    &mut pending,
+                    None,
+                    &HeaderMap::new(),
+                )
+                .await;
+            server.await??;
+            assert_eq!(sent.is_ok(), selected.is_some(), "{body}");
+            assert_eq!(pending.selected_phone_id, selected);
+            assert_eq!(pending.sms_error.is_some(), explained);
+        }
         Ok(())
     }
 

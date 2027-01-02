@@ -46,6 +46,7 @@ pub enum ErrorCode {
     AppleBundleIdUnavailable,
     AppleActiveAppLimitReached,
     AppleAccountLocked,
+    AppleSignInPaused,
     AppleTwoFactorFailed,
     AppleSmsUnavailable,
     AppleDevelopmentCertificateUnavailable,

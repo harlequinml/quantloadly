@@ -16,11 +16,12 @@ public enum QLErrorText {
         "APPLE_TOKEN_PLATFORM_REJECTED":
             String(localized: "Apple rejected the sign-in token for this platform. Try another Anisette server."),
         "APPLE_INVALID_CREDENTIALS":
-            String(localized: "The Apple ID or password is incorrect."),
+            String(localized: "Apple did not accept this Apple ID or password.")
+            + " " + String(localized: "Check them at account.apple.com first: repeated attempts can lock the account."),
         "APPLE_SESSION_EXPIRED":
             String(localized: "The Apple ID session has expired. Sign in again."),
         "APPLE_GRAND_SLAM_UNAVAILABLE":
-            String(localized: "Apple's sign-in service is unavailable. Try again later."),
+            String(localized: "Apple's service is unavailable. Try again later."),
         "APPLE_EDGE_REJECTED":
             String(localized: "Apple's servers refused the request. Try again later."),
         "APPLE_APP_ID_LIMIT_REACHED":
@@ -32,7 +33,11 @@ public enum QLErrorText {
         "APPLE_ACTIVE_APP_LIMIT_REACHED":
             String(localized: "The free team already has the maximum number of apps on this device. Remove one before installing another."),
         "APPLE_ACCOUNT_LOCKED":
-            String(localized: "This Apple ID is locked. Unlock it with Apple, then sign in again."),
+            String(localized: "Apple has locked this Apple ID.")
+            + " " + String(localized: "Unlock it at iforgot.apple.com. If it is not locked there, change its password.")
+            + " " + String(localized: "Then wait a day and sign in once."),
+        "APPLE_SIGN_IN_PAUSED":
+            String(localized: "Sign-in is paused so that Apple does not lock the account."),
         "APPLE_TWO_FACTOR_FAILED":
             String(localized: "Two-factor verification failed. Check the code and try again."),
         "APPLE_SMS_UNAVAILABLE":
@@ -120,9 +125,28 @@ public enum QLErrorText {
     }
 
     /// The localized explanation followed by the daemon's diagnostic text.
-    public static func describe(code: String?, detail: String) -> String {
+    ///
+    /// For a paused sign-in, `rawCode` holds the seconds left.
+    public static func describe(
+        code: String?, detail: String, rawCode: String? = nil, now: Date = .now
+    ) -> String {
+        if code == "APPLE_SIGN_IN_PAUSED", let summary = summary(for: "APPLE_SIGN_IN_PAUSED"),
+           let seconds = rawCode.flatMap(TimeInterval.init) {
+            let time = now.addingTimeInterval(seconds).formatted(date: .abbreviated, time: .shortened)
+            return describe(
+                summary: summary + " " + String(localized: "You can try again after \(time)."), detail: detail
+            )
+        }
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let code, let summary = summary(for: code) else { return detail }
+        // The number tells a wrong password from a refusal before the password was checked.
+        if code == "APPLE_INVALID_CREDENTIALS", let rawCode, !detail.isEmpty, !detail.contains(rawCode) {
+            return describe(summary: summary, detail: "\(detail) (\(rawCode))")
+        }
+        return describe(summary: summary, detail: detail)
+    }
+
+    private static func describe(summary: String, detail: String) -> String {
         guard !detail.isEmpty, detail != summary else { return summary }
         return String(localized: "\(summary)\nDetails: \(detail)")
     }

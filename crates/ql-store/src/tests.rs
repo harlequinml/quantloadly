@@ -231,6 +231,62 @@ fn refresh_reservation_is_shared_across_state_connections() {
     assert!(second.try_refresh_guard().unwrap().is_some());
 }
 
+#[test]
+fn sign_in_reservation_is_shared_across_state_connections() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("state.db");
+    let first = StateStore::open(&path).unwrap();
+    let second = StateStore::open(&path).unwrap();
+    let guard = first.try_sign_in_guard().unwrap().unwrap();
+    assert!(first.try_sign_in_guard().unwrap().is_none());
+    assert!(second.try_sign_in_guard().unwrap().is_none());
+    drop(guard);
+    assert!(second.try_sign_in_guard().unwrap().is_some());
+}
+
+#[test]
+fn setting_updates_from_several_connections_are_not_lost() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("state.db");
+    StateStore::open(&path).unwrap();
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let store = StateStore::open(&path).unwrap();
+            std::thread::spawn(move || {
+                for _ in 0..25 {
+                    store
+                        .update_setting("counter", |count: &mut u32| {
+                            *count += 1;
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let store = StateStore::open(&path).unwrap();
+    assert_eq!(store.get_setting::<u32>("counter").unwrap(), Some(100));
+
+    // A failed change saves nothing, and a damaged value starts anew.
+    let failed = store.update_setting("counter", |count: &mut u32| {
+        *count = 0;
+        Err::<(), _>(QlError::new(ErrorCode::Internal, "fixture", false))
+    });
+    assert!(failed.is_err());
+    assert_eq!(store.get_setting::<u32>("counter").unwrap(), Some(100));
+    store.set_setting("counter", &"damaged").unwrap();
+    store
+        .update_setting("counter", |count: &mut u32| {
+            *count += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.get_setting::<u32>("counter").unwrap(), Some(1));
+}
+
 // Child processes briefly share every descriptor until exec closes it. A guard
 // must release its lock explicitly, or a concurrent spawn keeps it held.
 #[test]

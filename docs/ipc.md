@@ -1,6 +1,6 @@
 # Quantloadly IPC protocol 1
 
-The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. The server advertises job recovery with `supports_job_status`. The daemon advertises server lists for all Anisette modes with `supports_anisette_server_lists`. The GUI uses its bundled daemon if an older socket server lacks either capability. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
+The daemon exchanges UTF-8 newline-delimited JSON-RPC 2.0. Requests are bounded to 1 MiB. Clients call `daemon.hello` and compare `protocol` before issuing product requests. The answer lists the capabilities of the daemon: `supports_job_status` (job recovery), `supports_anisette_server_lists` (server lists for all Anisette modes), `supports_install_identity` (remembered signing identities) and `supports_sign_in_limits` (limits that keep Apple from locking the account). The GUI uses its bundled daemon if an older socket server lacks one of them. An omitted request ID identifies a notification, which the daemon ignores. An explicit null ID remains distinct.
 
 - **Child process.** The GUI can own a `quantloadlyd serve --stdio` child. Closing the connection ends the notification stream.
 - **Direct binding.** `quantloadlyd serve --socket <path>` binds a Unix-domain socket inside a user-private directory. Its path must fit in 103 bytes (104-byte `sun_path` minus NUL). The GUI checks `QUANTLOADLY_LAUNCHD_SOCKET`, then its conventional application support socket location, and falls back to a child.
@@ -25,7 +25,9 @@ Job notifications include `job_id`, `stage`, `percent`, `message`, `terminal`, `
 
 `devices.list` returns `device_error` with a domain error if the iOS device service fails. The available Local Mac entry can still be returned. A successful discovery with no iPhone or iPad returns `device_error: null`. `refresh.now` propagates discovery failures as errors. `accounts.teams` reads available Apple Developer teams for an authenticated account. With multiple teams, supply `team_id` for Apple ID jobs.
 
-`accounts.login` answers `needs_2fa` with the challenge state: `session_id`, `method`, `trusted_phones`, `selected_phone_id`, `selected_phone_mode` and the optional `sms_error`. `sms_error` has the fields of an application error and says why Apple did not send the first SMS. The challenge then stays open. Its `method` is `trusted_device`, or `sms` without a selected phone if Apple accepts only SMS for the account.
+`accounts.login` answers `needs_2fa` with the challenge state: `session_id`, `method`, `trusted_phones`, `selected_phone_id`, `selected_phone_mode` and the optional `sms_error`. `sms_error` has the fields of an application error and says why Apple did not send the first SMS. The challenge then stays open. Its `method` is `trusted_device`, or `sms` without a selected phone if Apple accepts only SMS for the account. `sms_error` together with a selected phone means that Apple sent no new code but still accepts the last one. `accounts.requestSms2fa` answers with the same fields. If Apple turns the request for a code away without a reason (HTTP 401), both methods fail with `APPLE_EDGE_REJECTED` and the raw code `HTTP-401`, and the challenge is closed.
+
+The daemon limits sign-ins to keep Apple from locking the account; the values are in `crates/ql-core/src/sign_in_guard.rs`. During a pause `accounts.login` fails with `APPLE_SIGN_IN_PAUSED` without contacting anyone. The raw code is the number of seconds left, or null if another sign-in is still running. `accounts.submit2fa` answers with the same code after the third wrong code of a day. Any fault after an accepted code is reported as `APPLE_SESSION_EXPIRED`, because the code cannot be used again. `APPLE_SIGN_IN_PAUSED`, `APPLE_SESSION_EXPIRED`, `APPLE_ACCOUNT_LOCKED` and `APPLE_INVALID_CREDENTIALS` close the challenge. `accounts.requestSms2fa` fails with `APPLE_SMS_UNAVAILABLE` within a minute after an SMS that Apple sent and after five requests in an hour; the challenge stays open. `supports_sign_in_limits` in `daemon.hello` announces these limits. The app does not sign in through a socket daemon without them.
 
 `accounts.signOut` takes `apple_id` and removes its local login session while keeping the signing keys in the vault. `accounts.remove` also erases the local signing keys for that Apple ID. `accounts.listCertificates` lists Apple Development certificates for the active or specified `team_id`, and `accounts.revokeCertificate` revokes a certificate by `serial_number` (requiring `"confirmed": true`). Settings supports optional `allow_custom_local_anisette` and `custom_anisette_url` fields to permit custom `http://` or `https://` localhost/LAN Anisette v3 servers.
 
@@ -33,14 +35,12 @@ For device installation, use `pkcs12` with both `p12_path` and `mobileprovision_
 
 ## Installation and refresh extensions
 
-`daemon.hello` advertises `supports_install_identity`. The app falls back to its bundled daemon if an older socket service lacks this capability. Legacy `save_password` parameters are ignored.
-
 - `devices.watch` with boolean `enabled` controls a per-connection subscription. On `devices.changed`, refresh the snapshot with `devices.list`. Disconnect cancels the listener.
 - `job.start` accepts `expected_source_id` and `plugin_profiles` keyed by relative bundle path. `ipa.inspect` returns `has_embedded_profile` for each plugin. Presence alone does not establish validity.
 - `apps.list` returns `apps`, `installations` and the last 100 `history` entries. Managed rows include `effective_expiry`, `next_refresh`, and `cache_bytes`. Input paths and recipes remain in the daemon. Removing managed inputs preserves the signing identity.
 - `refresh.now` accepts a managed `app_id` and `force`. A no-op returns `started=false` and `waiting_for_device`. The terminal message counts refreshed, failed and skipped apps. A concurrent run may report `DEVICE_BUSY` asynchronously through job status. A pending or replaced source cannot be forced. An app stopped by `fatal_error` is retried only when `app_id` names it and `force` is set. The CLI reports a failure if any app failed. Skipped devices alone do not cause a nonzero exit.
 - The helper reads `privacy_mode`, `notifications_enabled` and each row's `effective_expiry` from CLI status. Notifications default to off.
 
-## Auto-Refresh settings in 1.2.0
+## Auto-Refresh settings
 
 Use `refresh_window_hours` (default 120) in application settings. The GUI offers 120, 114, …, 6 hours. Older `refresh_interval_minutes` inputs are ignored. Settings and CLI status responses omit that field. The expiry window and retry rules apply to scheduled work. Manual refresh remains available.

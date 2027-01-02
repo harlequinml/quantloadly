@@ -18,7 +18,7 @@ use x509_certificate::X509Certificate;
 use crate::errors::{is_transient_http_status, map_apple_error, map_apple_http_error};
 use crate::gsa::AuthenticatedSession;
 use crate::profile::{
-    ProtocolProfile, apple_http_builder, read_response_body, service_retry_delay,
+    ProtocolProfile, apple_http_builder, connection_error, read_response_body, service_retry_delay,
     validate_apple_url,
 };
 
@@ -92,6 +92,26 @@ pub fn compute_app_id_quota(
     }
 }
 
+const SERVICES: &str = "https://developerservices2.apple.com/services/QH65B2";
+/// Registering an App ID or a certificate can take Apple longer than a login step.
+const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+/// Marks a request that ended without an answer, so that its effect is unknown.
+const NO_ANSWER: &str = "NO_ANSWER";
+
+fn service_url(services: &str, endpoint: &str) -> String {
+    format!("{services}/{endpoint}.action?clientId=XABBG36SBA")
+}
+
+fn answer_lost(error: &QlError) -> bool {
+    error.raw_code.as_deref() == Some(NO_ANSWER)
+}
+
+fn changes_nothing(endpoint: &str) -> bool {
+    let name = endpoint.rsplit('/').next().unwrap_or(endpoint);
+    name.starts_with("list") || name.starts_with("download")
+}
+
 /// Apple Developer Services (`developerservices2.apple.com/services/QH65B2/`) client.
 pub struct DeveloperClient {
     http: reqwest::Client,
@@ -125,15 +145,35 @@ impl DeveloperClient {
         extra_body: Dictionary,
         anisette_headers: &HeaderMap,
     ) -> Result<Dictionary, QlError> {
-        let url = format!(
-            "https://developerservices2.apple.com/services/QH65B2/{endpoint}.action?clientId=XABBG36SBA"
-        );
+        let url = service_url(SERVICES, endpoint);
         let _ = validate_apple_url(&url)?;
         self.send_qh65b2_at(&url, endpoint, extra_body, anisette_headers)
             .await
     }
 
+    /// Sends a request. One that changes nothing is sent once more if its answer got lost.
     async fn send_qh65b2_at(
+        &self,
+        url: &str,
+        endpoint: &str,
+        body: Dictionary,
+        anisette_headers: &HeaderMap,
+    ) -> Result<Dictionary, QlError> {
+        let first = self
+            .send_once_at(url, endpoint, body.clone(), anisette_headers)
+            .await;
+        match first {
+            Err(error) if answer_lost(&error) && changes_nothing(endpoint) => {
+                warn!(%error, "no answer from Developer Services; asking once more");
+                tokio::time::sleep(RETRY_PAUSE).await;
+                self.send_once_at(url, endpoint, body, anisette_headers)
+                    .await
+            }
+            other => other,
+        }
+    }
+
+    async fn send_once_at(
         &self,
         url: &str,
         endpoint: &str,
@@ -207,6 +247,7 @@ impl DeveloperClient {
             let resp = self
                 .http
                 .post(url)
+                .timeout(ANSWER_LIMIT)
                 .headers(headers.clone())
                 .body(xml_buf.clone())
                 .send()
@@ -214,13 +255,25 @@ impl DeveloperClient {
                 .map_err(|e| {
                     QlError::new(
                         ErrorCode::AppleGrandSlamUnavailable,
-                        format!("Developer Services {endpoint} failed: {e}"),
+                        format!(
+                            "Developer Services {endpoint} failed: {}",
+                            connection_error(&e)
+                        ),
                         true,
                     )
+                    .with_raw_code(NO_ANSWER)
                 })?;
 
             let status = resp.status();
-            let bytes = read_response_body(resp, ErrorCode::AppleGrandSlamUnavailable).await?;
+            let bytes = read_response_body(resp, ErrorCode::AppleGrandSlamUnavailable)
+                .await
+                .map_err(|error| {
+                    if error.retryable {
+                        error.with_raw_code(NO_ANSWER)
+                    } else {
+                        error
+                    }
+                })?;
             if status.as_u16() == 503 && attempt + 1 < max_attempts {
                 let jitter_ms = rand::thread_rng().gen_range(0..=100);
                 warn!("Developer Services returned HTTP 503; retrying after a backoff");
@@ -451,6 +504,58 @@ impl DeveloperClient {
         find_matching_cert(&response, key_pem, public_key, Utc::now())
     }
 
+    /// Registers an App ID. If the answer gets lost, Apple may still have registered it, so the list
+    /// is checked before the one further try: a free account has only ten App IDs a week.
+    async fn add_app_id(
+        &self,
+        services: &str,
+        request: Dictionary,
+        bundle_id: &str,
+        remaining: Option<i64>,
+        anisette: &HeaderMap,
+    ) -> Result<(String, Option<i64>), QlError> {
+        const ADD: &str = "ios/addAppId";
+        const LIST: &str = "ios/listAppIds";
+        let url = service_url(services, ADD);
+        let mut added = self
+            .send_qh65b2_at(&url, ADD, request.clone(), anisette)
+            .await;
+        if let Err(error) = &added
+            && answer_lost(error)
+        {
+            warn!(%error, "the answer to an App ID registration got lost; checking the list");
+            tokio::time::sleep(RETRY_PAUSE).await;
+            let mut team = Dictionary::new();
+            if let Some(id) = request.get("teamId") {
+                team.insert("teamId".to_owned(), id.clone());
+            }
+            let Ok(list) = self
+                .send_qh65b2_at(&service_url(services, LIST), LIST, team, anisette)
+                .await
+            else {
+                return Err(error.clone());
+            };
+            if let Some(id) = registered_id(&list, bundle_id)? {
+                return Ok((id, quota_after_add(remaining, &list)));
+            }
+            added = self.send_qh65b2_at(&url, ADD, request, anisette).await;
+        }
+        let added = added?;
+        let id = added
+            .get("appId")
+            .and_then(Value::as_dictionary)
+            .and_then(|d| d.get("appIdId"))
+            .and_then(Value::as_string)
+            .ok_or_else(|| {
+                QlError::new(
+                    ErrorCode::AppleGrandSlamUnavailable,
+                    "addAppId response missing appIdId",
+                    false,
+                )
+            })?;
+        Ok((id.to_owned(), quota_after_add(remaining, &added)))
+    }
+
     /// Registers `bundle_id` as an App ID if needed and downloads a fresh `.mobileprovision`.
     pub async fn ensure_app_id_and_profile(
         &self,
@@ -493,21 +598,11 @@ impl DeveloperClient {
                         clean_name
                     }),
                 );
-                let added = self.send_qh65b2("ios/addAppId", add_req, anisette).await?;
-                remaining_app_ids = quota_after_add(remaining_app_ids, &added);
-                added
-                    .get("appId")
-                    .and_then(Value::as_dictionary)
-                    .and_then(|d| d.get("appIdId"))
-                    .and_then(Value::as_string)
-                    .ok_or_else(|| {
-                        QlError::new(
-                            ErrorCode::AppleGrandSlamUnavailable,
-                            "addAppId response missing appIdId",
-                            false,
-                        )
-                    })?
-                    .to_owned()
+                let (id, remaining) = self
+                    .add_app_id(SERVICES, add_req, bundle_id, remaining_app_ids, anisette)
+                    .await?;
+                remaining_app_ids = remaining;
+                id
             }
         };
 
@@ -1261,5 +1356,143 @@ mod tests {
         let bodies = server.await.unwrap();
         assert!(bodies[1].contains("TEAM1"));
         assert!(bodies[1].contains("ABC123"));
+    }
+
+    /// Answers each connection with the next body, or closes it without an answer.
+    async fn developer_fixture(
+        answers: Vec<Option<&'static str>>,
+    ) -> (
+        DeveloperClient,
+        String,
+        tokio::task::JoinHandle<Vec<String>>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let services = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in answers {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).await.unwrap();
+                let path = request.split(' ').nth(1).unwrap();
+                asked.push(path.split(['/', '.']).nth(2).unwrap().to_owned());
+                let mut length = 0;
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap() > 2 {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                reader.read_exact(&mut vec![0; length]).await.unwrap();
+                if let Some(rows) = answer {
+                    let body = format!(
+                        "<plist version=\"1.0\"><dict><key>resultCode</key><integer>0</integer>{rows}</dict></plist>"
+                    );
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let stream = reader.get_mut();
+                    stream.write_all((head + &body).as_bytes()).await.unwrap();
+                }
+            }
+            asked
+        });
+        let client = DeveloperClient {
+            http: apple_http_builder()
+                .https_only(false)
+                .no_proxy()
+                .retry(reqwest::retry::never())
+                .build()
+                .unwrap(),
+            profile: ProtocolProfile::compiled_default().unwrap(),
+            session: AuthenticatedSession {
+                apple_id: "test@example.com".to_owned(),
+                adsid: "adsid".to_owned(),
+                gs_idms_token: "gs".to_owned(),
+                xcode_token: "xcode".to_owned(),
+                client_info: "ci".to_owned(),
+                user_agent: "ua".to_owned(),
+            },
+        };
+        (client, services, server)
+    }
+
+    #[tokio::test]
+    async fn a_lost_app_id_answer_never_registers_the_id_twice() {
+        const LISTED: &str = "<key>availableQuantity</key><integer>9</integer><key>appIds</key><array><dict><key>identifier</key><string>com.example.app</string><key>appIdId</key><string>LISTED</string></dict></array>";
+        const EMPTY: &str = "<key>appIds</key><array/>";
+        const ADDED: &str = "<key>appId</key><dict><key>appIdId</key><string>ADDED</string></dict>";
+
+        let cases = [
+            (vec![Some(ADDED)], Some("ADDED"), vec!["addAppId"]),
+            (
+                vec![None, Some(LISTED)],
+                Some("LISTED"),
+                vec!["addAppId", "listAppIds"],
+            ),
+            (
+                vec![None, Some(EMPTY), Some(ADDED)],
+                Some("ADDED"),
+                vec!["addAppId", "listAppIds", "addAppId"],
+            ),
+            (
+                vec![None, Some(EMPTY), None],
+                None,
+                vec!["addAppId", "listAppIds", "addAppId"],
+            ),
+            (
+                vec![None, None, None],
+                None,
+                vec!["addAppId", "listAppIds", "listAppIds"],
+            ),
+        ];
+        for (answers, expected, asked) in cases {
+            let (client, services, server) = developer_fixture(answers).await;
+            let result = client
+                .add_app_id(
+                    &services,
+                    Dictionary::new(),
+                    "com.example.app",
+                    Some(10),
+                    &HeaderMap::new(),
+                )
+                .await;
+            assert_eq!(server.await.unwrap(), asked);
+            match expected {
+                Some(id) => assert_eq!(result.unwrap(), (id.to_owned(), Some(9))),
+                None => {
+                    let error = result.unwrap_err();
+                    assert!(error.retryable);
+                    assert!(error.message.contains("without an answer"), "{error:?}");
+                    assert!(!error.message.contains("http"), "{error:?}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_requests_that_change_nothing_are_repeated() {
+        for (endpoint, asked) in [
+            ("ios/listDevices", 2),
+            ("ios/downloadTeamProvisioningProfile", 2),
+            ("ios/submitDevelopmentCSR", 1),
+            ("ios/revokeDevelopmentCert", 1),
+        ] {
+            let (client, services, server) = developer_fixture(vec![None; asked]).await;
+            let url = service_url(&services, endpoint);
+            let error = client
+                .send_qh65b2_at(&url, endpoint, Dictionary::new(), &HeaderMap::new())
+                .await
+                .unwrap_err();
+            assert!(answer_lost(&error), "{error:?}");
+            assert_eq!(server.await.unwrap().len(), asked, "{endpoint}");
+        }
     }
 }

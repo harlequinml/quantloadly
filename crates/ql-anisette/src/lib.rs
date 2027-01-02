@@ -187,10 +187,6 @@ impl AnisetteHeaders {
             "X-Apple-I-MD-RINFO".to_owned(),
             Value::String(self.routing_info.clone()),
         );
-        d.insert(
-            "X-Apple-I-SRL-NO".to_owned(),
-            Value::String(CLIENT_SERIAL_NUMBER.to_owned()),
-        );
         d.insert("capp".to_owned(), Value::String(CLIENT_APP_NAME.to_owned()));
         d.insert(
             "X-Apple-I-TimeZone".to_owned(),
@@ -678,6 +674,7 @@ impl RemoteV3AnisetteProvider {
             .header("User-Agent", &client_info.user_agent)
             .header("X-Apple-I-MD-LU", state.md_lu_hex())
             .header("X-Mme-Device-Id", &state.device_id)
+            .header("X-Apple-I-SRL-NO", CLIENT_SERIAL_NUMBER)
             .header("Connection", "close")
             .body(xml_buf)
             .send()
@@ -704,7 +701,8 @@ impl RemoteV3AnisetteProvider {
                 ErrorCode::AppleEdgeRejected,
                 format!("Apple provisioning returned HTTP {}", status.as_u16()),
                 false,
-            ));
+            )
+            .with_raw_code(format!("HTTP_{}", status.as_u16())));
         }
 
         let parsed: Dictionary = plist::from_bytes(text.as_bytes()).map_err(|e| {
@@ -1074,10 +1072,7 @@ mod tests {
         };
         let cpd = headers.to_cpd();
         assert_eq!(cpd["capp"].as_string(), Some(CLIENT_APP_NAME));
-        assert_eq!(
-            cpd["X-Apple-I-SRL-NO"].as_string(),
-            Some(CLIENT_SERIAL_NUMBER)
-        );
+        assert!(!cpd.contains_key("X-Apple-I-SRL-NO"));
         let hdr_debug = format!("{headers:?}");
         assert!(!hdr_debug.contains("secret-machine"));
         assert!(!hdr_debug.contains("secret-otp"));
@@ -1113,12 +1108,19 @@ mod tests {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
+                let mut serial = None;
                 while reader.read_line(&mut line).await.unwrap() > 0 {
                     if line == "\r\n" {
                         break;
                     }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("X-Apple-I-SRL-NO")
+                    {
+                        serial = Some(value.trim().to_owned());
+                    }
                     line.clear();
                 }
+                assert_eq!(serial.as_deref(), Some(CLIENT_SERIAL_NUMBER));
                 let body = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Response</key><dict><key>Status</key><dict><key>ec</key><integer>-22421</integer><key>em</key><string>Anisette error</string></dict></dict></dict></plist>"#;
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

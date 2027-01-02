@@ -45,7 +45,8 @@ CHALLENGE = {
 }
 ACCOUNT = {"apple_id": "fixture@example.invalid", "is_paid": False, "anisette_origin": "remote"}
 FIXED_RESULTS = {
-    "daemon.hello": {"protocol": 1, "version": "fixture", "pid": os.getpid(), "transport": "stdio"},
+    "daemon.hello": {"protocol": 1, "version": "fixture", "pid": os.getpid(), "transport": "stdio",
+                     "supports_sign_in_limits": True},
     "settings.get": SETTINGS,
     "devices.list": {"devices": []},
     "accounts.list": {"accounts": []},

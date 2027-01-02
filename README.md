@@ -17,9 +17,9 @@ Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 
 
 ## Download
 
-**Version `1.2.6`.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
+**Version `1.2.7`.** Quantloadly ships exclusively through [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) as source, an arm64 DMG, and an arm64 PKG. Both installers contain the ad-hoc-signed app. The DMG and PKG are unsigned and there is no Apple notarization. Verify the published SHA-256 digests or [build from source](CONTRIBUTING.md#build-and-test).
 
-**New in 1.2.6** — when Apple does not send the SMS code, the sign-in stays open for a code from an Apple device or another trusted number. [Release notes](docs/release-notes/v1.2.6.md)
+**New in 1.2.7** — sign-in works with the changes that Apple made on 1 January 2027, and limits on repeated attempts lower the risk of a locked Apple ID. [Release notes](docs/release-notes/v1.2.7.md)
 
 ## Quick start
 
@@ -32,7 +32,7 @@ Quantloadly is an open-source sideloader for **Apple Silicon Macs running macOS 
 
 Keep the installed copy on your device. Select the new IPA with the same original Bundle ID, device and Apple Developer team. Check the final ID in **Review** and choose **Update**. For a managed app, **Apps & Devices → Replace IPA…** starts this flow. Existing registrations are reused. A new extension or an ID missing from Apple's list may still require a slot.
 
-When upgrading from 1.0.1, Quantloadly backs up local data before the schema upgrade. See [Restore the database](docs/usage.md#restore-the-database). If you used a custom ID in 1.0.0 without a saved Auto-Refresh record, enter that ID once before signing. See the [upgrade guide](docs/usage.md#update-an-existing-installation).
+See the [upgrade guide](docs/usage.md#update-an-existing-installation) for custom IDs and apps installed by version 1.0.0. Quantloadly backs up its database before a schema upgrade: see [Restore the database](docs/usage.md#restore-the-database).
 
 ## What you can do
 
@@ -49,7 +49,7 @@ Automated checks cover IPC, synthetic signing fixtures, and macOS build and inst
 
 ## Documentation
 
-- [Руководство на русском](docs/usage.ru.md) · The main screens also support Russian.
+- [Руководство на русском](docs/usage.ru.md) · The whole interface is available in Russian.
 - [User guide](docs/usage.md) for signing modes, CLI commands, and troubleshooting
 - [Contributing](CONTRIBUTING.md) for source builds, development tools, and local checks
 - [Changelog](CHANGELOG.md) for release history and work on `main`

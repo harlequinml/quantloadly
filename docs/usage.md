@@ -20,7 +20,7 @@ Use the experimental **Local Mac** target for a compatible Apple Silicon iOS app
 
 Choose the same device, original IPA bundle identifier and Apple Developer team. The review shows the signed identifier and an estimate of new App IDs. Clear a conflicting manual ID. Quantloadly reuses the stored identifier, including a custom one, and restores extension IDs by relative bundle path. New extensions and identifiers absent from Apple's current list can require registration. Only Apple can confirm available slots.
 
-For apps installed with 1.0.0, Quantloadly reads an existing managed-app record, including a paused one. If you used a custom ID without a saved record, check the installed ID under **Apps & Devices → Installed**. Enter it once in **Advanced options → Bundle ID** before signing. Version 1.0.1 remembers it even if you disable Auto-Refresh or remove the cached inputs.
+If an app was installed by version 1.0.0 with a custom ID and has no saved record, check the installed ID under **Apps & Devices → Installed** and enter it once in **Advanced options → Bundle ID** before signing. Quantloadly remembers it even if you disable Auto-Refresh or remove the cached inputs.
 
 **Replace IPA…** checks the original ID, opens Sideload and enables refresh for the new source. Review the settings and complete the installation. A failed transfer leaves the old source available. If the outcome is uncertain, check the installed version first. A manual reinstall of the correct version reconciles the local record. **Normal install** preserves the original bytes. For P12 signing choose missing extension profiles in Review. Profiles must cover the installed IDs.
 
@@ -32,7 +32,7 @@ Refresh all and individual refresh skip unconfirmed and replaced installations. 
 
 If an error stops one app, fix the cause shown under it and choose **Try again**. Turning Auto-Refresh for the app off and on has the same effect. Both use the saved IPA.
 
-Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Version 1.2.0 keeps your threshold and ignores old minute schedules, including the diagnostic override. Use **Refresh all** for a manual attempt.
+Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Use **Refresh all** for a manual attempt.
 
 ## CLI
 
@@ -61,6 +61,9 @@ quantloadlyd cli profile-reset --confirm
 | --- | --- |
 | Device missing | Unlock it, confirm the trust prompt and USB cable, and check Finder. For Wi-Fi, verify prior USB pairing and the Finder setting. |
 | Apple does not send the SMS code | Apple can temporarily refuse to send codes to a phone number. It does not say why, and repeated requests may make the wait longer. Enter a code from an Apple device instead: on an iPhone open **Settings → your name → Sign-In & Security → Get Verification Code**. Without such a device, try again later, for example the next day. |
+| Apple does not accept the password | Show the password with the eye button and check the keyboard language. Then sign in with the same password at [account.apple.com](https://account.apple.com): after an account was unlocked, its password may have changed. Try again in the app only once it works there. |
+| Sign-in is paused | Apple locks accounts after too many sign-ins in a short time, so the app limits them: 3 an hour and 6 a day for one Apple ID, and a longer wait after each refusal. Wait until the time in the message. Resetting Anisette or restarting does not shorten the pause. |
+| Apple has locked the Apple ID | Unlock it at [iforgot.apple.com](https://iforgot.apple.com). Some users of other sideloading apps found the account unlocked there and had to change its password. Then wait a day and sign in once. Do not try other sideloading apps in between: Apple counts their sign-ins too. Use a separate Apple ID for sideloading. |
 | Sign-in stalls or fails | Check the Remote Anisette provider and consent in Settings. If using a self-hosted localhost or LAN server, opt in to **Allow custom local Anisette** and enter its URL in Settings. Review which data the provider receives and complete any 2FA prompt. See the [security policy](../SECURITY.md). |
 | Apple reports an existing certificate or pending request | If you have its private key, import the exported `.p12` in Settings and enable **Use with Apple ID**. Otherwise use **Manage…** in Settings (or **Manage Certificates** on the error notice) to inspect and revoke an unused Apple Development certificate, or review pending requests in your Apple Developer account or Xcode before retrying. |
 | Device disconnected before upload | Auto-Refresh checks connectivity for up to 8 seconds before preparing each app. When opening the upload connection, it allows up to 30 seconds to reconnect. Unlock the device and connect it over USB. If the timeout expires before transfer, wait for the device to appear and choose **Refresh all**. |
@@ -81,7 +84,7 @@ Quantloadly keeps its SQLite database, vault, managed app inputs, logs, and sock
 
 ## Restore the database
 
-Version 1.1.0 or later upgrades the database schema from 2 to 3 on first start. Before the upgrade it writes a checked copy, `state.db.schema2-<time>.bak`, in `~/Library/Application Support/Quantloadly`. If the upgrade fails, the database is left unchanged and the error is shown.
+On first start Quantloadly upgrades a database of version 1.0.x from schema 2 to 3. Before the upgrade it writes a checked copy, `state.db.schema2-<time>.bak`, in `~/Library/Application Support/Quantloadly`. If the upgrade fails, the database is left unchanged and the error is shown.
 
 To go back to the saved copy, for example before reinstalling 1.0.1:
 

@@ -79,6 +79,7 @@ public final class AppViewModel {
     var navigateToInstall = false
     var reauthenticate: String?
     var supportsDeviceWatch = false
+    var daemonLacksSignInLimits = false
     var deviceTask: Task<Void, Never>?
     private var discoveryID = UUID()
     var installedAppsID = UUID()
@@ -212,12 +213,14 @@ public final class AppViewModel {
                 // After an update the previous daemon may still be running. Keep it only
                 // while it may own a job that this launch has to recover.
                 let outdated = savedJobID() == nil
-                    && Self.isAnotherRelease(hello.version)
+                    && (Self.isAnotherRelease(hello.version) || hello.supportsSignInLimits != true)
                 if hello.transport != "stdio"
                     && (outdated || hello.supportsJobStatus != true
                         || hello.supportsAnisetteServerLists != true || !supportsDeviceWatch) {
                     await client.disconnect()
                     try await connectBundledDaemon()
+                } else {
+                    daemonLacksSignInLimits = hello.supportsSignInLimits != true
                 }
             } catch is CancellationError {
                 return

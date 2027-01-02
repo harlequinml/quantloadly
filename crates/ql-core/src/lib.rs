@@ -95,6 +95,7 @@ fn remove_account_with_vault(
 }
 
 mod authentication;
+mod sign_in_guard;
 pub use authentication::{
     complete_apple_2fa, finalize_authenticated_session, obtain_anisette_headers,
     request_apple_sms_2fa, start_apple_login,

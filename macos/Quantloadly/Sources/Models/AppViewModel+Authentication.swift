@@ -11,6 +11,14 @@ extension AppViewModel {
             authError = String(localized: "Review and allow Remote Anisette to sign in")
             return false
         }
+        // An earlier daemon is kept only while it may own a job. It would sign in without the
+        // limits that protect the account.
+        guard !daemonLacksSignInLimits else {
+            authError = String(
+                localized: "An earlier background service is finishing a job. Reopen Quantloadly after it ends, then sign in."
+            )
+            return false
+        }
         isAuthenticating = true
         authError = nil
         smsStatusMessage = nil
@@ -27,13 +35,7 @@ extension AppViewModel {
                 trustedPhones = res.trustedPhones ?? []
                 selectedPhoneId = res.selectedPhoneId
                 selectedPhoneMode = res.selectedPhoneMode ?? "sms"
-                if pending2FAMethod == "sms", selectedPhoneId != nil {
-                    smsStatusMessage = String(localized: "Verification code requested")
-                }
-                if let refusal = res.smsError {
-                    authError = QLErrorText.describe(code: refusal.code, detail: refusal.message)
-                    appendLog("SMS 2FA request failed: \(refusal.message)")
-                }
+                showSMSResult(res.smsError)
                 appendLog("2FA code required (\(pending2FAMethod)) for \(redact(email))")
                 return false
             }
@@ -69,8 +71,7 @@ extension AppViewModel {
             }
             selectedPhoneId = deliveredTo
             selectedPhoneMode = res.selectedPhoneMode ?? "sms"
-            smsStatusMessage = String(localized: "Verification code requested")
-            appendLog("Requested a phone verification code")
+            showSMSResult(res.smsError)
         } catch {
             guard pending2FASessionId == sid else { return }
             resetExpired2FA(error)
@@ -109,6 +110,17 @@ extension AppViewModel {
         }
     }
 
+    /// Apple can refuse a new SMS and still accept the last code. The phone stays selected then.
+    private func showSMSResult(_ refusal: SMSErrorDTO?) {
+        if let refusal {
+            authError = QLErrorText.describe(code: refusal.code, detail: refusal.message)
+            appendLog("SMS 2FA request failed: \(refusal.message)")
+        } else if pending2FAMethod == "sms", selectedPhoneId != nil {
+            smsStatusMessage = String(localized: "Verification code requested")
+            appendLog("Requested a phone verification code")
+        }
+    }
+
     private func selectSignedInAccount(_ account: AccountRecordDTO) {
         if let index = accounts.firstIndex(where: { $0.appleId == account.appleId }) {
             accounts[index] = account
@@ -131,9 +143,32 @@ extension AppViewModel {
         clear2FA()
     }
 
+    /// Warns about input that is easy to miss in a hidden password. The password is sent unchanged.
+    nonisolated static func passwordHint(_ password: String) -> String? {
+        if password != password.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return String(localized: "The password starts or ends with a space.")
+        }
+        if password.unicodeScalars.contains(where: { !$0.isASCII }) {
+            return String(localized: "The password contains characters outside the English layout. Check the keyboard language.")
+        }
+        return nil
+    }
+
+    /// Errors after which the daemon has closed the challenge.
+    private static let final2FAErrors: Set<String> = [
+        "APPLE_SESSION_EXPIRED", "APPLE_SIGN_IN_PAUSED", "APPLE_ACCOUNT_LOCKED", "APPLE_INVALID_CREDENTIALS"
+    ]
+
+    /// Whether the last sign-in ended because Apple has locked the account.
+    public var isAppleIDLocked: Bool {
+        guard let authError, let locked = QLErrorText.summary(for: "APPLE_ACCOUNT_LOCKED") else { return false }
+        return authError.hasPrefix(locked)
+    }
+
+    /// Closes a challenge that Apple no longer accepts. `HTTP-401` is a refused request for a code.
     private func resetExpired2FA(_ error: Error) {
         if case IPCClientError.remoteFailure(_, let details) = error,
-           details.code == "APPLE_SESSION_EXPIRED" {
+           Self.final2FAErrors.contains(details.code) || details.rawCode == "HTTP-401" {
             cancel2FA()
         }
     }

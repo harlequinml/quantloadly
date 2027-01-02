@@ -17,7 +17,7 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 
 ## Downloads
 
-**Versão `1.2.6`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. O app tem assinatura ad hoc. O DMG e o PKG não têm assinatura nem notarização da Apple.
+**Versão `1.2.7`.** [GitHub Releases](https://github.com/harlequinml/quantloadly/releases) · arm64 DMG · PKG · SHA-256. O app tem assinatura ad hoc. O DMG e o PKG não têm assinatura nem notarização da Apple.
 
 ## Início rápido
 
@@ -26,7 +26,7 @@ Quantloadly é uma ferramenta de código aberto para instalar apps fora da App S
 3. Entre com um ID Apple. Se solicitado, conclua a autenticação de dois fatores em um dispositivo confiável ou por SMS. O Remote Anisette vem ativado por padrão em novas instalações e pode ser desativado nos ajustes. Como alternativa, use um certificado `.p12` com o perfil `.mobileprovision` correspondente.
 4. Inicie a instalação. Para usar Wi-Fi, ative a conexão do dispositivo por Wi-Fi no Finder depois do emparelhamento via USB.
 
-Para atualizar, mantenha o Bundle ID original, o aparelho e a equipe. Confira o Bundle ID assinado antes de continuar. Novas extensões podem exigir App IDs adicionais. [v1.2.6](../release-notes/v1.2.6.md)
+Para atualizar, mantenha o Bundle ID original, o aparelho e a equipe. Confira o Bundle ID assinado antes de continuar. Novas extensões podem exigir App IDs adicionais. [v1.2.7](../release-notes/v1.2.7.md)
 
 ## Recursos
 
@@ -43,7 +43,7 @@ O mantenedor confirmou em um Mac limpo com SIP e Gatekeeper ativos o login com A
 
 ## Documentação
 
-As telas principais também estão disponíveis em russo.
+Toda a interface também está disponível em russo.
 
 - [Guia do usuário](../usage.md) para modos de assinatura, CLI e solução de problemas
 - [Guia de contribuição](../../CONTRIBUTING.md) para compilação, ferramentas de desenvolvimento e verificações locais

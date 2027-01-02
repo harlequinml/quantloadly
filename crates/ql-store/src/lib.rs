@@ -208,6 +208,17 @@ impl Drop for RefreshGuard<'_> {
     }
 }
 
+/// Keeps two processes from signing in to Apple at the same time.
+pub struct SignInGuard {
+    _file: Option<std::fs::File>,
+}
+
+impl Drop for SignInGuard {
+    fn drop(&mut self) {
+        release_lock(self._file.take());
+    }
+}
+
 /// Serializes installation on each target across GUI, CLI and helper processes.
 pub struct InstallGuard<'a> {
     _file: Option<std::fs::File>,
@@ -296,6 +307,19 @@ impl StateStore {
             }
         }
         Ok(Some(guard))
+    }
+
+    /// Reserves the Apple ID sign-in across processes, or returns `None` while another one runs.
+    pub fn try_sign_in_guard(&self) -> Result<Option<SignInGuard>, QlError> {
+        let Some(path) = &self.database_path else {
+            return Ok(Some(SignInGuard { _file: None }));
+        };
+        let file = open_private_state_file(&path.with_extension("sign-in.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(SignInGuard { _file: Some(file) })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(state_io_error(error)),
+        }
     }
 
     pub fn reserve_install(&self, target: &str) -> Result<InstallGuard<'_>, QlError> {
@@ -618,6 +642,49 @@ impl StateStore {
             }),
             None => Ok(None),
         }
+    }
+
+    /// Reads, changes and saves a setting as one step, also against other processes. `change` gets
+    /// the default value if the stored one is missing or unreadable.
+    pub fn update_setting<T, R>(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut T) -> Result<R, QlError>,
+    ) -> Result<R, QlError>
+    where
+        T: Serialize + for<'de> Deserialize<'de> + Default,
+    {
+        let table = record_table(key);
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(map_sql_err)?;
+        let raw: Option<String> = tx
+            .query_row(
+                &format!("SELECT value_json FROM {table} WHERE key = ?1"),
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        let mut value = raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let result = change(&mut value)?;
+        let json = serde_json::to_string(&value).map_err(|e| {
+            QlError::new(
+                ErrorCode::Internal,
+                format!("serialize setting: {e}"),
+                false,
+            )
+        })?;
+        tx.execute(
+            &format!("INSERT INTO {table} (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json"),
+            params![key, json],
+        )
+        .map_err(map_sql_err)?;
+        tx.commit().map_err(map_sql_err)?;
+        Ok(result)
     }
 
     pub fn delete_setting(&self, key: &str) -> Result<(), QlError> {

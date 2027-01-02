@@ -232,6 +232,37 @@ async fn login_does_not_start_networking_when_remote_anisette_is_disabled() {
 }
 
 #[test]
+fn sign_in_starts_with_the_server_that_worked_last() {
+    use crate::authentication::last_server_first;
+
+    let order = |last| last_server_first(["a", "b", "c"].map(str::to_owned).to_vec(), last);
+    assert_eq!(order(Some("b")), ["b", "a", "c"]);
+    // A server that the settings no longer list is not used.
+    assert_eq!(order(Some("removed")), ["a", "b", "c"]);
+    assert_eq!(order(None), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_fault_after_an_accepted_code_ends_the_sign_in() {
+    use crate::authentication::after_accepted_code;
+
+    let busy =
+        QlError::new(ErrorCode::AppleGrandSlamUnavailable, "busy", true).with_raw_code("HTTP_503");
+    let ended = after_accepted_code(busy);
+    assert_eq!(ended.code, ErrorCode::AppleSessionExpired);
+    assert!(!ended.retryable);
+    assert!(ended.message.contains("busy"));
+    for code in [
+        ErrorCode::AppleAccountLocked,
+        ErrorCode::AppleInvalidCredentials,
+        ErrorCode::AppleSignInPaused,
+    ] {
+        let error = QlError::new(code, "refused", false);
+        assert_eq!(after_accepted_code(error.clone()), error);
+    }
+}
+
+#[test]
 fn sign_in_changes_servers_only_when_that_can_help() {
     use crate::authentication::ServerSearch;
     use std::time::Duration;
@@ -262,6 +293,9 @@ fn sign_in_changes_servers_only_when_that_can_help() {
         (asked, search.into_error())
     };
 
+    let unknown =
+        || QlError::new(ErrorCode::EnvAnisetteUnavailable, "unknown", true).with_raw_code("-45061");
+
     let (asked, error) = run(false, 60, vec![refused(true), offline(), offline()]);
     assert_eq!(asked, "abc");
     assert_eq!(error.code, ErrorCode::AppleClientInfoMismatch);
@@ -275,6 +309,33 @@ fn sign_in_changes_servers_only_when_that_can_help() {
     );
     assert_eq!(asked, "a*b*bc");
 
+    // Two refused new identities are enough for one sign-in.
+    let (asked, error) = run(
+        true,
+        60,
+        vec![refused(true), refused(true), refused(true), refused(true)],
+    );
+    assert_eq!(asked, "a*ab");
+    assert!(error.message.contains("identities refused: 3"), "{error}");
+
+    // The saved identity may belong to another server. A new one is the last resort, and a
+    // server that did not answer is not asked again.
+    let (asked, _) = run(
+        true,
+        60,
+        vec![unknown(), offline(), unknown(), offline(), offline()],
+    );
+    assert_eq!(asked, "a*b*c*ac");
+
+    // A fault of Apple's registration must not use up the identities of a whole day.
+    let servers = (0..5).map(|n| n.to_string()).collect();
+    let mut search = ServerSearch::new(servers, false, Duration::from_secs(60));
+    while search.next().is_some() {
+        search.registrations += 1;
+        search.record(offline()).unwrap();
+    }
+    assert_eq!(search.registrations, 3);
+
     // After the password proof, or for any account or service error, nothing is sent again.
     for error in [
         refused(false),
@@ -285,6 +346,16 @@ fn sign_in_changes_servers_only_when_that_can_help() {
         let code = error.code;
         let (asked, error) = run(true, 60, vec![error]);
         assert_eq!((asked.as_str(), error.code), ("a*", code));
+    }
+
+    // The password was accepted, but the request for a code was not. Another attempt would be
+    // another sign-in for Apple.
+    let unverified =
+        || QlError::new(ErrorCode::AppleEdgeRejected, "HTTP 401", false).with_raw_code("HTTP-401");
+    for saved in [true, false] {
+        let (asked, error) = run(saved, 60, vec![unverified(), offline()]);
+        assert_eq!(asked, if saved { "a*" } else { "a" });
+        assert_eq!(error.message, "HTTP 401");
     }
 
     let (asked, error) = run(false, 0, vec![offline(), offline()]);

@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [1.2.7] - 2027-01-02
+
+### Added
+
+- Limits that keep Apple from locking the account. One Apple ID can be used for 3 sign-ins an hour and 6 a day, and a Mac for 6 and 12 with all accounts. After Apple refuses a sign-in, the next one has to wait: 1 minute, 15 minutes, then a day after wrong account details; 1 hour, then a day after a refused verification; a day after a lock. Refusals that Apple does not explain count like wrong details. The limits survive a restart and apply across processes. During a pause nothing is sent, and the message says when to try again.
+- At most 5 codes by SMS or call can be requested in an hour and 10 in a day for one Apple ID.
+- At most two new device identities are presented to Apple in one sign-in (three right after an update from 1.2.4 or earlier), and six are registered in a day.
+- The password can be shown while typing. The sign-in window warns about a space at its ends and about characters outside the English layout, and shows Apple's number when Apple refuses the account details.
+- The sign-in window links to iforgot.apple.com when Apple has locked the account.
+
+### Changed
+
+- Sign-in starts with the Anisette server that worked last, instead of waiting for a slow one each time.
+- One click on "Sign in" makes Apple check the password once before the verification code. No error starts another check.
+- The third wrong code within a day ends the sign-in, even if the codes were typed in different sign-ins. So does a code that Apple accepts without counting it, because each further code would cost another check of the password.
+- A fault after an accepted code ends the sign-in: the code cannot be used again, and each retry checked the password anew.
+- Another SMS can be requested a minute after the last one.
+- A refused password no longer hides the reason: if Apple refuses the sign-in before it checks the password, the message says so.
+- Installations and Auto-Refresh never replace the saved device identity. If a server does not know it, the other configured servers are asked. If none knows it, the app asks to sign in again.
+- The SMS request matches the login before it: it names the same Xcode version and uses its own one-time password from the Anisette server.
+- When Apple accepts the password but answers the request for a code with HTTP 401, the sign-in ends and nothing more is sent. Before, the code entry stayed open and "Send code" repeated a request that could not succeed.
+- The sign-in stays open when Apple does not pass the request for a code on to the trusted devices. A code can still be read in the settings of an iPhone.
+
+### Fixed
+
+- The proof of the password is sent once. Before, HTTP 503 in answer to it made the app send it up to three times.
+- A lock is recognized when Apple reports it with the number for wrong account details (`-20970`) or in answer to a verification request.
+- When Apple pauses verification codes for an account, the app stops asking for them and for SMS. Before, this counted as a wrong code.
+- A device identity that Apple no longer takes (`-22410`) is replaced at the next sign-in.
+- The app does not sign in through an earlier background service that lacks these limits.
+- Login requests no longer carry a serial number. Other clients report that since 2027-01-01 Apple answers them with `-20970`, as if the account details were wrong. The number is now sent when a device identity is registered, where its absence makes Apple refuse most identities (`-29004`).
+- One dropped connection no longer ends an installation. The app asks once more for lists and profiles. If the answer to an App ID registration is lost, it checks whether Apple registered the ID before it tries again.
+- Apple has 45 seconds instead of 20 to answer a Developer Services request, and the error says whether the time ran out, the connection failed or it was closed.
+- Requests to Apple use the short user agent `akd/1.0`. Other clients report that Apple closes the connection on the longer one.
+- A code can be entered when Apple reports that it already sent one (HTTP 412) or that it sends no new one for now (`-22979`, `-22981`). Before, "Verify" stayed disabled.
+
 ## [1.2.6] - 2026-12-28
 
 ### Changed
@@ -161,6 +197,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.7]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.7
 [1.2.6]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.6
 [1.2.5]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.5
 [1.2.4]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.4

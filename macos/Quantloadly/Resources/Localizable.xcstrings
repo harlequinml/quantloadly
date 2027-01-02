@@ -12,6 +12,50 @@
         }
       }
     },
+    "An earlier background service is finishing a job. Reopen Quantloadly after it ends, then sign in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прежняя версия фоновой службы завершает задачу. Когда она закончит, откройте Quantloadly заново и войдите."
+          }
+        }
+      }
+    },
+    "Apple did not accept this Apple ID or password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple не приняла этот Apple ID или пароль."
+          }
+        }
+      }
+    },
+    "Apple has locked this Apple ID.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple заблокировала этот Apple ID."
+          }
+        }
+      }
+    },
+    "Check them at account.apple.com first: repeated attempts can lock the account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала проверьте их на account.apple.com: повторные попытки могут привести к блокировке аккаунта."
+          }
+        }
+      }
+    },
     "Completed installations and renewals will appear here.": {
       "extractionState": "manual",
       "localizations": {
@@ -34,6 +78,17 @@
         }
       }
     },
+    "Hide password": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть пароль"
+          }
+        }
+      }
+    },
     "Open an IPA to see inspection, signing and installation details.": {
       "extractionState": "manual",
       "localizations": {
@@ -45,6 +100,50 @@
         }
       }
     },
+    "Show password": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать пароль"
+          }
+        }
+      }
+    },
+    "Sign-in is paused so that Apple does not lock the account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход приостановлен, чтобы Apple не заблокировала аккаунт."
+          }
+        }
+      }
+    },
+    "The password contains characters outside the English layout. Check the keyboard language.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В пароле есть символы не из английской раскладки. Проверьте язык клавиатуры."
+          }
+        }
+      }
+    },
+    "The password starts or ends with a space.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пароль начинается или заканчивается пробелом."
+          }
+        }
+      }
+    },
     "Try a different filter or clear the search field.": {
       "extractionState": "manual",
       "localizations": {
@@ -52,6 +151,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выберите другой фильтр или очистите поле поиска."
+          }
+        }
+      }
+    },
+    "Unlock at iforgot.apple.com": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разблокировать на iforgot.apple.com"
+          }
+        }
+      }
+    },
+    "Then wait a day and sign in once.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Затем подождите сутки и войдите один раз."
+          }
+        }
+      }
+    },
+    "Unlock it at iforgot.apple.com. If it is not locked there, change its password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разблокируйте его на iforgot.apple.com. Если там он не заблокирован, смените пароль."
           }
         }
       }
@@ -3925,6 +4057,17 @@
         }
       }
     },
+    "You can try again after %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторить можно после: %@."
+          }
+        }
+      }
+    },
     "your trusted phone number": {
       "extractionState": "manual",
       "localizations": {
@@ -4409,13 +4552,13 @@
         }
       }
     },
-    "Apple's sign-in service is unavailable. Try again later.": {
+    "Apple's service is unavailable. Try again later.": {
       "extractionState": "manual",
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Служба входа Apple недоступна. Повторите попытку позже."
+            "value": "Служба Apple недоступна. Повторите попытку позже."
           }
         }
       }
@@ -4970,17 +5113,6 @@
         }
       }
     },
-    "The Apple ID or password is incorrect.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Неверный Apple ID или пароль."
-          }
-        }
-      }
-    },
     "The Apple ID session has expired. Sign in again.": {
       "extractionState": "manual",
       "localizations": {
@@ -5252,17 +5384,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сертификат подписи нельзя использовать. Проверьте, что он действителен и соответствует закрытому ключу."
-          }
-        }
-      }
-    },
-    "This Apple ID is locked. Unlock it with Apple, then sign in again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Этот Apple ID заблокирован. Разблокируйте его через Apple и войдите снова."
           }
         }
       }

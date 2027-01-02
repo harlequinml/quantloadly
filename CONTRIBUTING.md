@@ -34,7 +34,7 @@ Run `just ci` for formatting, lints, tests, build and installer smoke checks, an
 **Swift**
 
 - Swift 6 strict concurrency; the app targets macOS 14+.
-- `swiftlint lint --config .swiftlint.yml` must pass.
+- `swiftlint lint --strict --config .swiftlint.yml` must pass.
 - XcodeGen generates the Xcode project; edit `macos/Quantloadly/project.yml`, never the generated `.xcodeproj`.
 
 **Tests**
