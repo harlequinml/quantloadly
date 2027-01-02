@@ -30,6 +30,13 @@ On 2027-01-02 the 1.2.7 build on the same Mac (macOS 27.3 arm64) completed a liv
 | Vault migration and device binding | Start from a build with the legacy vault, sign in, then run the new build. Inspect `.vault_key` (`QLVK2` prefix, mode `0600`) and confirm the session still works. Copy the Quantloadly application-support directory to another Mac and try to read the session there. | The legacy vault migrates in place without losing sessions and the key file contains only the public salt; the copied vault cannot be decrypted on another Mac; a damaged or oversized vault is rejected without replacing the previous one. |
 | Ad-hoc release artifacts | Build with `just release-local`, inspect the app and PKG payload, run `hdiutil verify`, and calculate SHA-256 checksums. | Verify the ad-hoc signature of the app inside both unsigned, unnotarized installers and compare digests with the published checksums. |
 
+## Notifications of the helper
+
+1. Allow notifications for Quantloadly. Let a scheduled refresh succeed with the GUI closed. One notification with the Quantloadly icon must name the app. A click must open Quantloadly.
+2. Lock the device or turn off its network during a scheduled refresh. The notification must give the reason. The retries of the next hours must not repeat it, and a later success must be announced.
+3. Turn off **Background refresh results** and repeat. No notification may appear. Repeat with notifications denied in System Settings: refreshes must go on.
+4. Turn on Privacy Mode. The notification must show only the number of apps.
+
 ## Update acceptance
 
 These physical-device scenarios remain open for the current version. The maintainer's observations above apply to an earlier build. For each attempt also record the expiry before and after, the change in the App ID count and the state of the data marker.
@@ -42,7 +49,7 @@ These physical-device scenarios remain open for the current version. The maintai
 
 ## Updating Quantloadly itself
 
-These need `SMAppService` and launchd on a real update and have not been run on the current version. The first command shows the steps and any error codes, the second one what launchd uses for the socket agent.
+These need `SMAppService`, launchd or GitHub on a real update and have not been run on the current version. The first command shows the steps and any error codes, the second one what launchd uses for the socket agent.
 
 ```sh
 /usr/bin/log show --last 10m --predicate 'subsystem == "com.quantloadly.app" AND category == "services"'
@@ -55,6 +62,8 @@ launchctl print gui/$(id -u)/com.quantloadly.app.agent | grep -E 'exit timeout|s
 4. Remove the services in Settings, install the update and open it. The services must stay removed. Repeat with the items turned off in System Settings → General → Login Items.
 5. With an older copy in `/Applications`, open the new version from the disk image. The services must keep pointing to `/Applications`.
 6. Upgrade an installation of 1.0.1 that has a managed app. Check that `state.db.schema2-*.bak` appears, the app list and Auto-Refresh settings survive, and the next refresh keeps the same Bundle ID, extension IDs and team. Restore the backup as in [Restore the database](usage.md#restore-the-database) and open it with 1.0.1.
+7. With a newer release on GitHub, open the app. The offer must appear once. Choose **Later**, open the app again and choose **Update**. The new version must open by itself and keep accounts, apps and the background services. Repeat with an app installed from the PKG: the disk image must open in Finder instead.
+8. Open the app without a network connection. No error may appear. **Check for Updates…** must show the reason.
 
 ## Signing, installation and interface details
 

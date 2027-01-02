@@ -38,7 +38,7 @@ Rust layers, top to bottom:
 - `ql-apple` (GrandSlam login, Developer Services), `ql-anisette`, `ql-device` (usbmuxd, Local Mac), `ql-ipa` (inspection, patching, tweak injection), `ql-sign` (inside-out signing, provisioning), `ql-store` (SQLite, vault).
 - `ql-types`: shared domain types, `ErrorCode`, `QlError`, redaction.
 
-On the Swift side, `Sources/IPCClient` is the protocol client, `Sources/Models/AppViewModel*.swift` is the app state split by topic, and `Sources/Features` holds the views.
+On the Swift side, `Sources/IPCClient` is the protocol client, `Sources/Models/AppViewModel*.swift` is the app state split by topic, `Sources/Updates` installs newer releases from GitHub, and `Sources/Features` holds the views. In `DaemonSources`, `RefreshReport.swift` decides what a result notification says and `RefreshNotifier.swift` posts it.
 
 Read the relevant document before changing these areas:
 

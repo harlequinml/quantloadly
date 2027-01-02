@@ -6181,6 +6181,380 @@
           }
         }
       }
+    },
+    "Refreshed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено: %@"
+          }
+        }
+      }
+    },
+    "Not refreshed: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не обновлено: %lld"
+          }
+        }
+      }
+    },
+    "Auto-Refresh completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автообновление завершено"
+          }
+        }
+      }
+    },
+    "Auto-Refresh completed with errors": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автообновление завершено с ошибками"
+          }
+        }
+      }
+    },
+    "Background refresh results": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Итоги фонового обновления"
+          }
+        }
+      }
+    },
+    "Show a notification when a background refresh succeeds or fails": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомлять об успешном или неудачном обновлении в фоне"
+          }
+        }
+      }
+    },
+    "Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновления"
+          }
+        }
+      }
+    },
+    "Quantloadly asks GitHub for the latest release each time you open it. GitHub sees your IP address. No account or device data is sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При каждом открытии Quantloadly узнаёт у GitHub о последнем выпуске. GitHub видит ваш IP-адрес. Данные аккаунтов и устройств не передаются."
+          }
+        }
+      }
+    },
+    "Installed version": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установленная версия"
+          }
+        }
+      }
+    },
+    "Unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неизвестно"
+          }
+        }
+      }
+    },
+    "Looking for updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск обновлений…"
+          }
+        }
+      }
+    },
+    "Quantloadly is up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлена последняя версия Quantloadly"
+          }
+        }
+      }
+    },
+    "Quantloadly %@ is available": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступна версия Quantloadly %@"
+          }
+        }
+      }
+    },
+    "Installing Quantloadly %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установка Quantloadly %@…"
+          }
+        }
+      }
+    },
+    "Finish the update in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершите обновление в Finder"
+          }
+        }
+      }
+    },
+    "Could not look for updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось проверить обновления"
+          }
+        }
+      }
+    },
+    "The update was not installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновление не установлено"
+          }
+        }
+      }
+    },
+    "Version %@ is installed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлена версия %@."
+          }
+        }
+      }
+    },
+    "Your accounts, apps and settings stay. Quantloadly opens again after the update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аккаунты, приложения и настройки сохранятся. После обновления Quantloadly откроется снова."
+          }
+        }
+      }
+    },
+    "Downloading %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка %@…"
+          }
+        }
+      }
+    },
+    "Quit Quantloadly, then drag the new version from the opened window to Applications and replace the old one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершите Quantloadly, затем перетащите новую версию из открывшегося окна в «Программы» и замените старую."
+          }
+        }
+      }
+    },
+    "What's new": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что нового"
+          }
+        }
+      }
+    },
+    "Later": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Позже"
+          }
+        }
+      }
+    },
+    "Check for Updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить обновления…"
+          }
+        }
+      }
+    },
+    "Software Update": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновление программы"
+          }
+        }
+      }
+    },
+    "GitHub accepts no more requests from this network for now. Try again in an hour.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub временно не принимает запросы из этой сети. Повторите попытку через час."
+          }
+        }
+      }
+    },
+    "GitHub returned an error (HTTP %lld). Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub вернул ошибку (HTTP %lld). Повторите попытку позже."
+          }
+        }
+      }
+    },
+    "The latest release on GitHub has no installer that the app can check.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В последнем выпуске на GitHub нет установщика, который приложение может проверить."
+          }
+        }
+      }
+    },
+    "The downloaded file does not match the release on GitHub. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загруженный файл не совпадает с выпуском на GitHub. Повторите попытку."
+          }
+        }
+      }
+    },
+    "The downloaded app did not pass the check. Nothing was changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загруженное приложение не прошло проверку. Ничего не изменено."
+          }
+        }
+      }
+    },
+    "The new version needs macOS %@ or later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для новой версии нужна macOS %@ или новее."
+          }
+        }
+      }
+    },
+    "Wait until the current job is finished, then update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дождитесь завершения текущей задачи, затем обновите приложение."
+          }
+        }
+      }
+    },
+    "The app cannot replace itself in this folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение не может заменить само себя в этой папке."
+          }
+        }
+      }
+    },
+    "Only the installed app can look for updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверять обновления может только установленное приложение."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

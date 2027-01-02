@@ -528,13 +528,21 @@ async fn a_new_team_gets_one_key_that_is_kept() {
 async fn an_expired_session_pauses_refreshes_until_the_next_sign_in() {
     let world = World::new().await;
     world.run(world.request(world.ipa("1.0"))).await.unwrap();
+    let refreshed = world.refresh_summary().await.apps.remove(0);
+    assert_eq!(refreshed.error_code, None);
     world.script(|_| Answer::Refuse(1100, "Your session has expired."));
-    assert_eq!(world.refresh_all().await, 0);
+    let paused = world.refresh_summary().await;
+    assert_eq!((paused.refreshed, paused.failed), (0, 1));
+    assert_eq!(paused.apps[0].id, refreshed.id);
+    assert_eq!(
+        paused.apps[0].error_code,
+        Some(ErrorCode::AppleSessionExpired)
+    );
     assert_eq!(world.requests(), ["listTeams"]);
     let app = world.store.list_managed_apps().unwrap().remove(0);
     assert_eq!(app.status, "needs_reauth");
     // A paused app is not tried again.
     assert_eq!(world.refresh_all().await, 0);
     assert!(world.requests().is_empty());
-    assert_eq!(world.phone.installed.lock().unwrap().len(), 1);
+    assert_eq!(world.phone.installed.lock().unwrap().len(), 2);
 }

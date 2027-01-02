@@ -30,6 +30,8 @@ gh release create "$tag" --verify-tag \
   build/Quantloadly-arm64.dmg build/Quantloadly-arm64.pkg build/SHA256SUMS
 ```
 
+Installed copies offer the release marked as latest as soon as it is published. They need the tag `vX.Y.Z` and the asset name `Quantloadly-arm64.dmg`. Keep both, and do not publish an unfinished release as latest.
+
 After publication, update the version of the latest published release in [STATUS.md](STATUS.md).
 
 Quantloadly is published exclusively on GitHub Releases. Downloads and updates come from GitHub Releases or a local source build.

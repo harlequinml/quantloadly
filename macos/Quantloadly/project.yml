@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MACOSX_DEPLOYMENT_TARGET: "14.0"
-    MARKETING_VERSION: "1.2.7"
+    MARKETING_VERSION: "1.2.9"
     CURRENT_PROJECT_VERSION: "1"
   configs:
     Debug:
@@ -23,12 +23,16 @@ targets:
     sources:
       - path: Resources/Localizable.xcstrings
         buildPhase: resources
+      - path: Resources/AppIcon.icns
       - path: DaemonSources
+      - path: Sources/IPCClient/QLErrorText.swift
     info:
       path: DaemonResources/Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Quantloadly
+        CFBundleIconFile: AppIcon
         LSUIElement: true
         NSLocalNetworkUsageDescription: Find and refresh paired iOS devices over your local network.
     settings:

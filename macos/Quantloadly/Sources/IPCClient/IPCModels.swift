@@ -199,6 +199,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
     public var privacyMode: Bool
     public var ignorePreflightErrors: Bool
     public var notificationsEnabled = false
+    public var refreshResultsEnabled = true
     public var showMenuBarIcon: Bool
     public var allowCustomLocalAnisette: Bool
     public var customAnisetteUrl: String?
@@ -248,6 +249,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         self.privacyMode = try c.decodeIfPresent(Bool.self, forKey: .privacyMode) ?? false
         self.ignorePreflightErrors = try c.decodeIfPresent(Bool.self, forKey: .ignorePreflightErrors) ?? false
         self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? false
+        self.refreshResultsEnabled = try c.decodeIfPresent(Bool.self, forKey: .refreshResultsEnabled) ?? true
         self.showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         self.allowCustomLocalAnisette = try c.decodeIfPresent(Bool.self, forKey: .allowCustomLocalAnisette) ?? false
         self.customAnisetteUrl = try c.decodeIfPresent(String.self, forKey: .customAnisetteUrl)
@@ -266,6 +268,7 @@ public struct AppSettingsDTO: Sendable, Codable, Equatable {
         case privacyMode = "privacy_mode"
         case ignorePreflightErrors = "ignore_preflight_errors"
         case notificationsEnabled = "notifications_enabled"
+        case refreshResultsEnabled = "refresh_results_enabled"
         case showMenuBarIcon = "show_menu_bar_icon"
         case allowCustomLocalAnisette = "allow_custom_local_anisette"
         case customAnisetteUrl = "custom_anisette_url"

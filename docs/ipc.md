@@ -39,7 +39,8 @@ For device installation, use `pkcs12` with both `p12_path` and `mobileprovision_
 - `job.start` accepts `expected_source_id` and `plugin_profiles` keyed by relative bundle path. `ipa.inspect` returns `has_embedded_profile` for each plugin. Presence alone does not establish validity.
 - `apps.list` returns `apps`, `installations` and the last 100 `history` entries. Managed rows include `effective_expiry`, `next_refresh`, and `cache_bytes`. Input paths and recipes remain in the daemon. Removing managed inputs preserves the signing identity.
 - `refresh.now` accepts a managed `app_id` and `force`. A no-op returns `started=false` and `waiting_for_device`. The terminal message counts refreshed, failed and skipped apps. A concurrent run may report `DEVICE_BUSY` asynchronously through job status. A pending or replaced source cannot be forced. An app stopped by `fatal_error` is retried only when `app_id` names it and `force` is set. The CLI reports a failure if any app failed. Skipped devices alone do not cause a nonzero exit.
-- The helper reads `privacy_mode`, `notifications_enabled` and each row's `effective_expiry` from CLI status. Notifications default to off.
+- The helper reads `privacy_mode`, `notifications_enabled`, `refresh_results_enabled` and each row's `effective_expiry` from CLI status. Expiry and action alerts default to off, refresh results to on.
+- The helper runs `quantloadlyd refresh --json`. It prints one line: `refreshed`, `failed`, `skipped` and `apps` with `id`, `name` and `error_code` (`null` after a success). A run without a summary prints only `error_code`, for example `DEVICE_BUSY` when another refresh is running. The exit status is the same as without `--json`.
 
 ## Auto-Refresh settings
 

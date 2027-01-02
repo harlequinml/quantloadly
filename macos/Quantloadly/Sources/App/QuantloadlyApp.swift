@@ -136,10 +136,16 @@ struct QuantloadlyApp: App {
     @NSApplicationDelegateAdaptor(QuantloadlyAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var vm = AppViewModel()
+    @State private var updates = UpdateModel()
 
     var body: some Scene {
         Window("Quantloadly", id: "main") {
             MainView(vm: vm)
+                .environment(updates)
+                .task {
+                    updates.isJobRunning = { [vm] in vm.isUpdateUnsafe }
+                    if await updates.checkAtLaunch() { openWindow(id: UpdateView.windowID) }
+                }
                 .onAppear {
                     appDelegate.onWillTerminate = { [vm] in
                         vm.shutdown()
@@ -150,10 +156,21 @@ struct QuantloadlyApp: App {
                 }
         }
         .defaultSize(width: 960, height: 680)
-        .commands { WorkspaceMenu() }
+        .commands {
+            WorkspaceMenu()
+            UpdateMenu(updates: updates)
+        }
+
+        Window("Software Update", id: UpdateView.windowID) {
+            UpdateView(updates: updates, isJobRunning: vm.isUpdateUnsafe)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .commandsRemoved()
 
         Settings {
             SettingsView(vm: vm)
+                .environment(updates)
         }
     }
 

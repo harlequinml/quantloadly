@@ -1,20 +1,5 @@
 import AppKit
 
-/// Reads the summary line printed by `quantloadlyd refresh`
-/// ("Refreshed 1 · Failed 0 · Skipped 2") and shows it in the user's language.
-enum RefreshSummaryText {
-    static func localized(from output: String) -> String? {
-        guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix("Refreshed ") }),
-              let counts = counts(in: line) else { return nil }
-        return String(localized: "Refreshed \(counts[0]) · Failed \(counts[1]) · Skipped \(counts[2])")
-    }
-
-    static func counts(in line: some StringProtocol) -> [Int]? {
-        let counts = line.split(separator: " ").compactMap { Int($0) }
-        return counts.count == 3 ? counts : nil
-    }
-}
-
 extension DaemonAppDelegate {
     func rebuildMenu() {
         menu.removeAllItems()
@@ -127,14 +112,8 @@ extension DaemonAppDelegate {
         return expiryLabel(for: app.effectiveExpiry ?? app.profileExpiresAt)
     }
 
-    func parseDate(_ isoString: String) -> Date? {
-        let withFrac = ISO8601DateFormatter(); withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standard = ISO8601DateFormatter(); standard.formatOptions = [.withInternetDateTime]
-        return withFrac.date(from: isoString) ?? standard.date(from: isoString)
-    }
-
     private func expiryLabel(for isoString: String) -> String {
-        guard let date = parseDate(isoString) else {
+        guard let date = ISO8601.date(from: isoString) else {
             return String(localized: "Expires \(String(isoString.prefix(10)))")
         }
         let remaining = date.timeIntervalSinceNow

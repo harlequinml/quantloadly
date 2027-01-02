@@ -132,13 +132,35 @@ pub struct RefreshPlan {
     pub disconnected: usize,
     force_all: bool,
 }
+/// What one run did with one app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RefreshedApp {
+    pub id: String,
+    pub name: String,
+    /// `None` when the app was refreshed.
+    pub error_code: Option<ErrorCode>,
+}
+
 #[derive(Default, Debug, Serialize)]
 pub struct RefreshSummary {
     pub refreshed: usize,
     pub failed: usize,
     pub skipped: usize,
+    pub apps: Vec<RefreshedApp>,
 }
 impl RefreshSummary {
+    fn record(&mut self, app: &ManagedAppRecord, error_code: Option<ErrorCode>) {
+        match error_code {
+            Some(_) => self.failed += 1,
+            None => self.refreshed += 1,
+        }
+        self.apps.push(RefreshedApp {
+            id: app.id.clone(),
+            name: app.app_name.clone(),
+            error_code,
+        });
+    }
+
     pub fn message(&self) -> String {
         format!(
             "Refreshed {} · Failed {} · Skipped {}",
@@ -249,8 +271,6 @@ pub async fn execute_refresh(
             true,
         )
     })?;
-    let mut refreshed = 0usize;
-    let mut failed = 0usize;
     let mut paused_accounts = std::collections::HashSet::new();
     for (idx, candidate) in candidates.into_iter().enumerate() {
         let Some((app, revision)) = store.managed_app_version(&candidate.id)? else {
@@ -267,7 +287,7 @@ pub async fn execute_refresh(
             break;
         }
         if paused_accounts.contains(&normalize_apple_id(&app.apple_id)) {
-            failed += 1;
+            summary.record(&app, Some(ErrorCode::AppleSessionExpired));
             store.set_refresh_failure(
                 &app.id,
                 &revision,
@@ -286,7 +306,7 @@ pub async fn execute_refresh(
 
         let ipa_path = PathBuf::from(&app.ipa_storage_path);
         if !ipa_path.is_file() {
-            failed += 1;
+            summary.record(&app, Some(ErrorCode::ConfigInvalid));
             let msg = format!("IPA file missing for Auto-Refresh: {}", ipa_path.display());
             store.set_refresh_failure(&app.id, &revision, "fatal_error", &msg)?;
             on_progress(StageProgress {
@@ -301,7 +321,7 @@ pub async fn execute_refresh(
         let saved: SavedRecipe = match serde_json::from_str(&app.recipe_json) {
             Ok(recipe) => recipe,
             Err(_) => {
-                failed += 1;
+                summary.record(&app, Some(ErrorCode::ConfigInvalid));
                 store.set_refresh_failure(
                     &app.id,
                     &revision,
@@ -354,7 +374,7 @@ pub async fn execute_refresh(
 
         let error = match run_sideload_job(req, store, device_svc, inner_cb, cancel.clone()).await {
             Ok(SideloadOutcome::Installed) => {
-                refreshed += 1;
+                summary.record(&app, None);
                 if idx + 1 < total {
                     // Leave the installation stage, so that stopping before the next
                     // app does not report this finished one as uncertain.
@@ -381,7 +401,7 @@ pub async fn execute_refresh(
             return Err(error);
         }
 
-        failed += 1;
+        summary.record(&app, Some(error.code));
         let status = refresh_failure_status(&error);
         if status == "needs_reauth" {
             paused_accounts.insert(normalize_apple_id(&app.apple_id));
@@ -406,11 +426,9 @@ pub async fn execute_refresh(
         });
     }
 
-    summary.refreshed = refreshed;
-    summary.failed = failed;
-    summary.skipped += total - refreshed - failed;
+    summary.skipped += total - summary.refreshed - summary.failed;
     on_progress(StageProgress {
-        stage: if refreshed == total && disconnected == 0 {
+        stage: if summary.refreshed == total && disconnected == 0 {
             "completed"
         } else {
             "refresh_incomplete"

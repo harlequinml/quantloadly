@@ -90,7 +90,7 @@ In Quantloadly, open **Settings → Auto-Refresh** and check that **Enable Auto-
   <img src="docs/assets/auto-refresh-light.png" alt="Three managed apps, each with the days left on its signature, the time of the next check, and an Auto-Refresh switch">
 </picture></p>
 
-Quantloadly starts to renew an app five days before its signature ends, even when its window is closed. The Mac must be awake and the device within reach.
+Quantloadly starts to renew an app five days before its signature ends, even when its window is closed. The Mac must be awake and the device within reach. A notification tells how each renewal ended, so choose **Allow** when macOS asks about notifications.
 
 ### What a free Apple ID allows
 
@@ -107,6 +107,7 @@ Something went wrong? See [Troubleshooting](docs/usage.md#troubleshooting).
 - **Look inside an IPA before you install it.** See its architectures, encryption, extensions, and the number of App IDs it needs.
 - **Change an app.** Edit its name, version, and Bundle ID, remove extensions, or add your own tweaks.
 - **Use your own certificate.** Sign with a `.p12` file and a provisioning profile instead of an Apple ID.
+- **Stay up to date.** Quantloadly looks for a new version each time you open it and installs it when you agree. [How that works](docs/usage.md#update-quantloadly)
 - **Export the result.** Save a signed or unsigned IPA without installing it.
 - **Work in Terminal.** The app includes [`quantloadlyd`](docs/usage.md#cli), a command-line tool.
 
@@ -114,7 +115,7 @@ An experimental **Local Mac** mode also runs compatible iOS apps on the Mac itse
 
 ## Current release
 
-Version `1.2.7` works with the sign-in changes that Apple made on 1 January 2027, and its limits on repeated attempts lower the risk of a locked Apple ID. Read the [release notes](docs/release-notes/v1.2.7.md), or get the DMG, PKG, and source code from [Releases](https://github.com/harlequinml/quantloadly/releases).
+Version `1.2.9` tells you how each background refresh ended and installs newer versions of Quantloadly by itself when you agree. Read the [release notes](docs/release-notes/v1.2.9.md), or get the DMG, PKG, and source code from [Releases](https://github.com/harlequinml/quantloadly/releases).
 
 The [implementation status](docs/STATUS.md) records what has been tested, on which system, and what still needs a manual check.
 

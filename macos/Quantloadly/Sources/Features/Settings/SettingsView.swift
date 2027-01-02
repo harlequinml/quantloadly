@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 public struct SettingsView: View {
     @Environment(\.colorScheme) var colorScheme
+    @Environment(UpdateModel.self) var updates: UpdateModel?
     @Bindable var vm: AppViewModel
     public let isEmbedded: Bool
     private enum Category: Hashable { case signing, refresh, services }
@@ -74,6 +75,7 @@ public struct SettingsView: View {
                     case .refresh:
                         autoRefreshSection
                     case .services:
+                        updatesSection
                         uploadsSection
                         backgroundServicesSection
                         if let url = URL(string: "https://github.com/harlequinml/quantloadly/releases") {

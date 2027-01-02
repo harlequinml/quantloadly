@@ -11,4 +11,7 @@ extension AppViewModel {
         guard let appVersion, !appVersion.isEmpty else { return false }
         return daemonVersion != appVersion
     }
+
+    /// Replacing the app would interrupt a job or a sign-in.
+    var isUpdateUnsafe: Bool { isJobBusy || isAuthenticating || pending2FASessionId != nil }
 }

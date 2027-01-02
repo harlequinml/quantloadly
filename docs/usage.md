@@ -30,11 +30,19 @@ If an app was installed by version 1.0.0 with a custom ID and has no saved recor
 
 Enable **Settings → Auto-Refresh → Enable Auto-Refresh** and keep refresh enabled for the managed app. Use **Register** in Settings if the background services are inactive. Approve them under **System Settings → General → Login Items** if macOS requests approval. The helper can check eligible apps after you close the GUI. The target device must be reachable when a refresh runs.
 
-Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks every five minutes while enabled and requires a reachable device. Alerts are off by default.
+Refresh all and individual refresh skip unconfirmed and replaced installations. The earliest verified profile or certificate expiry drives the deadline. The scheduled time is the earliest eligible attempt. The helper checks every five minutes while enabled and requires a reachable device.
+
+A notification tells how each background refresh ended, with the reason if an app was not refreshed. macOS asks once whether Quantloadly may send notifications. To change the answer, open **System Settings → Notifications → Quantloadly**. Attempts that fail for the same reason are announced once a day. Turn the results off with **Background refresh results**. **Expiry and action alerts** are separate and off by default.
 
 If an error stops one app, fix the cause shown under it and choose **Try again**. Turning Auto-Refresh for the app off and on has the same effect. Both use the saved IPA.
 
 Choose **Refresh threshold** in the Auto-Refresh pane. The menu has 20 choices, from 120 down to 6 hours in six-hour steps. With 24 hours selected, an app expiring Friday at noon becomes eligible Thursday at noon, subject to the 12-hour cooldown and retry delays. The default is 120 hours. Use **Refresh all** for a manual attempt.
+
+## Update Quantloadly
+
+Quantloadly asks GitHub for the latest release each time you open it. If a newer one exists, a window offers it. **Update** downloads the disk image, checks it, replaces the app and opens it again. Accounts, apps and settings stay. To check by hand, choose **Quantloadly → Check for Updates…** or use the button in **Settings → Services**. An update does not start during a job or a sign-in.
+
+If the app cannot replace itself, it opens the checked disk image in Finder. Quit Quantloadly and drag the new version to **Applications**. This happens when the app was installed from the PKG, runs from the disk image, or macOS refuses the change.
 
 ## CLI
 

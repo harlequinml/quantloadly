@@ -39,7 +39,7 @@ mod refresh;
 use managed::{SavedRecipe, StagedInputs, cleanup_managed_files, pin_cached_inputs};
 pub use managed::{cached_bytes, remove_managed_app, sweep_managed_inputs};
 pub use refresh::{
-    AutoRefreshScheduler, RefreshPlan, RefreshSummary, execute_refresh, next_refresh,
+    AutoRefreshScheduler, RefreshPlan, RefreshSummary, RefreshedApp, execute_refresh, next_refresh,
     next_refresh_for_inventory, plan_refresh, refresh_due_apps,
 };
 
@@ -122,6 +122,9 @@ pub struct AppSettings {
     pub show_menu_bar_icon: bool,
     #[serde(default)]
     pub notifications_enabled: bool,
+    /// Announces how every background refresh ended.
+    #[serde(default = "default_true")]
+    pub refresh_results_enabled: bool,
     #[serde(default)]
     pub allow_custom_local_anisette: bool,
     #[serde(default)]
@@ -186,6 +189,7 @@ impl Default for AppSettings {
             ignore_preflight_errors: false,
             show_menu_bar_icon: true,
             notifications_enabled: false,
+            refresh_results_enabled: true,
             allow_custom_local_anisette: false,
             custom_anisette_url: None,
         }

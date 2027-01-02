@@ -759,17 +759,24 @@ impl World {
     }
 
     pub(super) async fn refresh_all(&self) -> usize {
+        self.refresh_summary().await.refreshed
+    }
+
+    pub(super) async fn refresh_summary(&self) -> RefreshSummary {
         let settings = AppSettings {
             upload_chunk_mb: 1,
             ..AppSettings::default()
         };
-        let job = refresh_due_apps(
+        let plan = plan_refresh(&self.store, &settings, &self.phone, true, None)
+            .await
+            .unwrap();
+        let job = execute_refresh(
             &self.store,
             &settings,
             &self.phone,
             self.callback(),
             self.cancel.clone(),
-            true,
+            plan,
         );
         self.with_apple(job).await.unwrap()
     }

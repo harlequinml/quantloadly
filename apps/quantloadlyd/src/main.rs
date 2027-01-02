@@ -47,6 +47,10 @@ enum Command {
         /// Refresh all auto-refresh apps on connected iOS devices even if not yet due.
         #[arg(long, default_value_t = false)]
         force: bool,
+
+        /// Print the result of every app as one JSON line for the bundled menu helper.
+        #[arg(long, hide = true)]
+        json: bool,
     },
 
     /// CLI subcommands.
@@ -117,9 +121,20 @@ struct DaemonStatusOutput {
     show_menu_bar_icon: bool,
     privacy_mode: bool,
     notifications_enabled: bool,
+    refresh_results_enabled: bool,
     devices: Vec<ql_device::DeviceSummary>,
     managed_apps: Vec<RefreshAppStatus>,
     device_discovery_failed: bool,
+}
+
+/// What the helper reads after a refresh: the summary, or why there is none.
+fn refresh_report(
+    result: &Result<ql_core::RefreshSummary, ql_types::QlError>,
+) -> serde_json::Result<String> {
+    match result {
+        Ok(summary) => serde_json::to_string(summary),
+        Err(error) => serde_json::to_string(&serde_json::json!({ "error_code": error.code })),
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -288,6 +303,7 @@ async fn async_main() -> Result<()> {
         Command::Refresh {
             background_qos,
             force,
+            json,
         } => {
             if background_qos.unwrap_or(!force)
                 && let Err(error) = apply_background_qos()
@@ -309,11 +325,19 @@ async fn async_main() -> Result<()> {
             });
             let cancel = tokio_util::sync::CancellationToken::new();
             let signal_task = spawn_shutdown_signal_watcher(cancel.clone())?;
-            let plan = ql_core::plan_refresh(&store, &settings, &svc, force, None).await?;
-            let result = ql_core::execute_refresh(&store, &settings, &svc, cb, cancel, plan).await;
+            let result = async {
+                let plan = ql_core::plan_refresh(&store, &settings, &svc, force, None).await?;
+                ql_core::execute_refresh(&store, &settings, &svc, cb, cancel, plan).await
+            }
+            .await;
             signal_task.abort();
+            if json {
+                println!("{}", refresh_report(&result)?);
+            }
             let summary = result?;
-            println!("{}", summary.message());
+            if !json {
+                println!("{}", summary.message());
+            }
             if summary.refreshed == 0 && summary.failed == 0 {
                 if summary.skipped > 0 {
                     eprintln!("Waiting for a connected iPhone or iPad.");
@@ -485,6 +509,7 @@ async fn async_main() -> Result<()> {
                         show_menu_bar_icon: settings.show_menu_bar_icon,
                         privacy_mode: settings.privacy_mode,
                         notifications_enabled: settings.notifications_enabled,
+                        refresh_results_enabled: settings.refresh_results_enabled,
                         devices,
                         managed_apps: managed_apps
                             .into_iter()
@@ -547,6 +572,7 @@ mod tests {
                 Command::Refresh {
                     background_qos,
                     force,
+                    ..
                 } => background_qos.unwrap_or(!force),
                 other => panic!("parsed {other:?}"),
             }
@@ -555,6 +581,38 @@ mod tests {
         assert!(!runs_in_background(&["--force"]));
         assert!(runs_in_background(&["--force", "--background-qos", "true"]));
         assert!(!runs_in_background(&["--background-qos", "false"]));
+    }
+
+    #[test]
+    fn a_refresh_report_names_every_app_or_the_reason() {
+        let mut summary = ql_core::RefreshSummary {
+            refreshed: 1,
+            failed: 1,
+            ..Default::default()
+        };
+        for (name, error_code) in [
+            ("Notes", None),
+            ("Music", Some(ql_types::ErrorCode::DeviceLocked)),
+        ] {
+            summary.apps.push(ql_core::RefreshedApp {
+                id: name.to_lowercase(),
+                name: name.to_owned(),
+                error_code,
+            });
+        }
+        assert_eq!(
+            refresh_report(&Ok(summary)).unwrap(),
+            concat!(
+                r#"{"refreshed":1,"failed":1,"skipped":0,"apps":["#,
+                r#"{"id":"notes","name":"Notes","error_code":null},"#,
+                r#"{"id":"music","name":"Music","error_code":"DEVICE_LOCKED"}]}"#
+            )
+        );
+        let busy = ql_types::QlError::new(ql_types::ErrorCode::DeviceBusy, "private", true);
+        assert_eq!(
+            refresh_report(&Err(busy)).unwrap(),
+            r#"{"error_code":"DEVICE_BUSY"}"#
+        );
     }
 
     #[test]

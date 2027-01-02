@@ -183,6 +183,15 @@ class BundleSmoke(unittest.TestCase):
         run(["/usr/bin/swiftc", "-swift-version", "6", runner, source, "-o", probe], env=self.env, timeout=90)
         run([probe], env=self.env)
 
+    def test_refresh_reports_to_the_helper_as_json(self):
+        output = run([self.daemon, "refresh", "--force", "--json"], env=self.env)
+        self.assertEqual(json.loads(output), {"refreshed": 0, "failed": 0, "skipped": 0, "apps": []})
+
+    def test_notifications_of_the_helper_show_the_app(self):
+        info = plistlib.loads((self.helper / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleDisplayName"], "Quantloadly")
+        self.assertTrue((self.helper / "Contents/Resources" / (info["CFBundleIconFile"] + ".icns")).is_file())
+
     def test_view_model_sms_sign_in_requires_consent_and_recovers_after_expiry(self):
         self.invoke_view_model_probe("authentication", [
             "settings.set", "accounts.login", "accounts.requestSms2fa",

@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import os
-import UserNotifications
 
 struct DaemonDeviceDTO: Decodable, Sendable {
     let udid: String; let name: String; let connection: String
@@ -25,6 +24,7 @@ struct DaemonStatusSnapshot: Decodable, Sendable {
     let dueConnectedCount: Int; let showMenuBarIcon: Bool?
     let privacyMode: Bool?
     let notificationsEnabled: Bool?
+    let refreshResultsEnabled: Bool?
     let deviceDiscoveryFailed: Bool?
     let devices: [DaemonDeviceDTO]; let managedApps: [DaemonManagedAppDTO]
     enum CodingKeys: String, CodingKey {
@@ -34,6 +34,7 @@ struct DaemonStatusSnapshot: Decodable, Sendable {
         case managedApps = "managed_apps"
         case privacyMode = "privacy_mode"
         case notificationsEnabled = "notifications_enabled"
+        case refreshResultsEnabled = "refresh_results_enabled"
         case deviceDiscoveryFailed = "device_discovery_failed"
     }
 }
@@ -49,7 +50,7 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusFailure: String?
     var refreshFailure: String?
     var lastSummary: String?
-    private var checkingNotifications = false
+    private let notifier = RefreshNotifier()
     private var statusRequest = 0
     private var pollTask: Task<Void, Never>?
     private var settingsUpdate: Task<Void, Never>?
@@ -93,6 +94,8 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !yieldsToEarlierCopy() else { return }
         for old in otherCopies().elsewhere { old.terminate() }
+        notifier.onOpen = { [weak self] in self?.handleOpenQuantloadly() }
+        notifier.activate()
 
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -266,7 +269,7 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if output.status == 0, !output.timedOut,
            let decoded = try? JSONDecoder().decode(DaemonStatusSnapshot.self, from: output.stdout) {
             snapshot = decoded
-            Task { await self.notifyIfNeeded(decoded) }
+            Task { await self.notifier.update(decoded) }
             statusFailure = nil
             if decoded.deviceDiscoveryFailed != true,
                decoded.managedApps.allSatisfy({ $0.lastError == nil }) {
@@ -282,39 +285,6 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    private func notifyIfNeeded(_ status: DaemonStatusSnapshot) async {
-        guard status.notificationsEnabled == true, status.autoRefreshEnabled, !checkingNotifications else { return }
-        checkingNotifications = true
-        defer { checkingNotifications = false }
-        let center = UNUserNotificationCenter.current()
-        let defaults = UserDefaults.standard
-        for app in status.managedApps where app.autoRefresh {
-            let key = "refreshAlert." + app.id
-            let expiry = app.effectiveExpiry ?? app.profileExpiresAt
-            let needsAction = app.status != "active" || app.inputUnavailable == true || app.lastError != nil
-            let deadline = parseDate(expiry)?.timeIntervalSinceNow ?? .infinity
-            guard needsAction || deadline < 86_400 else {
-                defaults.removeObject(forKey: key)
-                continue
-            }
-            let event = expiry + (needsAction ? ".action." + app.status : ".expiry")
-            guard defaults.string(forKey: key) != event else { continue }
-            do {
-                guard try await center.requestAuthorization(options: [.alert]),
-                      snapshot?.notificationsEnabled == true, snapshot?.autoRefreshEnabled == true else { return }
-                let content = UNMutableNotificationContent()
-                content.title = "Quantloadly"
-                content.body = needsAction
-                    ? String(localized: "Auto-Refresh needs attention. Open Quantloadly for details.")
-                    : String(localized: "An app needs renewal within 24 hours. Connect your device.")
-                try await center.add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
-                defaults.set(event, forKey: key)
-            } catch {
-                logger.error("Refresh notification unavailable")
-            }
-        }
-    }
-
     private func runRefresh(force: Bool) async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -324,18 +294,21 @@ final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         refreshFailure = nil
         rebuildMenu()
-        let args = force ? ["refresh", "--force"] : ["refresh"]
+        let args = ["refresh", "--json"] + (force ? ["--force"] : [])
         let output = await runner.run(
             binaryPath: quantloadlydPath, arguments: args, timeout: 30 * 60, trackAsRefresh: true
         )
-        lastSummary = String(data: output.stdout, encoding: .utf8).flatMap(RefreshSummaryText.localized)
+        let report = RefreshReport(output: output.stdout)
+        lastSummary = report?.summary
         if output.timedOut || output.status != 0 {
             let message = output.timedOut
                 ? String(localized: "Refresh timed out. Check the app on your device.")
                 : String(localized: "Auto-Refresh failed")
             reportFailure(message, output)
-            let busy = String(data: output.stderr, encoding: .utf8)?.contains("already running") == true
-            refreshFailure = busy ? String(localized: "Auto-Refresh is already running.") : message
+            refreshFailure = report?.isBusy == true ? String(localized: "Auto-Refresh is already running.") : message
+        }
+        if let snapshot {
+            notifier.announce(report, timedOut: output.timedOut, status: snapshot)
         }
         await fetchStatus()
     }

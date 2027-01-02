@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [1.2.9] - 2027-01-02
+
+Version 1.2.8 was a local test build and was not published.
+
+### Added
+
+- A notification tells how each background refresh ended: which apps were refreshed, or why one was not. It is on by default and can be turned off in **Settings → Auto-Refresh**. A click opens Quantloadly. Retries that fail for the same reason are announced once a day. Privacy Mode leaves out the app names.
+- Quantloadly looks for a newer release on GitHub each time you open it and offers to install it. It checks the download against the checksum published by GitHub, replaces the app and opens it again. **Check for Updates…** in the app menu and in **Settings → Services** checks at any time.
+
 ### Changed
 
 - The README has a quick start from the download to the first installed app, with pictures of the app.
@@ -206,6 +215,7 @@ First major public release for Apple Silicon Macs (`macOS 14+`). GitHub Releases
 - Local Mac install has not been verified on a SIP-enabled Mac.
 - Out of scope for v1.0.0: Sparkle updates, non-English app UI localization, custom-entitlements UI, syslog UI, the `quantloadly://` URL scheme, Apple TV/visionOS targets, Intel Macs, built-in Anisette, and any App Store DRM circumvention.
 
+[1.2.9]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.9
 [1.2.7]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.7
 [1.2.6]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.6
 [1.2.5]: https://github.com/harlequinml/quantloadly/releases/tag/v1.2.5

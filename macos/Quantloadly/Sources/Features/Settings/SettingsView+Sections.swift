@@ -252,6 +252,15 @@ extension SettingsView {
 
             if vm.settings.autoRefreshEnabled {
                 QLSettingsDivider()
+                QLSettingsRow(
+                    String(localized: "Background refresh results"),
+                    subtitle: String(localized: "Show a notification when a background refresh succeeds or fails")
+                ) {
+                    Toggle("Background refresh results", isOn: settingsBinding(\.refreshResultsEnabled))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                QLSettingsDivider()
                 QLSettingsRow(String(localized: "Expiry and action alerts")) {
                     Toggle("Expiry and action alerts", isOn: settingsBinding(\.notificationsEnabled))
                         .labelsHidden()
@@ -281,6 +290,25 @@ extension SettingsView {
                 Toggle("Show icon in menu bar", isOn: settingsBinding(\.showMenuBarIcon))
                     .toggleStyle(.switch)
                     .labelsHidden()
+            }
+        }
+    }
+
+    @ViewBuilder
+    var updatesSection: some View {
+        if let updates {
+            QLSettingsSection(
+                "Updates",
+                footer: "Quantloadly asks GitHub for the latest release each time you open it. "
+                    + "GitHub sees your IP address. No account or device data is sent."
+            ) {
+                QLSettingsRow(
+                    String(localized: "Installed version"),
+                    subtitle: updates.installedVersion?.description ?? String(localized: "Unknown")
+                ) {
+                    CheckForUpdatesButton(updates: updates)
+                        .disabled(updates.isWorking)
+                }
             }
         }
     }

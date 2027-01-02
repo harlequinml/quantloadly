@@ -23,6 +23,12 @@ Everything lives in `~/Library/Application Support/Quantloadly` (mode `0700`).
 | `vault.enc`, `.vault_key*` | Apple session material and development keys, AES-256-GCM. The key is derived from the Mac's `IOPlatformUUID` and a stored salt. |
 | Managed inputs | Copies of the IPA, tweaks and edit recipe for each app with Auto-Refresh, so a refresh repeats the original build |
 
+## Updating the app
+
+`Sources/Updates` asks the GitHub API for the latest release once per launch of the GUI, or when the user checks by hand. The helper never checks. A release is offered only if it is newer, not a draft or a preview, and its disk image is published in this repository with a SHA-256 digest. The app compares size and digest, copies the app out of the image, and checks its Bundle ID, version, signature and minimum macOS version. Then it exchanges the two bundles in one step, quits and lets a shell command remove the previous version and open the new one. That launch registers the services again. Where the app may not replace itself, it opens the checked image in Finder.
+
+The signature is ad-hoc and does not name a developer, so the origin of an update rests on HTTPS and the GitHub account of the project.
+
 ## Signing an update
 
 An update reuses the identity recorded for the installed app: original and signed Bundle IDs, extension IDs by path, team and Apple ID. Before contacting Apple the daemon checks that the selected team and identifiers match that record, so an update does not register a second App ID. Provisioning profiles are verified (CMS signature, Apple chain, validity, team, device) and nested bundles are signed inside out before the main app.
