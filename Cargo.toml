@@ -36,7 +36,7 @@ anyhow = "1.0"
 apple-codesign = { version = "0.29.0", default-features = false }
 ar = "0.9"
 async-trait = "0.1"
-base64 = "0.22"
+base64 = "0.23"
 cbc = { version = "0.2", features = ["alloc"] }
 chrono = { version = "0.4", features = ["serde"] }
 cryptographic-message-syntax = { version = "0.27.0", default-features = false }
